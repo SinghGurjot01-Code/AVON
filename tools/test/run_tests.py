@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-AVON v0.0.1 Automated Test Suite
+AVON Automated Test Suite (v0.0.1–v0.0.5)
 Runs lexer, parser, semantic, A-IR/optimizer, codegen, PE32+ format,
-integration, CLI, determinism, and regression checks strictly under D:\\AVON.
+integration, CLI (build/run/check), determinism, and regression checks strictly under D:\\AVON.
 """
 
 from __future__ import annotations
@@ -157,11 +157,11 @@ def main() -> int:
     # 3. CLI version / help / errors
     def t_cli_ver_help():
         r = run([AV_EXE, "--version"])
-        assert r.returncode == 0 and "avon 0.0.4" in r.stdout, r.stdout
+        assert r.returncode == 0 and "avon 0.0.5" in r.stdout, r.stdout
         r = run([AV_EXE, "version"])
-        assert r.returncode == 0 and "avon 0.0.4" in r.stdout, r.stdout
+        assert r.returncode == 0 and "avon 0.0.5" in r.stdout, r.stdout
         r = run([AV_EXE, "--help"])
-        assert r.returncode == 0 and "av build" in r.stdout
+        assert r.returncode == 0 and "av build" in r.stdout and "av run" in r.stdout and "av check" in r.stdout
         r = run([AV_EXE])
         assert r.returncode != 0
         r = run([AV_EXE, "nonexistent_cmd"])
@@ -534,7 +534,6 @@ def main() -> int:
         ("parser/err_bad_arg_token_E008", r"tests\parser\non_string_arg.av", "E008"),
         ("compiler/err_missing_main_E010", r"tests\compiler\missing_main.av", "E010"),
         ("compiler/err_dup_main_E011", r"tests\compiler\dup_main.av", "E011"),
-        ("compiler/err_non_main_fn_E011", r"tests\compiler\non_main_fn.av", "E011"),
         ("compiler/err_unknown_call_E012", r"tests\compiler\unknown_call.av", "E012"),
     ]
     for name, rel, code in neg_cases:
@@ -827,6 +826,203 @@ def main() -> int:
     ]
     for n, src, code, sub in v004_negs:
         test(f"v004/err_{n}", make_inline_neg(n, src, code, sub))
+
+    # 15. v0.0.5 Functions, Recursion, ABI, Strings, Return Checks, av check / av run
+    def t_v005_non_main_fn_now_works():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "tests", "compiler", "non_main_fn.av"), "non_main_now_ok")
+        assert e.returncode == 0 and e.stdout == "ok\n", repr(e.stdout)
+        return "helper fn + main() now valid -> 'ok'"
+
+    def t_v005_example_functions():
+        c, e, out_exe = compile_and_run(
+            os.path.join(ROOT, "examples", "basics", "functions.av"),
+            "v005_functions",
+            ["--emit-ast", "--emit-ir"],
+        )
+        assert e.returncode == 0
+        expected = "42\n3628800\n55\ntrue\nfalse\n21\nAVON\n14\ndone\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        assert "FN_BEGIN factorial" in c.stdout, c.stdout
+        assert "CALL t" in c.stdout and "RET_VAL t" in c.stdout, c.stdout
+        return f"9 lines ok, {os.path.getsize(out_exe)}B PE32+"
+
+    def t_v005_str_stack_args_and_literals():
+        src = os.path.join(OUT_DIR, "v005_str_abi.av")
+        code = """fn lit_str() -> str {
+    return "from_literal"
+}
+
+fn pick6(a: str, b: str, c: str, d: str, e: str, f: str, idx: i32) -> str {
+    if idx == 1 { return a }
+    if idx == 2 { return b }
+    if idx == 3 { return c }
+    if idx == 4 { return d }
+    if idx == 5 { return e }
+    return f
+}
+
+fn echo_twice(s: str) {
+    print(s)
+    print(s)
+}
+
+fn main() {
+    let s = lit_str()
+    print(s)
+    print(lit_str())
+    print(pick6("one", "two", "three", "four", "five", "six", 1))
+    print(pick6("one", "two", "three", "four", "five", "six", 5))
+    print(pick6("one", "two", "three", "four", "five", "six", 6))
+    echo_twice(pick6("A", "B", "C", "D", lit_str(), "F", 5))
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v005_str_abi")
+        assert e.returncode == 0
+        expected = "from_literal\nfrom_literal\none\nfive\nsix\nfrom_literal\nfrom_literal\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        return "str literal return, str stack args 5/6, echo ok"
+
+    def t_v005_early_return_loops_and_16_args():
+        src = os.path.join(OUT_DIR, "v005_16args.av")
+        code = """fn sum16(
+    a1: i32, a2: i32, a3: i32, a4: i32,
+    a5: i32, a6: i32, a7: i32, a8: i32,
+    a9: i32, a10: i32, a11: i32, a12: i32,
+    a13: i32, a14: i32, a15: i32, a16: i32
+) -> i32 {
+    return a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16
+}
+
+fn find_first_gt(limit: i32) -> i32 {
+    mut i = 0
+    while i < 100 {
+        if i > limit {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn early_void(stop: bool) {
+    if stop {
+        print("early")
+        return
+    }
+    print("late")
+}
+
+fn main() {
+    print(sum16(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+    print(find_first_gt(12))
+    print(find_first_gt(500))
+    early_void(true)
+    early_void(false)
+    // Discarded return value statement is allowed
+    sum16(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+    // Implicit widening in call arg and return value
+    let w: i64 = widen_arg(7 as i8)
+    print(w)
+    // Deep recursion + local isolation (shadowing caller vars)
+    let x = 999
+    let r = inner_x(10)
+    print(x)
+    print(r)
+}
+
+fn widen_arg(v: i64) -> i64 {
+    let small: i16 = 3
+    return v + small
+}
+
+fn inner_x(x: i32) -> i32 {
+    let y = x + 1
+    return y
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v005_16args")
+        assert e.returncode == 0
+        expected = "136\n13\n-1\nearly\nlate\n10\n999\n11\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        return "16 args, early return, widen, isolation ok"
+
+    def t_v005_cli_check_and_run():
+        fn_av = os.path.join(ROOT, "examples", "basics", "functions.av")
+        tmp_exe = os.path.join(ROOT, "build", "binaries", "av_run_tmp.exe")
+        # av check pass (no exe created)
+        chk_dir = os.path.join(OUT_DIR, "chk_cwd")
+        os.makedirs(chk_dir, exist_ok=True)
+        r = run([AV_EXE, "check", fn_av], cwd=chk_dir)
+        assert r.returncode == 0 and "(OK)" in r.stdout, r.stdout + r.stderr
+        assert not os.path.exists(os.path.join(chk_dir, "functions.exe"))
+        assert not os.path.exists(tmp_exe)
+        # av check fail
+        bad = os.path.join(OUT_DIR, "chk_bad.av")
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("fn f() -> i32 {\n}\nfn main() {}\n")
+        r = run([AV_EXE, "check", bad], cwd=chk_dir)
+        assert r.returncode != 0 and "error[E054]:" in r.stderr, r.stderr
+        # av run normal exit 0 from another cwd
+        r = run([AV_EXE, "run", fn_av], cwd=chk_dir)
+        assert r.returncode == 0
+        assert r.stdout == "42\n3628800\n55\ntrue\nfalse\n21\nAVON\n14\ndone\n", repr(r.stdout)
+        assert not os.path.exists(tmp_exe), "av run left temp exe behind"
+        # av run propagates trap exit code 101 and cleans temp exe
+        trap_av = os.path.join(OUT_DIR, "run_trap.av")
+        with open(trap_av, "w", encoding="utf-8") as f:
+            f.write("fn boom(a: i32, b: i32) -> i32 {\n    return a / b\n}\nfn main() {\n    print(boom(10, 0))\n}\n")
+        r = run([AV_EXE, "run", trap_av], cwd=chk_dir)
+        assert r.returncode == 101, f"Expected 101, got {r.returncode}"
+        assert "division by zero" in r.stderr, r.stderr
+        assert not os.path.exists(tmp_exe), "av run left temp exe behind after trap"
+        return "av check + av run (0 & 101) + cleanup ok"
+
+    def t_v005_large_frame_and_stack_call():
+        src = os.path.join(OUT_DIR, "v005_large_fn.av")
+        lines = ["fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {"]
+        for i in range(20):
+            lines.append(f"    let t{i}: i64 = {i}")
+        lines.append("    return a + b + c + d + e + f + g + h + t0 + t19")
+        lines.append("}")
+        lines.append("fn main() {")
+        lines.append("    print(sum8(1, 2, 3, 4, 5, 6, 7, 8))")
+        lines.append("}")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        _, e, _ = compile_and_run(src, "v005_large_fn")
+        assert e.returncode == 0 and e.stdout == "55\n", repr(e.stdout)
+        return "disp32 [rbp-d] + 8 args (stack+reg) ok"
+
+    test("v005/non_main_fn_now_valid", t_v005_non_main_fn_now_works)
+    test("v005/example_functions", t_v005_example_functions)
+    test("v005/str_literal_and_stack_args", t_v005_str_stack_args_and_literals)
+    test("v005/early_return_and_16_args", t_v005_early_return_loops_and_16_args)
+    test("v005/cli_check_and_run", t_v005_cli_check_and_run)
+    test("v005/large_frame_disp32_with_8_args", t_v005_large_frame_and_stack_call)
+
+    v005_negs = [
+        ("dup_fn_E050", "fn helper() {}\nfn helper() {}\nfn main() {}\n", "E050", ""),
+        ("main_with_param_E011", "fn main(x: i32) {}\n", "E011", ""),
+        ("main_with_ret_E011", "fn main() -> i32 { return 0 }\n", "E011", ""),
+        ("wrong_argc_E051", "fn add(a: i32, b: i32) -> i32 { return a + b }\nfn main() { print(add(1)) }\n", "E051", ""),
+        ("too_many_params_E051", "fn f(a1:i32,a2:i32,a3:i32,a4:i32,a5:i32,a6:i32,a7:i32,a8:i32,a9:i32,a10:i32,a11:i32,a12:i32,a13:i32,a14:i32,a15:i32,a16:i32,a17:i32) {}\nfn main() {}\n", "E051", ""),
+        ("ret_val_in_void_E052", "fn v() { return 1 }\nfn main() { v() }\n", "E052", ""),
+        ("bare_ret_nonvoid_E053", "fn f() -> i32 { return }\nfn main() {}\n", "E053", ""),
+        ("missing_ret_E054", "fn f(b: bool) -> i32 {\n    if b { return 1 }\n}\nfn main() {}\n", "E054", ""),
+        ("void_call_as_val_E055", "fn v() {}\nfn main() { let x = v() }\n", "E055", ""),
+        ("void_param_E026", "fn f(x: void) {}\nfn main() {}\n", "E026", ""),
+        ("dup_param_E022", "fn f(x: i32, x: i32) {}\nfn main() {}\n", "E022", ""),
+        ("immut_param_E020", "fn f(x: i32) { x = 5 }\nfn main() { f(1) }\n", "E020", ""),
+        ("bad_arg_type_E021", 'fn f(x: i32) {}\nfn main() { f("hi") }\n', "E021", ""),
+        ("bad_ret_type_E021", 'fn f() -> i32 { return "hi" }\nfn main() {}\n', "E021", ""),
+        ("unknown_fn_E012", "fn main() { let x = nope(1) }\n", "E012", ""),
+    ]
+    for n, src, code, sub in v005_negs:
+        test(f"v005/err_{n}", make_inline_neg(n, src, code, sub))
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

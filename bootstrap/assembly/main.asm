@@ -1,7 +1,9 @@
 ; ============================================================================
-; main.asm — AVON Stage 1 CLI Driver (v0.0.4)
+; main.asm — AVON Stage 1 CLI Driver (v0.0.5)
 ; Implemented commands ONLY:
-;   av build <input.av> [-o <output.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]
+;   av build <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]
+;   av run   <file.av>
+;   av check <file.av>
 ;   av --version | version
 ;   av --help    | help
 ; ============================================================================
@@ -15,13 +17,11 @@ parse_cmdline:
     push r12
     push r13
     sub rsp, 0x20
-
     call qword [rel imp_GetCommandLineA]
     mov rsi, rax
     lea rdi, [rel argv_buf]
     xor r12, r12
     xor r13, r13
-
 .skip_ws:
     movzx eax, byte [rsi]
     cmp al, ' '
@@ -97,8 +97,7 @@ has_av_ext:
     jne .no
     mov eax, 1
     jmp .ret
-.no:
-    xor eax, eax
+.no: xor eax, eax
 .ret:
     add rsp, 0x20
     pop rbx
@@ -152,6 +151,75 @@ make_default_out_path:
     pop rbx
     ret
 
+; run_compiled_exe(rcx = exe_path) -> eax = child exit code
+run_compiled_exe:
+    push rbx
+    push rdi
+    sub rsp, 0x58                       ; 2 pushes + 0x58 + ret = 112 (%16==0)
+    mov rbx, rcx
+    ; Zero STARTUPINFOA (104B) and PROCESS_INFORMATION (24B)
+    lea rdi, [rel startup_info]
+    xor eax, eax
+    mov ecx, 104
+    rep stosb
+    lea rdi, [rel proc_info]
+    xor eax, eax
+    mov ecx, 24
+    rep stosb
+    lea rax, [rel startup_info]
+    mov dword [rax + 0x00], 104         ; cb = sizeof(STARTUPINFOA)
+
+    ; CreateProcessA(NULL, exe, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)
+    xor rcx, rcx
+    mov rdx, rbx
+    xor r8, r8
+    xor r9, r9
+    mov qword [rsp + 0x20], 1           ; bInheritHandles = TRUE
+    mov qword [rsp + 0x28], 0           ; dwCreationFlags
+    mov qword [rsp + 0x30], 0           ; lpEnvironment
+    mov qword [rsp + 0x38], 0           ; lpCurrentDirectory
+    lea rax, [rel startup_info]
+    mov [rsp + 0x40], rax
+    lea rax, [rel proc_info]
+    mov [rsp + 0x48], rax
+    call qword [rel imp_CreateProcessA]
+    test eax, eax
+    jz .fail
+
+    lea rax, [rel proc_info]
+    mov rcx, [rax + 0x00]               ; hProcess
+    mov edx, 0xFFFFFFFF                 ; INFINITE
+    call qword [rel imp_WaitForSingleObject]
+
+    mov dword [rel child_exit_code], 1
+    lea rax, [rel proc_info]
+    mov rcx, [rax + 0x00]
+    lea rdx, [rel child_exit_code]
+    call qword [rel imp_GetExitCodeProcess]
+
+    lea rax, [rel proc_info]
+    mov rcx, [rax + 0x08]               ; hThread
+    call qword [rel imp_CloseHandle]
+    lea rax, [rel proc_info]
+    mov rcx, [rax + 0x00]               ; hProcess
+    call qword [rel imp_CloseHandle]
+
+    mov rcx, rbx
+    call qword [rel imp_DeleteFileA]
+
+    mov eax, [rel child_exit_code]
+    jmp .ret
+.fail:
+    lea rcx, [rel e009_code]
+    lea rdx, [rel msg_run_fail]
+    call diag_err
+    mov eax, 1
+.ret:
+    add rsp, 0x58
+    pop rdi
+    pop rbx
+    ret
+
 av_entry:
     sub rsp, 0x28
     call io_init
@@ -162,6 +230,8 @@ av_entry:
     mov dword [rel flag_emit_ast], 0
     mov dword [rel flag_emit_ir], 0
     mov dword [rel flag_has_out], 0
+    mov dword [rel mode_check_only], 0
+    mov dword [rel mode_run_after], 0
     mov qword [rel in_path_ptr], 0
     mov qword [rel src_len], 0
 
@@ -199,16 +269,40 @@ av_entry:
     jnz .cmd_help
 
     mov rcx, r13
+    lea rdx, [rel s_cmd_check]
+    call cstr_eq
+    test eax, eax
+    jnz .set_check
+
+    mov rcx, r13
+    lea rdx, [rel s_cmd_run]
+    call cstr_eq
+    test eax, eax
+    jnz .set_run
+
+    mov rcx, r13
     lea rdx, [rel s_cmd_build]
     call cstr_eq
     test eax, eax
     jz .err_unknown_cmd
+    jmp .parse_args
 
+.set_check:
+    mov dword [rel mode_check_only], 1
+    jmp .parse_args
+.set_run:
+    mov dword [rel mode_run_after], 1
+
+.parse_args:
     mov rsi, 2
 .arg_loop:
     cmp rsi, [rel argv_count]
     jae .args_done
     mov rbx, [r12 + rsi*8]
+    cmp dword [rel mode_check_only], 0
+    jne .positional_check
+    cmp dword [rel mode_run_after], 0
+    jne .positional_check
 
     mov rcx, rbx
     lea rdx, [rel s_opt_o]
@@ -231,6 +325,7 @@ av_entry:
     test eax, eax
     jnz .opt_ir
 
+.positional_check:
     cmp byte [rbx], '-'
     je .err_unknown_flag
     cmp qword [rel in_path_ptr], 0
@@ -255,7 +350,6 @@ av_entry:
     mov dword [rel flag_has_out], 1
     inc rsi
     jmp .arg_loop
-
 .opt_tok:
     mov dword [rel flag_emit_tokens], 1
     inc rsi
@@ -277,6 +371,24 @@ av_entry:
     test eax, eax
     jz .err_bad_ext
 
+    cmp dword [rel mode_run_after], 0
+    je .chk_def_out
+    lea rcx, [rel out_path_buf]
+    lea rdx, [rel s_run_tmp_exe]
+    push rcx
+    sub rsp, 0x28
+    mov rcx, rdx
+    call str_len
+    add rsp, 0x28
+    pop rcx
+    lea r8, [rax + 1]
+    lea rdx, [rel s_run_tmp_exe]
+    call mem_copy
+    jmp .init_arenas
+
+.chk_def_out:
+    cmp dword [rel mode_check_only], 0
+    jne .init_arenas
     cmp dword [rel flag_has_out], 0
     jne .init_arenas
     mov rcx, [rel in_path_ptr]
@@ -312,6 +424,18 @@ av_entry:
     test eax, eax
     jz .exit_fail
 
+    cmp dword [rel mode_check_only], 0
+    je .do_codegen
+    lea rcx, [rel s_ok_checked]
+    call print_out_cstr
+    mov rcx, [rel in_path_ptr]
+    call print_out_cstr
+    lea rcx, [rel s_ok_checked_end]
+    call print_out_cstr
+    xor ecx, ecx
+    call qword [rel imp_ExitProcess]
+
+.do_codegen:
     call ir_lower
     test eax, eax
     jz .exit_fail
@@ -339,6 +463,14 @@ av_entry:
     test eax, eax
     jz .exit_fail
 
+    cmp dword [rel mode_run_after], 0
+    je .print_built
+    lea rcx, [rel out_path_buf]
+    call run_compiled_exe
+    mov ecx, eax
+    call qword [rel imp_ExitProcess]
+
+.print_built:
     lea rcx, [rel s_ok_compiled]
     call print_out_cstr
     mov rcx, [rel in_path_ptr]
@@ -362,18 +494,15 @@ av_entry:
     call print_out_cstr
     xor ecx, ecx
     call qword [rel imp_ExitProcess]
-
 .cmd_help:
     lea rcx, [rel s_help_text]
     call print_out_cstr
     xor ecx, ecx
     call qword [rel imp_ExitProcess]
-
 .show_help_err:
     lea rcx, [rel s_help_text]
     call print_err_cstr
     jmp .exit_fail
-
 .err_unknown_cmd:
     lea rcx, [rel e001_code]
     lea rdx, [rel msg_bad_cmd]
@@ -403,41 +532,48 @@ av_entry:
     lea rcx, [rel e001_code]
     lea rdx, [rel msg_bad_ext]
     call diag_err
-
 .exit_fail:
     mov ecx, 1
     call qword [rel imp_ExitProcess]
 
 section .rdata
-    s_version_line:  db "avon 0.0.4 (x86_64-windows-pe32+, stage1-asm)\n", 0
+    s_version_line:   db "avon 0.0.5 (x86_64-windows-pe32+, stage1-asm)\n", 0
     s_help_text:
-        db "AVON Compiler v0.0.4 — Simple to write. Fast to run. Powerful when needed.\n"
+        db "AVON Compiler v0.0.5 — Simple to write. Fast to run. Powerful when needed.\n"
         db "Usage:\n"
         db "  av build <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]\n"
+        db "  av run   <file.av>\n"
+        db "  av check <file.av>\n"
         db "  av --version | version\n"
         db "  av --help    | help\n"
         db "\n"
-        db "Note: Only the commands above are implemented in v0.0.4.\n", 0
+        db "Note: Only the commands above are implemented in v0.0.5.\n", 0
 
-    s_flag_ver:      db "--version", 0
-    s_cmd_ver:       db "version", 0
-    s_flag_help:     db "--help", 0
-    s_flag_h:        db "-h", 0
-    s_cmd_help:      db "help", 0
-    s_cmd_build:     db "build", 0
-    s_opt_o:         db "-o", 0
-    s_opt_tok:       db "--emit-tokens", 0
-    s_opt_ast:       db "--emit-ast", 0
-    s_opt_ir:        db "--emit-ir", 0
+    s_flag_ver:       db "--version", 0
+    s_cmd_ver:        db "version", 0
+    s_flag_help:      db "--help", 0
+    s_flag_h:         db "-h", 0
+    s_cmd_help:       db "help", 0
+    s_cmd_build:      db "build", 0
+    s_cmd_run:        db "run", 0
+    s_cmd_check:      db "check", 0
+    s_opt_o:          db "-o", 0
+    s_opt_tok:        db "--emit-tokens", 0
+    s_opt_ast:        db "--emit-ast", 0
+    s_opt_ir:         db "--emit-ir", 0
+    s_run_tmp_exe:    db "D:\\AVON\\build\\binaries\\av_run_tmp.exe", 0
 
-    msg_bad_cmd:     db "unknown command (use 'av build <file.av>' or 'av --help')", 0
-    msg_bad_flag:    db "unknown flag passed to 'av build'", 0
-    msg_miss_out:    db "missing or invalid path after '-o'", 0
-    msg_multi_in:    db "only one input .av file is accepted in v0.0.4", 0
-    msg_no_in:       db "missing input .av source file", 0
-    msg_bad_ext:     db "input file must have the '.av' extension", 0
+    msg_bad_cmd:      db "unknown command (use 'av build', 'av run', 'av check', or 'av --help')", 0
+    msg_bad_flag:     db "unknown flag passed to compiler command", 0
+    msg_miss_out:     db "missing or invalid path after '-o'", 0
+    msg_multi_in:     db "only one input .av file is accepted in v0.0.5", 0
+    msg_no_in:        db "missing input .av source file", 0
+    msg_bad_ext:      db "input file must have the '.av' extension", 0
+    msg_run_fail:     db "failed to launch compiled executable", 0
 
-    s_ok_compiled:   db "Compiled ", 0
-    s_ok_arrow:      db " -> ", 0
-    s_ok_lp:         db " (", 0
-    s_ok_bytes:      db " bytes)\n", 0
+    s_ok_checked:     db "Checked ", 0
+    s_ok_checked_end: db " (OK)\n", 0
+    s_ok_compiled:    db "Compiled ", 0
+    s_ok_arrow:       db " -> ", 0
+    s_ok_lp:          db " (", 0
+    s_ok_bytes:       db " bytes)\n", 0

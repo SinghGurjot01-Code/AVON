@@ -300,3 +300,9 @@ section .rdata
     e028_code:       db "E028", 0
     e040_code:       db "E040", 0
     e041_code:       db "E041", 0
+    e050_code:       db "E050", 0
+    e051_code:       db "E051", 0
+    e052_code:       db "E052", 0
+    e053_code:       db "E053", 0
+    e054_code:       db "E054", 0
+    e055_code:       db "E055", 0

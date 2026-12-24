@@ -1,12 +1,14 @@
 ; ============================================================================
-; codegen_x64.asm — AVON v0.0.3 Direct x86-64 Machine-Code Generator
+; codegen_x64.asm — AVON v0.0.5 Direct x86-64 Machine-Code Generator
 ; Zero LLVM. Zero CRT. Zero external assembler.
 ; Features:
-;   - Dynamic aligned stack frames for locals + expression temporaries
+;   - Win64 RBP-framed functions (push rbp; mov rbp, rsp; sub rsp, frame_size)
+;   - _start stub caches g_h_stdout in .bss once, calls fn_main, ExitProcess(0)
+;   - Incoming/outgoing register args (rcx,rdx,r8,r9) & stack args (>=4)
+;   - Internal str ABI: pass pointer to {ptr,len} pair, return (rax,rdx)
 ;   - Exact-width checked arithmetic (+ - * / % unary -) with traps exiting 101
 ;   - Short-circuit && / || via IR_LABEL / IR_JMP / IR_JZ / IR_JNZ
-;   - Comparisons (== != < <= > >=), explicit casts (as)
-;   - On-demand zero-CRT inline printers & panic handlers (hello.exe stays 2 KiB!)
+;   - On-demand zero-CRT inline printers & panic handlers
 ; ============================================================================
 
 section .text
@@ -174,156 +176,262 @@ emit_jmp_rel32:
     pop rbx
     ret
 
-; emit_mov_reg_load_rsp(ecx = off, dl = modrm_reg_byte, dh = rex_byte)
-emit_mov_rax_load_rsp:
-    sub rsp, 0x28
-    push rcx
+; emit_call_rel32(ecx = target_kind, edx = target_idx)
+emit_call_rel32:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x20
+    mov r12d, ecx
+    mov r13d, edx
+    mov cl, 0xE8
+    call emit_b
+    mov rbx, [rel code_len]
+    xor ecx, ecx
+    call emit_d
+    mov ecx, ebx
+    lea rdx, [rbx + 4]
+    mov r8d, r12d
+    mov r9d, r13d
+    call add_fixup
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; emit_rip_fixup_d(ecx = target_kind, edx = target_idx)
+emit_rip_fixup_d:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x20
+    mov r12d, ecx
+    mov r13d, edx
+    mov rbx, [rel code_len]
+    xor ecx, ecx
+    call emit_d
+    mov ecx, ebx
+    lea rdx, [rbx + 4]
+    mov r8d, r12d
+    mov r9d, r13d
+    call add_fixup
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; emit_rbp_neg_op(cl = rex, ch = opcode, dl = modrm_reg (0..7), r8d = pos_dist_from_rbp)
+; Encodes [rbp - r8d] using disp8 when r8d <= 128, disp32 otherwise.
+emit_rbp_neg_op:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x20
+    mov r12d, ecx                       ; cl=rex, ch=opc
+    mov r13d, edx                       ; dl=reg field (0..7)
+    mov ebx, r8d                        ; dist > 0
+    mov cl, r12b
+    call emit_b
+    mov ecx, r12d
+    shr ecx, 8
+    call emit_b
+    cmp ebx, 128
+    ja .d32
+    mov ecx, r13d
+    shl ecx, 3
+    or ecx, 0x45                        ; mod=01, rm=5 (rbp)
+    call emit_b
+    mov ecx, ebx
+    neg ecx
+    call emit_b
+    jmp .done
+.d32:
+    mov ecx, r13d
+    shl ecx, 3
+    or ecx, 0x85                        ; mod=10, rm=5 (rbp)
+    call emit_b
+    mov ecx, ebx
+    neg ecx
+    call emit_d
+.done:
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; Convenience wrappers (ecx = positive distance d from rbp -> [rbp - d])
+emit_load_rax_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8B48
+    xor edx, edx
+    jmp emit_rbp_neg_op
+
+emit_load_rcx_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8B48
+    mov edx, 1
+    jmp emit_rbp_neg_op
+
+emit_load_rdx_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8B48
+    mov edx, 2
+    jmp emit_rbp_neg_op
+
+emit_load_r8_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8B4C
+    xor edx, edx
+    jmp emit_rbp_neg_op
+
+emit_load_r9_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8B4C
+    mov edx, 1
+    jmp emit_rbp_neg_op
+
+emit_lea_rax_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8D48
+    xor edx, edx
+    jmp emit_rbp_neg_op
+
+emit_lea_rcx_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8D48
+    mov edx, 1
+    jmp emit_rbp_neg_op
+
+emit_lea_rdx_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8D48
+    mov edx, 2
+    jmp emit_rbp_neg_op
+
+emit_lea_r8_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8D4C
+    xor edx, edx
+    jmp emit_rbp_neg_op
+
+emit_lea_r9_rbp:
+    mov r8d, ecx
+    mov ecx, 0x8D4C
+    mov edx, 1
+    jmp emit_rbp_neg_op
+
+emit_store_rbp_rax:
+    mov r8d, ecx
+    mov ecx, 0x8948
+    xor edx, edx
+    jmp emit_rbp_neg_op
+
+emit_store_rbp_rdx:
+    mov r8d, ecx
+    mov ecx, 0x8948
+    mov edx, 2
+    jmp emit_rbp_neg_op
+
+emit_store_rbp_r10:
+    mov r8d, ecx
+    mov ecx, 0x894C
+    mov edx, 2
+    jmp emit_rbp_neg_op
+
+emit_store_rbp_r11:
+    mov r8d, ecx
+    mov ecx, 0x894C
+    mov edx, 3
+    jmp emit_rbp_neg_op
+
+; emit_load_rax_rbp_pos(ecx = positive disp from rbp -> [rbp + disp])
+emit_load_rax_rbp_pos:
+    push rbx
+    sub rsp, 0x20
+    mov ebx, ecx
     mov cl, 0x48
     call emit_b
     mov cl, 0x8B
     call emit_b
-    pop rcx
-    cmp ecx, 127
+    cmp ebx, 127
     ja .d32
-    push rcx
-    mov cl, 0x44
+    mov cl, 0x45
     call emit_b
-    mov cl, 0x24
+    mov cl, bl
     call emit_b
-    pop rcx
-    call emit_b
-    add rsp, 0x28
-    ret
+    jmp .done
 .d32:
-    push rcx
-    mov cl, 0x84
+    mov cl, 0x85
     call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
+    mov ecx, ebx
     call emit_d
-    add rsp, 0x28
+.done:
+    add rsp, 0x20
+    pop rbx
     ret
 
-emit_mov_rcx_load_rsp:
-    sub rsp, 0x28
-    push rcx
-    mov cl, 0x48
-    call emit_b
-    mov cl, 0x8B
-    call emit_b
-    pop rcx
-    cmp ecx, 127
-    ja .d32
-    push rcx
-    mov cl, 0x4C
-    call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
-    call emit_b
-    add rsp, 0x28
-    ret
-.d32:
-    push rcx
-    mov cl, 0x8C
-    call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
-    call emit_d
-    add rsp, 0x28
-    ret
-
-emit_mov_rdx_load_rsp:
-    sub rsp, 0x28
-    push rcx
-    mov cl, 0x48
-    call emit_b
-    mov cl, 0x8B
-    call emit_b
-    pop rcx
-    cmp ecx, 127
-    ja .d32
-    push rcx
-    mov cl, 0x54
-    call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
-    call emit_b
-    add rsp, 0x28
-    ret
-.d32:
-    push rcx
-    mov cl, 0x94
-    call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
-    call emit_d
-    add rsp, 0x28
-    ret
-
-emit_mov_r8_load_rsp:
-    sub rsp, 0x28
-    push rcx
-    mov cl, 0x4C
-    call emit_b
-    mov cl, 0x8B
-    call emit_b
-    pop rcx
-    cmp ecx, 127
-    ja .d32
-    push rcx
-    mov cl, 0x44
-    call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
-    call emit_b
-    add rsp, 0x28
-    ret
-.d32:
-    push rcx
-    mov cl, 0x84
-    call emit_b
-    mov cl, 0x24
-    call emit_b
-    pop rcx
-    call emit_d
-    add rsp, 0x28
-    ret
-
-emit_mov_rsp_store_rax:
-    sub rsp, 0x28
-    push rcx
+; emit_store_rsp_pos_rax(ecx = positive disp from rsp -> [rsp + disp])
+emit_store_rsp_pos_rax:
+    push rbx
+    sub rsp, 0x20
+    mov ebx, ecx
     mov cl, 0x48
     call emit_b
     mov cl, 0x89
     call emit_b
-    pop rcx
-    cmp ecx, 127
+    cmp ebx, 127
     ja .d32
-    push rcx
     mov cl, 0x44
     call emit_b
     mov cl, 0x24
     call emit_b
-    pop rcx
+    mov cl, bl
     call emit_b
-    add rsp, 0x28
-    ret
+    jmp .done
 .d32:
-    push rcx
     mov cl, 0x84
     call emit_b
     mov cl, 0x24
     call emit_b
-    pop rcx
+    mov ecx, ebx
     call emit_d
+.done:
+    add rsp, 0x20
+    pop rbx
+    ret
+
+; emit_load_stdout_rcx() — mov rcx, [rip + g_h_stdout]
+emit_load_stdout_rcx:
+    sub rsp, 0x28
+    lea rcx, [rel tpl_mov_rcx_bss]
+    mov edx, 3
+    call emit_bytes
+    mov ecx, FIX_BSS_STDOUT
+    xor edx, edx
+    call emit_rip_fixup_d
     add rsp, 0x28
     ret
+
+; emit_print_tail_rbp() — lea r9, [rbp-8]; mov [rsp+0x20], 0; call [WriteFile]
+emit_print_tail_rbp:
+    sub rsp, 0x28
+    lea rcx, [rel tpl_print_tail_rbp]
+    mov edx, 15
+    call emit_bytes
+    mov ecx, FIX_IAT_WRITEFILE
+    xor edx, edx
+    call emit_rip_fixup_d
+    add rsp, 0x28
+    ret
+
+; emit_epilogue() — mov rsp, rbp; pop rbp; ret
+emit_epilogue:
+    lea rcx, [rel tpl_epilogue]
+    mov edx, 5
+    jmp emit_bytes
 
 local_off:
     mov eax, ecx
@@ -386,7 +494,6 @@ emit_int_min_check:
     push rbx
     sub rsp, 0x20
     mov ebx, ecx
-    ; mov rdx, INT_MIN(ty) (48 BA imm64)
     mov cl, 0x48
     call emit_b
     mov cl, 0xBA
@@ -406,11 +513,9 @@ emit_int_min_check:
 .m32: mov rcx, -2147483648
 .cmp:
     call emit_q
-    ; cmp rax, rdx (48 39 D0)
     lea rcx, [rel seq_cmp_rax_rdx]
     mov edx, 3
     call emit_bytes
-    ; je trap_ovf
     mov cl, 0x84
     mov edx, FIX_CODE_TRAP_OVF
     xor r8d, r8d
@@ -420,6 +525,8 @@ emit_int_min_check:
     ret
 
 mark_rt_need:
+    cmp ecx, TY_STR
+    je .ignore
     cmp ecx, TY_BOOL
     je .b
     cmp ecx, TY_CHAR
@@ -437,44 +544,30 @@ mark_rt_need:
 .b: mov dword [rel rt_need_bool], 1
     ret
 .c: mov dword [rel rt_need_char], 1
+.ignore:
     ret
 
 emit_call_rt_for_type:
-    push rbx
-    sub rsp, 0x20
-    mov ebx, ecx
-    mov cl, 0xE8
-    call emit_b
-    cmp ebx, TY_BOOL
+    cmp ecx, TY_BOOL
     je .fb
-    cmp ebx, TY_CHAR
+    cmp ecx, TY_CHAR
     je .fc
-    cmp ebx, TY_U8
+    cmp ecx, TY_U8
     jb .fi
-    cmp ebx, TY_USIZE
+    cmp ecx, TY_USIZE
     jbe .fu
-.fi: mov r8d, FIX_CODE_RT_I64
-    jmp .fix
-.fu: mov r8d, FIX_CODE_RT_U64
-    jmp .fix
-.fb: mov r8d, FIX_CODE_RT_BOOL
-    jmp .fix
-.fc: mov r8d, FIX_CODE_RT_CHAR
-.fix:
-    mov rbx, [rel code_len]
-    push r8
-    sub rsp, 0x28
-    xor ecx, ecx
-    call emit_d
-    add rsp, 0x28
-    pop r8
-    mov ecx, ebx
-    lea rdx, [rbx + 4]
-    xor r9d, r9d
-    call add_fixup
-    add rsp, 0x20
-    pop rbx
-    ret
+.fi: mov ecx, FIX_CODE_RT_I64
+    xor edx, edx
+    jmp emit_call_rel32
+.fu: mov ecx, FIX_CODE_RT_U64
+    xor edx, edx
+    jmp emit_call_rel32
+.fb: mov ecx, FIX_CODE_RT_BOOL
+    xor edx, edx
+    jmp emit_call_rel32
+.fc: mov ecx, FIX_CODE_RT_CHAR
+    xor edx, edx
+    jmp emit_call_rel32
 
 ; append_raw_pool_msg(rcx = cstr, edx = len) -> eax = pool_off
 append_raw_pool_msg:
@@ -495,6 +588,137 @@ append_raw_pool_msg:
     mov [rel pool_len], rdx
     mov eax, ebx
     add rsp, 0x20
+    pop rbx
+    ret
+
+; setup_fn_frame(ecx = fn_id, edx = ir_begin_idx) -> r14 = next ir_idx after IR_FN_END (actually returns in eax = frame_size)
+setup_fn_frame:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+
+    mov r13d, edx                       ; ir_begin_idx
+    call fn_ptr
+    mov r14, rax                        ; fn entry
+    mov r15d, [r14 + 0x24]              ; local_count
+    add r15d, [r14 + 0x28]              ; total_slots = local_count + temp_count
+
+    ; Zero type metadata for [0 .. total_slots)
+    mov rdi, [rel ptr_local_meta_buf]
+    xor eax, eax
+    mov ecx, r15d
+    shl ecx, 4
+    test ecx, ecx
+    jz .scan_types
+    rep stosb
+
+.scan_types:
+    mov r12, [rel ptr_ir_buf]
+    mov rdi, [rel ptr_local_meta_buf]
+    mov esi, r13d
+.st_loop:
+    cmp rsi, [rel ir_count]
+    jae .assign_offs
+    mov rbx, rsi
+    shl rbx, 5
+    add rbx, r12
+    mov eax, [rbx + 0x00]
+    cmp eax, IR_FN_END
+    je .assign_offs
+    cmp eax, IR_ALLOCA
+    je .st_alloca
+    cmp eax, IR_PARAM
+    je .st_param
+    cmp eax, IR_STORE_STR
+    je .st_str
+    cmp eax, IR_LOAD_LOCAL
+    je .st_ll
+    cmp eax, IR_CALL
+    je .st_call
+    jmp .st_next
+.st_alloca:
+    mov eax, [rbx + 0x08]
+    jmp .st_mark_if_str
+.st_param:
+    mov eax, [rbx + 0x10]
+    jmp .st_mark_if_str
+.st_ll:
+    mov eax, [rbx + 0x10]
+    jmp .st_mark_if_str
+.st_call:
+    cmp dword [rbx + 0x04], -1
+    je .st_next
+    mov rax, [rbx + 0x10]
+    shr rax, 32                         ; ret_ty
+.st_mark_if_str:
+    cmp eax, TY_STR
+    jne .st_next
+.st_str:
+    mov eax, [rbx + 0x04]
+    shl rax, 4
+    mov dword [rdi + rax + 0x04], TY_STR
+.st_next:
+    inc esi
+    jmp .st_loop
+
+.assign_offs:
+    ; Reserve [rbp - 8] for WriteFile bytes_written scratch.
+    ; Scalars occupy 8B at [rbp - off].
+    ; TY_STR occupies 16B: ptr at [rbp - off], len at [rbp - (off - 8)].
+    mov r13d, 16
+    xor esi, esi
+.ao_loop:
+    cmp esi, r15d
+    jae .ao_done
+    mov rax, rsi
+    shl rax, 4
+    add rax, rdi
+    cmp dword [rax + 0x04], TY_STR
+    jne .ao_scalar
+    lea rcx, [r13 + 8]
+    mov [rax + 0x00], ecx
+    add r13d, 16
+    jmp .ao_next
+.ao_scalar:
+    mov [rax + 0x00], r13d
+    add r13d, 8
+.ao_next:
+    inc esi
+    jmp .ao_loop
+
+.ao_done:
+    mov eax, r13d
+    sub eax, 8                          ; locals_bytes (includes 8B bytes_written)
+    mov ecx, 0x28                       ; min outgoing: 0x20 shadow + 0x08 WriteFile lpOverlapped
+    mov edx, [r14 + 0x2C]               ; max_call_args
+    cmp edx, 4
+    jbe .out_ok
+    sub edx, 4
+    shl edx, 3
+    add edx, 0x20
+    cmp edx, ecx
+    jbe .out_ok
+    mov ecx, edx
+.out_ok:
+    add eax, ecx                        ; total unaligned
+    add eax, 15
+    and eax, 0xFFFFFFF0                 ; multiple of 16
+    cmp eax, 0x30
+    jae .fs_done
+    mov eax, 0x30
+.fs_done:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
     pop rbx
     ret
 
@@ -523,21 +747,17 @@ codegen_x64:
     mov dword [rel rt_off_trap_ovf], 0
     mov dword [rel rt_off_trap_div0], 0
 
-    ; Pass 1: Allocate stack slots for locals AND expression temps
-    xor edi, edi
-    mov r14d, 0x38
+    ; Pass 1: Global scan across all functions for print & runtime helper needs
+    xor edi, edi                        ; global_has_print
     xor rsi, rsi
     mov r12, [rel ptr_ir_buf]
-    mov r15, [rel ptr_local_meta_buf]
 .scan_loop:
     cmp rsi, [rel ir_count]
-    jae .alloc_temps
+    jae .emit_start_stub
     mov rbx, rsi
     shl rbx, 5
     add rbx, r12
     mov eax, [rbx + 0x00]
-    cmp eax, IR_ALLOCA
-    je .sc_alloca
     cmp eax, IR_CALL_PRINT
     je .sc_print
     cmp eax, IR_PRINT_LOCAL
@@ -551,28 +771,12 @@ codegen_x64:
     cmp eax, IR_UNOP
     je .sc_un
     jmp .sc_next
-.sc_alloca:
-    mov ecx, [rbx + 0x04]
-    shl rcx, 4
-    add rcx, r15
-    mov [rcx + 0x00], r14d
-    mov eax, [rbx + 0x08]
-    mov [rcx + 0x04], eax
-    cmp eax, TY_STR
-    jne .sc_scalar
-    add r14d, 16
-    jmp .sc_next
-.sc_scalar:
-    add r14d, 8
-    jmp .sc_next
 .sc_print:
     mov edi, 1
     jmp .sc_next
 .sc_ploc:
     mov edi, 1
     mov ecx, [rbx + 0x04]
-    cmp ecx, TY_STR
-    je .sc_next
     call mark_rt_need
     jmp .sc_next
 .sc_pint:
@@ -613,76 +817,39 @@ codegen_x64:
     inc rsi
     jmp .scan_loop
 
-.alloc_temps:
-    xor rsi, rsi
-.tmp_loop:
-    cmp rsi, [rel temp_count]
-    jae .scan_done
-    mov rax, [rel local_count]
-    add rax, rsi
-    shl rax, 4
-    add rax, r15
-    mov [rax + 0x00], r14d
-    mov dword [rax + 0x04], TY_I64
-    add r14d, 8
-    inc rsi
-    jmp .tmp_loop
-
-.scan_done:
-    mov eax, r14d
-    cmp eax, 0x38
-    je .fs_ok
-    mov ecx, r14d
-    and ecx, 0x0F
-    cmp ecx, 8
-    je .fs_ok
-    add eax, 15
-    and eax, 0xFFFFFFF0
-    add eax, 8
-.fs_ok:
-    mov [rel frame_size], rax
-    cmp rax, 127
-    ja .pro_d32
-    mov r13d, eax
-    mov cl, 0x48
-    call emit_b
-    mov cl, 0x83
-    call emit_b
-    mov cl, 0xEC
-    call emit_b
-    mov cl, r13b
-    call emit_b
-    jmp .after_pro
-.pro_d32:
-    mov r13d, eax
-    mov cl, 0x48
-    call emit_b
-    mov cl, 0x81
-    call emit_b
-    mov cl, 0xEC
-    call emit_b
-    mov ecx, r13d
-    call emit_d
-.after_pro:
+; Emit _start entry stub at PE_TEXT_RVA + 0
+.emit_start_stub:
+    lea rcx, [rel tpl_start_sub]        ; sub rsp, 0x28
+    mov edx, 4
+    call emit_bytes
     test edi, edi
-    jz .emit_ir_loop
-    lea rcx, [rel tpl_getstd_pre]
+    jz .start_call_main
+    lea rcx, [rel tpl_getstd_pre]       ; mov ecx, -11; call [GetStdHandle]
     mov edx, 7
     call emit_bytes
-    mov rbx, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, ebx
-    lea rdx, [rbx + 4]
-    mov r8d, FIX_IAT_GETSTDHANDLE
-    xor r9d, r9d
-    call add_fixup
-    lea rcx, [rel tpl_save_stdout]
-    mov edx, 5
+    mov ecx, FIX_IAT_GETSTDHANDLE
+    xor edx, edx
+    call emit_rip_fixup_d
+    lea rcx, [rel tpl_save_stdout_bss]  ; mov [rip + g_h_stdout], rax
+    mov edx, 3
     call emit_bytes
+    mov ecx, FIX_BSS_STDOUT
+    xor edx, edx
+    call emit_rip_fixup_d
+.start_call_main:
+    mov ecx, FIX_CODE_FN
+    mov edx, [rel main_fn_idx]
+    call emit_call_rel32
+    lea rcx, [rel tpl_exit_pre]         ; xor ecx, ecx; call [ExitProcess]
+    mov edx, 4
+    call emit_bytes
+    mov ecx, FIX_IAT_EXITPROCESS
+    xor edx, edx
+    call emit_rip_fixup_d
+    mov cl, 0xCC
+    call emit_b
 
-; Pass 2: Lower A-IR stream -> x86-64 machine code
-.emit_ir_loop:
+; Pass 2: Lower A-IR stream per function -> RBP-framed x86-64 machine code
     xor rsi, rsi
 .ir_loop:
     cmp rsi, [rel ir_count]
@@ -691,6 +858,18 @@ codegen_x64:
     shl rbx, 5
     add rbx, r12
     mov eax, [rbx + 0x00]
+    cmp eax, IR_FN_BEGIN
+    je .emit_fn_begin
+    cmp eax, IR_FN_END
+    je .ir_next
+    cmp eax, IR_PARAM
+    je .emit_param
+    cmp eax, IR_CALL
+    je .emit_call
+    cmp eax, IR_RET_VAL
+    je .emit_ret_val
+    cmp eax, IR_RET
+    je .emit_ret
     cmp eax, IR_CALL_PRINT
     je .emit_print_pool
     cmp eax, IR_STORE_INT
@@ -727,23 +906,257 @@ codegen_x64:
     je .emit_jnz
     cmp eax, IR_MOV_TMP
     je .emit_mov_tmp
-    cmp eax, IR_RET
-    je .emit_ret
+    jmp .ir_next
+
+.emit_fn_begin:
+    mov ecx, [rbx + 0x04]               ; fn_id
+    mov rax, [rel ptr_fn_code_offs]
+    mov edx, [rel code_len]
+    mov [rax + rcx*4], edx
+    mov edx, esi
+    call setup_fn_frame                 ; eax = frame_size (%16==0, >=0x30)
+    mov r13d, eax
+    mov [rel frame_size], rax
+    ; push rbp ; mov rbp, rsp ; sub rsp, frame_size
+    lea rcx, [rel tpl_prologue]
+    mov edx, 4
+    call emit_bytes
+    cmp r13d, 127
+    ja .pro_d32
+    mov cl, 0x48
+    call emit_b
+    mov cl, 0x83
+    call emit_b
+    mov cl, 0xEC
+    call emit_b
+    mov cl, r13b
+    call emit_b
+    jmp .ir_next
+.pro_d32:
+    mov cl, 0x48
+    call emit_b
+    mov cl, 0x81
+    call emit_b
+    mov cl, 0xEC
+    call emit_b
+    mov ecx, r13d
+    call emit_d
+    jmp .ir_next
+
+; ---- IR_PARAM(dst=local_id, op0=param_idx, op1=type_id) ----
+.emit_param:
+    mov r13d, [rbx + 0x08]              ; param_idx
+    mov r14d, [rbx + 0x10]              ; type_id
+    mov ecx, [rbx + 0x04]
+    call local_off
+    mov r15d, eax                       ; dst_off (positive distance from rbp)
+
+    ; Move incoming param into volatile rax without clobbering rcx/rdx/r8/r9!
+    cmp r13d, 0
+    je .pm_rcx
+    cmp r13d, 1
+    je .pm_rdx
+    cmp r13d, 2
+    je .pm_r8
+    cmp r13d, 3
+    je .pm_r9
+    ; Stack arg: [rbp + 0x30 + (param_idx - 4) * 8]
+    mov ecx, r13d
+    sub ecx, 4
+    shl ecx, 3
+    add ecx, 0x30
+    call emit_load_rax_rbp_pos
+    jmp .pm_store
+.pm_rcx:
+    lea rcx, [rel seq_mov_rax_rcx]
+    mov edx, 3
+    call emit_bytes
+    jmp .pm_store
+.pm_rdx:
+    lea rcx, [rel seq_mov_rax_rdx]
+    mov edx, 3
+    call emit_bytes
+    jmp .pm_store
+.pm_r8:
+    lea rcx, [rel seq_mov_rax_r8]
+    mov edx, 3
+    call emit_bytes
+    jmp .pm_store
+.pm_r9:
+    lea rcx, [rel seq_mov_rax_r9]
+    mov edx, 3
+    call emit_bytes
+.pm_store:
+    cmp r14d, TY_STR
+    jne .pm_scalar
+    ; Dereference caller {ptr,len} pointer into callee 16B slot via volatile r10,r11
+    lea rcx, [rel seq_load_str_rax_r10_r11]
+    mov edx, 7
+    call emit_bytes
+    mov ecx, r15d
+    call emit_store_rbp_r10
+    lea rcx, [r15 - 8]
+    call emit_store_rbp_r11
+    jmp .ir_next
+.pm_scalar:
+    mov ecx, r15d
+    call emit_store_rbp_rax
+    jmp .ir_next
+
+; ---- IR_CALL(dst=ret_tmp|-1, op0=(fn_id<<32)|argc, op1=(ret_ty<<32)|ir_arg_start) ----
+.emit_call:
+    mov rax, [rbx + 0x08]
+    mov r14d, eax                       ; argc
+    shr rax, 32
+    mov r13d, eax                       ; fn_id
+    mov ecx, r13d
+    call fn_ptr
+    mov r15, rax                        ; callee fn_buf entry
+    mov edi, [rbx + 0x10]               ; ir_arg_start
+
+    ; Pass 1: stack args (i = 4 .. argc - 1) -> [rsp + 0x20 + (i-4)*8]
+    mov r11d, 4
+.call_stk_loop:
+    cmp r11d, r14d
+    jae .call_reg_args
+    push r11
+    sub rsp, 0x28
+    lea rax, [rdi + r11]
+    mov rcx, [rel ptr_ir_arg_buf]
+    mov ecx, [rcx + rax*4]              ; arg_tmp
+    call local_off
+    mov r10d, eax                       ; arg_off
+    mov ecx, [r15 + 0x08]               ; callee param_start
+    add ecx, r11d
+    call param_ptr
+    mov eax, [rax + 0x08]               ; param type_id
+    cmp eax, TY_STR
+    jne .cs_val
+    mov ecx, r10d
+    call emit_lea_rax_rbp
+    jmp .cs_store
+.cs_val:
+    mov ecx, r10d
+    call emit_load_rax_rbp
+.cs_store:
+    mov r11, [rsp + 0x28]
+    mov ecx, r11d
+    sub ecx, 4
+    shl ecx, 3
+    add ecx, 0x20
+    call emit_store_rsp_pos_rax
+    add rsp, 0x28
+    pop r11
+    inc r11d
+    jmp .call_stk_loop
+
+    ; Pass 2: register args (i = 0 .. min(argc,4)-1) -> rcx, rdx, r8, r9
+.call_reg_args:
+    xor r11d, r11d
+.call_reg_loop:
+    cmp r11d, r14d
+    jae .call_emit
+    cmp r11d, 4
+    jae .call_emit
+    push r11
+    sub rsp, 0x28
+    lea rax, [rdi + r11]
+    mov rcx, [rel ptr_ir_arg_buf]
+    mov ecx, [rcx + rax*4]
+    call local_off
+    mov r10d, eax                       ; arg_off
+    mov ecx, [r15 + 0x08]
+    add ecx, r11d
+    call param_ptr
+    mov eax, [rax + 0x08]               ; param type_id
+    mov r11, [rsp + 0x28]
+    cmp eax, TY_STR
+    je .cr_str
+    mov ecx, r10d
+    cmp r11d, 0
+    je .cr_v0
+    cmp r11d, 1
+    je .cr_v1
+    cmp r11d, 2
+    je .cr_v2
+    call emit_load_r9_rbp
+    jmp .cr_next
+.cr_v0: call emit_load_rcx_rbp
+    jmp .cr_next
+.cr_v1: call emit_load_rdx_rbp
+    jmp .cr_next
+.cr_v2: call emit_load_r8_rbp
+    jmp .cr_next
+.cr_str:
+    mov ecx, r10d
+    cmp r11d, 0
+    je .cr_s0
+    cmp r11d, 1
+    je .cr_s1
+    cmp r11d, 2
+    je .cr_s2
+    call emit_lea_r9_rbp
+    jmp .cr_next
+.cr_s0: call emit_lea_rcx_rbp
+    jmp .cr_next
+.cr_s1: call emit_lea_rdx_rbp
+    jmp .cr_next
+.cr_s2: call emit_lea_r8_rbp
+.cr_next:
+    add rsp, 0x28
+    pop r11
+    inc r11d
+    jmp .call_reg_loop
+
+.call_emit:
+    mov ecx, FIX_CODE_FN
+    mov edx, r13d
+    call emit_call_rel32
+
+    ; Store return value if dst != -1
+    mov ecx, [rbx + 0x04]
+    cmp ecx, -1
+    je .ir_next
+    call local_off
+    mov r14d, eax
+    mov ecx, r14d
+    call emit_store_rbp_rax
+    mov rax, [rbx + 0x10]
+    shr rax, 32                         ; ret_ty
+    cmp eax, TY_STR
+    jne .ir_next
+    lea rcx, [r14 - 8]
+    call emit_store_rbp_rdx
+    jmp .ir_next
+
+.emit_ret_val:
+    mov r13d, [rbx + 0x04]              ; type_id
+    mov ecx, [rbx + 0x08]
+    call local_off
+    mov r14d, eax
+    mov ecx, r14d
+    call emit_load_rax_rbp
+    cmp r13d, TY_STR
+    jne .rv_epi
+    lea rcx, [r14 - 8]
+    call emit_load_rdx_rbp
+.rv_epi:
+    call emit_epilogue
+    jmp .ir_next
+
+.emit_ret:
+    call emit_epilogue
     jmp .ir_next
 
 .emit_print_pool:
     mov r13, [rbx + 0x08]
-    lea rcx, [rel tpl_print_head]
-    mov edx, 8
+    call emit_load_stdout_rcx
+    lea rcx, [rel tpl_lea_rdx_rip]
+    mov edx, 3
     call emit_bytes
-    mov rdi, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, edi
-    lea rdx, [rdi + 4]
-    mov r8d, FIX_POOL_STR
-    mov r9d, r13d
-    call add_fixup
+    mov ecx, FIX_POOL_STR
+    mov edx, r13d
+    call emit_rip_fixup_d
     lea rcx, [rel tpl_mov_r8d]
     mov edx, 2
     call emit_bytes
@@ -752,17 +1165,7 @@ codegen_x64:
     add rax, [rel ptr_pool_meta_buf]
     mov ecx, [rax + 0x04]
     call emit_d
-    lea rcx, [rel tpl_print_tail]
-    mov edx, 16
-    call emit_bytes
-    mov rdi, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, edi
-    lea rdx, [rdi + 4]
-    mov r8d, FIX_IAT_WRITEFILE
-    xor r9d, r9d
-    call add_fixup
+    call emit_print_tail_rbp
     jmp .ir_next
 
 .emit_store_int:
@@ -775,7 +1178,7 @@ codegen_x64:
     mov ecx, [rbx + 0x08]
     call local_off
     mov ecx, eax
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_store_str:
@@ -783,22 +1186,14 @@ codegen_x64:
     mov ecx, [rbx + 0x04]
     call local_off
     mov r14d, eax
-    mov cl, 0x48
-    call emit_b
-    mov cl, 0x8D
-    call emit_b
-    mov cl, 0x05
-    call emit_b
-    mov rdi, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, edi
-    lea rdx, [rdi + 4]
-    mov r8d, FIX_POOL_STR
-    mov r9d, r13d
-    call add_fixup
+    lea rcx, [rel tpl_lea_rax_rip]
+    mov edx, 3
+    call emit_bytes
+    mov ecx, FIX_POOL_STR
+    mov edx, r13d
+    call emit_rip_fixup_d
     mov ecx, r14d
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     mov cl, 0x48
     call emit_b
     mov cl, 0xB8
@@ -808,8 +1203,8 @@ codegen_x64:
     add rax, [rel ptr_pool_meta_buf]
     mov ecx, [rax + 0x04]
     call emit_q
-    lea rcx, [r14 + 8]
-    call emit_mov_rsp_store_rax
+    lea rcx, [r14 - 8]
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_copy_local:
@@ -823,15 +1218,15 @@ codegen_x64:
     call local_off
     mov r14d, eax
     mov ecx, edi
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     mov ecx, r14d
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     cmp r13d, TY_STR
     jne .ir_next
-    lea rcx, [rdi + 8]
-    call emit_mov_rax_load_rsp
-    lea rcx, [r14 + 8]
-    call emit_mov_rsp_store_rax
+    lea rcx, [rdi - 8]
+    call emit_load_rax_rbp
+    lea rcx, [r14 - 8]
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_print_local:
@@ -841,40 +1236,24 @@ codegen_x64:
     mov r14d, eax
     cmp r13d, TY_STR
     jne .pl_scalar
-    lea rcx, [rel tpl_mov_rcx_h]
-    mov edx, 5
-    call emit_bytes
+    call emit_load_stdout_rcx
     mov ecx, r14d
-    call emit_mov_rdx_load_rsp
-    lea rcx, [r14 + 8]
-    call emit_mov_r8_load_rsp
-    lea rcx, [rel tpl_print_tail]
-    mov edx, 16
-    call emit_bytes
-    mov rdi, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, edi
-    lea rdx, [rdi + 4]
-    mov r8d, FIX_IAT_WRITEFILE
-    xor r9d, r9d
-    call add_fixup
+    call emit_load_rdx_rbp
+    lea rcx, [r14 - 8]
+    call emit_load_r8_rbp
+    call emit_print_tail_rbp
     jmp .ir_next
 .pl_scalar:
-    lea rcx, [rel tpl_mov_rcx_h]
-    mov edx, 5
-    call emit_bytes
+    call emit_load_stdout_rcx
     mov ecx, r14d
-    call emit_mov_rdx_load_rsp
+    call emit_load_rdx_rbp
     mov ecx, r13d
     call emit_call_rt_for_type
     jmp .ir_next
 
 .emit_print_int:
     mov r13d, [rbx + 0x04]
-    lea rcx, [rel tpl_mov_rcx_h]
-    mov edx, 5
-    call emit_bytes
+    call emit_load_stdout_rcx
     mov cl, 0x48
     call emit_b
     mov cl, 0xBA
@@ -895,51 +1274,78 @@ codegen_x64:
     mov ecx, [rbx + 0x04]
     call local_off
     mov ecx, eax
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_load_local:
+    mov r13d, [rbx + 0x10]              ; type_id
     mov ecx, [rbx + 0x08]
     call local_off
-    mov ecx, eax
-    call emit_mov_rax_load_rsp
+    mov edi, eax
     mov ecx, [rbx + 0x04]
     call local_off
-    mov ecx, eax
-    call emit_mov_rsp_store_rax
+    mov r14d, eax
+    mov ecx, edi
+    call emit_load_rax_rbp
+    mov ecx, r14d
+    call emit_store_rbp_rax
+    cmp r13d, TY_STR
+    jne .ir_next
+    lea rcx, [rdi - 8]
+    call emit_load_rax_rbp
+    lea rcx, [r14 - 8]
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_store_tmp:
+    mov r13d, [rbx + 0x04]              ; type_id
     mov ecx, [rbx + 0x10]
     call local_off
-    mov ecx, eax
-    call emit_mov_rax_load_rsp
+    mov edi, eax
     mov ecx, [rbx + 0x08]
     call local_off
-    mov ecx, eax
-    call emit_mov_rsp_store_rax
+    mov r14d, eax
+    mov ecx, edi
+    call emit_load_rax_rbp
+    mov ecx, r14d
+    call emit_store_rbp_rax
+    cmp r13d, TY_STR
+    jne .ir_next
+    lea rcx, [rdi - 8]
+    call emit_load_rax_rbp
+    lea rcx, [r14 - 8]
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_mov_tmp:
     mov ecx, [rbx + 0x08]
     call local_off
     mov ecx, eax
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     mov ecx, [rbx + 0x04]
     call local_off
     mov ecx, eax
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     jmp .ir_next
 
 .emit_print_tmp:
     mov r13d, [rbx + 0x04]
-    lea rcx, [rel tpl_mov_rcx_h]
-    mov edx, 5
-    call emit_bytes
     mov ecx, [rbx + 0x08]
     call local_off
-    mov ecx, eax
-    call emit_mov_rdx_load_rsp
+    mov r14d, eax
+    cmp r13d, TY_STR
+    jne .pt_scalar
+    call emit_load_stdout_rcx
+    mov ecx, r14d
+    call emit_load_rdx_rbp
+    lea rcx, [r14 - 8]
+    call emit_load_r8_rbp
+    call emit_print_tail_rbp
+    jmp .ir_next
+.pt_scalar:
+    call emit_load_stdout_rcx
+    mov ecx, r14d
+    call emit_load_rdx_rbp
     mov ecx, r13d
     call emit_call_rt_for_type
     jmp .ir_next
@@ -949,18 +1355,17 @@ codegen_x64:
     mov r14, [rbx + 0x08]
     mov r13d, r14d                      ; operand_ty
     shr r14, 32                         ; op (BIN_*)
-    ; Load lhs -> rax, rhs -> rcx
     mov rax, [rbx + 0x10]
     shr rax, 32
     mov ecx, eax
     call local_off
     mov ecx, eax
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     mov rax, [rbx + 0x10]
     mov ecx, eax
     call local_off
     mov ecx, eax
-    call emit_mov_rcx_load_rsp
+    call emit_load_rcx_rbp
 
     cmp r14d, BIN_ADD
     je .bo_add
@@ -991,7 +1396,6 @@ codegen_x64:
     je .add64u
     cmp r13d, TY_USIZE
     je .add64u
-    ; i64 / isize
     lea rcx, [rel seq_add64]
     mov edx, 3
     call emit_bytes
@@ -1022,7 +1426,7 @@ codegen_x64:
     lea rcx, [rel seq_add8]
     mov edx, 2
     call emit_bytes
-    mov cl, 0x82                        ; jc (CF=1)
+    mov cl, 0x82
     jmp .bo_trap_ext
 .add16u:
     lea rcx, [rel seq_add16]
@@ -1198,11 +1602,10 @@ codegen_x64:
 
 .bo_div:
 .bo_mod:
-    ; Guard: if rcx == 0 -> trap_div0
     lea rcx, [rel seq_test_rcx]
     mov edx, 3
     call emit_bytes
-    mov cl, 0x84                        ; jz
+    mov cl, 0x84
     mov edx, FIX_CODE_TRAP_DIV0
     xor r8d, r8d
     call emit_jcc_rel32
@@ -1212,23 +1615,17 @@ codegen_x64:
     cmp r13d, TY_USIZE
     jbe .div_unsigned
 .div_signed:
-    ; Guard: if rcx == -1 && rax == INT_MIN(r13d) -> trap_ovf
-    ; Emit: cmp rcx, -1 (48 83 F9 FF) ; jne +skip ; int_min_check
-    ; Use a temp label or simple skip via short jne? Better: emit_jcc_rel32 to a tiny internal skip?
-    ; Even cleaner: push/check via label? No, alloc_label isn't safe after pass 1 — wait:
-    ; INT_MIN / -1 can emit `cmp rcx, -1; jne +24` — OR just compute exact byte length (19 bytes!):
-    ;   mov rdx, imm64 (10) + cmp rax, rdx (3) + je rel32 (6) = 19 bytes (0x13)!
-    lea rcx, [rel seq_cmp_rcx_m1_jne]   ; 48 83 F9 FF 75 13 (6 bytes)
+    lea rcx, [rel seq_cmp_rcx_m1_jne]
     mov edx, 6
     call emit_bytes
     mov ecx, r13d
     call emit_int_min_check
-    lea rcx, [rel seq_cqo_idiv]         ; 48 99 48 F7 F9 (5 bytes)
+    lea rcx, [rel seq_cqo_idiv]
     mov edx, 5
     call emit_bytes
     cmp r14d, BIN_MOD
     jne .div_done
-    lea rcx, [rel seq_mov_rax_rdx]      ; 48 89 D0 (3 bytes)
+    lea rcx, [rel seq_mov_rax_rdx]
     mov edx, 3
     call emit_bytes
 .div_done:
@@ -1236,7 +1633,7 @@ codegen_x64:
     call emit_ext_rax
     jmp .bo_store
 .div_unsigned:
-    lea rcx, [rel seq_xor_rdx_div]      ; 48 31 D2 48 F7 F1 (6 bytes)
+    lea rcx, [rel seq_xor_rdx_div]
     mov edx, 6
     call emit_bytes
     cmp r14d, BIN_MOD
@@ -1247,20 +1644,17 @@ codegen_x64:
     jmp .bo_store
 
 .bo_cmp:
-    ; cmp rax, rcx (48 39 C8) ; setcc al (0F 9x C0) ; movzx eax, al (0F B6 C0)
     lea rcx, [rel seq_cmp_rax_rcx]
     mov edx, 3
     call emit_bytes
     mov cl, 0x0F
     call emit_b
-    ; Choose setcc opcode based on op & signedness
-    mov r15d, 0x94                      ; sete
+    mov r15d, 0x94
     cmp r14d, BIN_EQ
     je .setcc_go
-    mov r15d, 0x95                      ; setne
+    mov r15d, 0x95
     cmp r14d, BIN_NEQ
     je .setcc_go
-    ; Check unsigned/char vs signed
     cmp r13d, TY_U8
     jb .cmp_signed
     cmp r13d, TY_USIZE
@@ -1274,7 +1668,7 @@ codegen_x64:
     je .sle
     cmp r14d, BIN_GT
     je .sg
-    mov r15d, 0x9D                      ; setge
+    mov r15d, 0x9D
     jmp .setcc_go
 .sl:  mov r15d, 0x9C
     jmp .setcc_go
@@ -1289,7 +1683,7 @@ codegen_x64:
     je .ule
     cmp r14d, BIN_GT
     je .ug
-    mov r15d, 0x93                      ; setae
+    mov r15d, 0x93
     jmp .setcc_go
 .ul:  mov r15d, 0x92
     jmp .setcc_go
@@ -1299,7 +1693,7 @@ codegen_x64:
 .setcc_go:
     mov cl, r15b
     call emit_b
-    lea rcx, [rel seq_setcc_tail]       ; C0 0F B6 C0 (4 bytes)
+    lea rcx, [rel seq_setcc_tail]
     mov edx, 4
     call emit_bytes
 
@@ -1307,21 +1701,20 @@ codegen_x64:
     mov ecx, [rbx + 0x04]
     call local_off
     mov ecx, eax
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     jmp .ir_next
 
 ; ---- IR_UNOP ----
 .emit_unop:
     mov r14, [rbx + 0x08]
-    mov r13d, r14d                      ; type_id
-    shr r14, 32                         ; UN_*
+    mov r13d, r14d
+    shr r14, 32
     mov ecx, [rbx + 0x10]
     call local_off
     mov ecx, eax
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     cmp r14d, UN_NEG
     je .uo_neg
-    ; UN_NOT: xor al, 1 (34 01) -> already 0/1
     lea rcx, [rel seq_xor_al_1]
     mov edx, 2
     call emit_bytes
@@ -1338,26 +1731,26 @@ codegen_x64:
     mov ecx, [rbx + 0x04]
     call local_off
     mov ecx, eax
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     jmp .ir_next
 
 ; ---- IR_CAST ----
 .emit_cast:
     mov r14, [rbx + 0x08]
-    shr r14, 32                         ; dst_ty
+    shr r14, 32
     mov ecx, [rbx + 0x10]
     call local_off
     mov ecx, eax
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     mov ecx, r14d
     call emit_ext_rax
     mov ecx, [rbx + 0x04]
     call local_off
     mov ecx, eax
-    call emit_mov_rsp_store_rax
+    call emit_store_rbp_rax
     jmp .ir_next
 
-; ---- Short-circuit labels & jumps ----
+; ---- Labels & Jumps ----
 .emit_label:
     mov eax, [rbx + 0x04]
     mov rcx, [rel ptr_label_offs]
@@ -1375,7 +1768,7 @@ codegen_x64:
     mov ecx, [rbx + 0x08]
     call local_off
     mov ecx, eax
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     lea rcx, [rel seq_test_rax]
     mov edx, 3
     call emit_bytes
@@ -1389,7 +1782,7 @@ codegen_x64:
     mov ecx, [rbx + 0x08]
     call local_off
     mov ecx, eax
-    call emit_mov_rax_load_rsp
+    call emit_load_rax_rbp
     lea rcx, [rel seq_test_rax]
     mov edx, 3
     call emit_bytes
@@ -1397,22 +1790,6 @@ codegen_x64:
     mov edx, FIX_CODE_LABEL
     mov r8d, [rbx + 0x04]
     call emit_jcc_rel32
-    jmp .ir_next
-
-.emit_ret:
-    lea rcx, [rel tpl_exit_pre]
-    mov edx, 4
-    call emit_bytes
-    mov rdi, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, edi
-    lea rdx, [rdi + 4]
-    mov r8d, FIX_IAT_EXITPROCESS
-    xor r9d, r9d
-    call add_fixup
-    mov cl, 0xCC
-    call emit_b
 
 .ir_next:
     inc rsi
@@ -1505,8 +1882,6 @@ codegen_x64:
 
 .done_ok:
     mov eax, 1
-    jmp .ret
-.ret:
     add rsp, 0x20
     pop r15
     pop r14
@@ -1517,39 +1892,25 @@ codegen_x64:
     pop rbx
     ret
 
-; emit_trap_stub(ecx = FIX_POOL_RAW_*)
-; Emits: sub rsp, 0x38 ; mov ecx, -12 ; call [GetStdHandle] ; mov rcx, rax ;
-;        lea rdx, [rip+msg] ; mov r8d, 32 ; lea r9, [rsp+0x28] ; mov qword [rsp+0x20], 0 ;
-;        call [WriteFile] ; mov ecx, 101 ; call [ExitProcess] ; int3
 emit_trap_stub:
     push rbx
     push r12
     sub rsp, 0x28
-    mov r12d, ecx                       ; FIX_POOL_RAW_*
+    mov r12d, ecx
 
-    lea rcx, [rel tpl_trap_head]        ; 48 83 EC 38 B9 F4 FF FF FF FF 15 (11 bytes)
+    lea rcx, [rel tpl_trap_head]
     mov edx, 11
     call emit_bytes
-    mov rbx, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, ebx
-    lea rdx, [rbx + 4]
-    mov r8d, FIX_IAT_GETSTDHANDLE
-    xor r9d, r9d
-    call add_fixup
+    mov ecx, FIX_IAT_GETSTDHANDLE
+    xor edx, edx
+    call emit_rip_fixup_d
 
-    lea rcx, [rel tpl_trap_mid]         ; 48 89 C1 48 8D 15 (6 bytes)
+    lea rcx, [rel tpl_trap_mid]
     mov edx, 6
     call emit_bytes
-    mov rbx, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, ebx
-    lea rdx, [rbx + 4]
-    mov r8d, r12d
-    xor r9d, r9d
-    call add_fixup
+    mov ecx, r12d
+    xor edx, edx
+    call emit_rip_fixup_d
 
     lea rcx, [rel tpl_mov_r8d]
     mov edx, 2
@@ -1557,29 +1918,19 @@ emit_trap_stub:
     mov ecx, 32
     call emit_d
 
-    lea rcx, [rel tpl_print_tail]
+    lea rcx, [rel tpl_print_tail_rsp]
     mov edx, 16
     call emit_bytes
-    mov rbx, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, ebx
-    lea rdx, [rbx + 4]
-    mov r8d, FIX_IAT_WRITEFILE
-    xor r9d, r9d
-    call add_fixup
+    mov ecx, FIX_IAT_WRITEFILE
+    xor edx, edx
+    call emit_rip_fixup_d
 
-    lea rcx, [rel tpl_trap_exit]        ; B9 65 00 00 00 FF 15 (7 bytes -> exit 101)
+    lea rcx, [rel tpl_trap_exit]
     mov edx, 7
     call emit_bytes
-    mov rbx, [rel code_len]
-    xor ecx, ecx
-    call emit_d
-    mov ecx, ebx
-    lea rdx, [rbx + 4]
-    mov r8d, FIX_IAT_EXITPROCESS
-    xor r9d, r9d
-    call add_fixup
+    mov ecx, FIX_IAT_EXITPROCESS
+    xor edx, edx
+    call emit_rip_fixup_d
     mov cl, 0xCC
     call emit_b
 
@@ -1588,9 +1939,11 @@ emit_trap_stub:
     pop rbx
     ret
 
+; codegen_apply_fixups(ecx = rdata_rva, edx = idata_rva, r8d = bss_rva)
 codegen_apply_fixups:
     push rbx
     push rsi
+    push rdi
     push r12
     push r13
     push r14
@@ -1598,6 +1951,7 @@ codegen_apply_fixups:
 
     mov r12d, ecx
     mov r13d, edx
+    mov edi, r8d                        ; bss_rva
     mov r14, [rel ptr_fixup_buf]
     mov r15, [rel ptr_code_buf]
 
@@ -1643,6 +1997,10 @@ codegen_apply_fixups:
     je .t_trap_div0
     cmp eax, FIX_CODE_LABEL
     je .t_label
+    cmp eax, FIX_CODE_FN
+    je .t_fn
+    cmp eax, FIX_BSS_STDOUT
+    je .t_bss_stdout
     cmp eax, FIX_POOL_RAW_OVF
     je .t_raw_ovf
     cmp eax, FIX_POOL_RAW_DIV0
@@ -1653,31 +2011,31 @@ codegen_apply_fixups:
     add rax, [rel ptr_pool_meta_buf]
     mov eax, [rax + 0x0C]
     jmp .patch
-.t_getstd:    mov eax, r13d
+.t_getstd:     mov eax, r13d
     add eax, EMIT_IAT_GETSTD_OFF
     jmp .patch
-.t_write:     mov eax, r13d
+.t_write:      mov eax, r13d
     add eax, EMIT_IAT_WRITE_OFF
     jmp .patch
-.t_exit:      mov eax, r13d
+.t_exit:       mov eax, r13d
     add eax, EMIT_IAT_EXIT_OFF
     jmp .patch
-.t_rt_u64:    mov eax, PE_TEXT_RVA
+.t_rt_u64:     mov eax, PE_TEXT_RVA
     add eax, [rel rt_off_u64]
     jmp .patch
-.t_rt_i64:    mov eax, PE_TEXT_RVA
+.t_rt_i64:     mov eax, PE_TEXT_RVA
     add eax, [rel rt_off_i64]
     jmp .patch
-.t_rt_bool:   mov eax, PE_TEXT_RVA
+.t_rt_bool:    mov eax, PE_TEXT_RVA
     add eax, [rel rt_off_bool]
     jmp .patch
-.t_rt_char:   mov eax, PE_TEXT_RVA
+.t_rt_char:    mov eax, PE_TEXT_RVA
     add eax, [rel rt_off_char]
     jmp .patch
-.t_trap_ovf:  mov eax, PE_TEXT_RVA
+.t_trap_ovf:   mov eax, PE_TEXT_RVA
     add eax, [rel rt_off_trap_ovf]
     jmp .patch
-.t_trap_div0: mov eax, PE_TEXT_RVA
+.t_trap_div0:  mov eax, PE_TEXT_RVA
     add eax, [rel rt_off_trap_div0]
     jmp .patch
 .t_label:
@@ -1685,6 +2043,15 @@ codegen_apply_fixups:
     mov rcx, [rel ptr_label_offs]
     mov eax, [rcx + rax*4]
     add eax, PE_TEXT_RVA
+    jmp .patch
+.t_fn:
+    mov eax, [rbx + 0x0C]
+    mov rcx, [rel ptr_fn_code_offs]
+    mov eax, [rcx + rax*4]
+    add eax, PE_TEXT_RVA
+    jmp .patch
+.t_bss_stdout:
+    mov eax, edi
     jmp .patch
 .t_raw_ovf:
     mov eax, r12d
@@ -1706,29 +2073,42 @@ codegen_apply_fixups:
     pop r14
     pop r13
     pop r12
+    pop rdi
     pop rsi
     pop rbx
     ret
 
 section .rdata
-    msg_code_ovf:    db "x86-64 code buffer capacity exceeded", 0
-    msg_fix_ovf:     db "fixup table capacity exceeded", 0
-    msg_trap_ovf:    db "runtime panic: integer overflow\n"   ; exact 32 bytes
-    msg_trap_div0:   db "runtime panic: division by zero\n"   ; exact 32 bytes
+    msg_code_ovf:         db "x86-64 code buffer capacity exceeded", 0
+    msg_fix_ovf:          db "fixup table capacity exceeded", 0
+    msg_trap_ovf:         db "runtime panic: integer overflow\n"
+    msg_trap_div0:        db "runtime panic: division by zero\n"
 
-    tpl_getstd_pre:  db 0xB9, 0xF5, 0xFF, 0xFF, 0xFF, 0xFF, 0x15
-    tpl_save_stdout: db 0x48, 0x89, 0x44, 0x24, 0x30
-    tpl_mov_rcx_h:   db 0x48, 0x8B, 0x4C, 0x24, 0x30
-    tpl_print_head:  db 0x48, 0x8B, 0x4C, 0x24, 0x30, 0x48, 0x8D, 0x15
-    tpl_mov_r8d:     db 0x41, 0xB8
-    tpl_print_tail:  db 0x4C, 0x8D, 0x4C, 0x24, 0x28, 0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x15
-    tpl_exit_pre:    db 0x31, 0xC9, 0xFF, 0x15
+    tpl_start_sub:        db 0x48, 0x83, 0xEC, 0x28
+    tpl_getstd_pre:       db 0xB9, 0xF5, 0xFF, 0xFF, 0xFF, 0xFF, 0x15
+    tpl_save_stdout_bss:  db 0x48, 0x89, 0x05
+    tpl_mov_rcx_bss:      db 0x48, 0x8B, 0x0D
+    tpl_lea_rax_rip:      db 0x48, 0x8D, 0x05
+    tpl_lea_rdx_rip:      db 0x48, 0x8D, 0x15
+    tpl_mov_r8d:          db 0x41, 0xB8
+    tpl_print_tail_rbp:   db 0x4C, 0x8D, 0x4D, 0xF8, 0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x15
+    tpl_print_tail_rsp:   db 0x4C, 0x8D, 0x4C, 0x24, 0x28, 0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x15
+    tpl_prologue:         db 0x55, 0x48, 0x89, 0xE5
+    tpl_epilogue:         db 0x48, 0x89, 0xEC, 0x5D, 0xC3
+    tpl_exit_pre:         db 0x31, 0xC9, 0xFF, 0x15
 
-    tpl_trap_head:   db 0x48, 0x83, 0xEC, 0x30, 0xB9, 0xF4, 0xFF, 0xFF, 0xFF, 0xFF, 0x15
-    tpl_trap_mid:    db 0x48, 0x89, 0xC1, 0x48, 0x8D, 0x15
-    tpl_trap_exit:   db 0xB9, 0x65, 0x00, 0x00, 0x00, 0xFF, 0x15
+    tpl_trap_head:        db 0x48, 0x83, 0xEC, 0x30, 0xB9, 0xF4, 0xFF, 0xFF, 0xFF, 0xFF, 0x15
+    tpl_trap_mid:         db 0x48, 0x89, 0xC1, 0x48, 0x8D, 0x15
+    tpl_trap_exit:        db 0xB9, 0x65, 0x00, 0x00, 0x00, 0xFF, 0x15
 
-    ; Instruction snippets
+    ; Parameter shuffle sequences (non-clobbering volatile loads)
+    seq_mov_rax_rcx:           db 0x48, 0x89, 0xC8
+    seq_mov_rax_rdx:           db 0x48, 0x89, 0xD0
+    seq_mov_rax_r8:            db 0x4C, 0x89, 0xC0
+    seq_mov_rax_r9:            db 0x4C, 0x89, 0xC8
+    seq_load_str_rax_r10_r11:  db 0x4C, 0x8B, 0x10, 0x4C, 0x8B, 0x58, 0x08
+
+    ; Arithmetic / compare / extension sequences
     seq_add8:            db 0x00, 0xC8
     seq_add16:           db 0x66, 0x01, 0xC8
     seq_add32:           db 0x01, 0xC8
@@ -1752,7 +2132,6 @@ section .rdata
     seq_cmp_rax_rcx:     db 0x48, 0x39, 0xC8
     seq_cqo_idiv:        db 0x48, 0x99, 0x48, 0xF7, 0xF9
     seq_xor_rdx_div:     db 0x48, 0x31, 0xD2, 0x48, 0xF7, 0xF1
-    seq_mov_rax_rdx:     db 0x48, 0x89, 0xD0
     seq_setcc_tail:      db 0xC0, 0x0F, 0xB6, 0xC0
     seq_xor_al_1:        db 0x34, 0x01
     seq_neg_rax:         db 0x48, 0xF7, 0xD8

@@ -1,11 +1,72 @@
 ; ============================================================================
-; semantic.asm — AVON v0.0.4 Semantic Analyzer, Scoped Shadowing & Types
+; semantic.asm — AVON v0.0.5 Semantic Analyzer, Multi-Fn & Type Checker
+; Supports:
+;   - Forward & recursive calls across arbitrary top-level function order
+;   - Per-function isolated lexical scope stacks & local_id numbering
+;   - E010 (missing main), E011 (dup main / bad main sig), E012 (unknown fn)
+;   - E050 (dup fn), E051 (arg count), E052 (val return in void fn),
+;     E053 (bare return in non-void fn), E054 (missing return), E055 (void value)
 ; ============================================================================
 
 section .text
 
-; sym_lookup_active(rcx = name_off, edx = name_len) -> eax = sym_id (or -1)
-; Searches active scope stack backwards so inner bindings shadow outer ones.
+fn_ptr:
+    mov eax, ecx
+    imul rax, FN_SIZE
+    add rax, [rel ptr_fn_buf]
+    ret
+
+param_ptr:
+    mov eax, ecx
+    imul rax, PARAM_SIZE
+    add rax, [rel ptr_param_buf]
+    ret
+
+; fn_lookup(rcx = name_off, edx = name_len) -> eax = fn_id (or -1)
+fn_lookup:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    sub rsp, 0x20
+    mov r12, rcx
+    mov r13d, edx
+    xor rsi, rsi
+    mov rdi, [rel ptr_fn_buf]
+.loop:
+    cmp rsi, [rel fn_count]
+    jae .not_found
+    mov rbx, rsi
+    imul rbx, FN_SIZE
+    add rbx, rdi
+    cmp dword [rbx + 0x04], r13d
+    jne .next
+    mov rcx, [rel ptr_src_buf]
+    mov eax, [rbx + 0x00]
+    add rcx, rax
+    mov rdx, [rel ptr_src_buf]
+    add rdx, r12
+    mov r8d, r13d
+    call mem_eq
+    test eax, eax
+    jz .next
+    mov eax, esi
+    jmp .ret
+.next:
+    inc rsi
+    jmp .loop
+.not_found:
+    mov eax, -1
+.ret:
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
 sym_lookup_active:
     push rbx
     push rsi
@@ -23,7 +84,7 @@ sym_lookup_active:
     test rsi, rsi
     jz .not_found
     dec rsi
-    mov eax, [r14 + rsi*4]              ; sym_id
+    mov eax, [r14 + rsi*4]
     mov rbx, rax
     imul rbx, SYM_SIZE
     add rbx, rdi
@@ -55,8 +116,6 @@ sym_lookup_active:
     pop rbx
     ret
 
-; sym_lookup_cur_scope(rcx = name_off, edx = name_len) -> eax = sym_id (or -1)
-; Stops once sym.scope_depth < cur scope_depth -> allows inner shadowing, forbids same-block redecl!
 sym_lookup_cur_scope:
     push rbx
     push rsi
@@ -80,7 +139,7 @@ sym_lookup_cur_scope:
     add rbx, rdi
     mov ecx, [rbx + 0x20]
     cmp ecx, [rel scope_depth]
-    jb .not_found                       ; crossed into outer scope!
+    jb .not_found
     cmp dword [rbx + 0x08], r13d
     jne .loop
     mov rcx, [rel ptr_src_buf]
@@ -115,7 +174,6 @@ sym_ptr:
     add rax, [rel ptr_sym_buf]
     ret
 
-; sym_add(name_off=rcx, name_len=edx, type_id=r8d, is_mut=r9d, [rsp+0x28]=line, [rsp+0x30]=col) -> eax=sym_id (-1 ovf)
 sym_add:
     push rbx
     push rdi
@@ -135,18 +193,17 @@ sym_add:
     mov [r12 + 0x08], edx
     mov [r12 + 0x0C], r8d
     mov [r12 + 0x10], r9d
-    ; caller args shifted by 4*8 (0x20) + sub (0x28) = 0x48
-    mov eax, [rsp + 0x70]               ; 0x48 + 0x28
+    mov eax, [rsp + 0x70]
     mov [r12 + 0x14], eax
-    mov eax, [rsp + 0x78]               ; 0x48 + 0x30
+    mov eax, [rsp + 0x78]
     mov [r12 + 0x18], eax
-    mov r13, [rel local_count]
-    mov [r12 + 0x1C], r13d              ; local_id
-    inc r13
-    mov [rel local_count], r13
+    ; Per-function local_id numbering!
+    mov r13d, [rel cur_fn_local_cnt]
+    mov [r12 + 0x1C], r13d
+    inc r13d
+    mov [rel cur_fn_local_cnt], r13d
     mov eax, [rel scope_depth]
     mov [r12 + 0x20], eax
-    ; Push onto active scope stack
     mov rax, [rel ptr_scope_buf]
     mov [rax + rbx*4], edi
     inc rbx
@@ -179,7 +236,6 @@ unify_pair:
     mov r13d, edx
     mov r14d, r8d
     mov r15, r9
-
     call ast_at
     mov ebx, [rax + 0x00]
     mov [rsp + 0x20], ebx
@@ -187,7 +243,6 @@ unify_pair:
     call ast_at
     mov ebx, [rax + 0x00]
     mov [rsp + 0x24], ebx
-
     cmp dword [rsp + 0x20], AST_LIT_INT
     jne .lhs_concrete
     cmp dword [rsp + 0x24], AST_LIT_INT
@@ -209,7 +264,6 @@ unify_pair:
     jz .fail
     mov eax, ebx
     jmp .ret
-
 .lhs_lit_rhs_conc:
     mov ecx, r13d
     mov edx, r14d
@@ -235,7 +289,6 @@ unify_pair:
     test eax, eax
     jz .fail
     jmp .err_mismatch
-
 .lhs_concrete:
     cmp dword [rsp + 0x24], AST_LIT_INT
     jne .both_concrete
@@ -263,7 +316,6 @@ unify_pair:
     test eax, eax
     jz .fail
     jmp .err_mismatch
-
 .both_concrete:
     mov ecx, r12d
     xor edx, edx
@@ -309,6 +361,105 @@ unify_pair:
     pop rbx
     ret
 
+; check_call_expr(ecx = AST_CALL_EXPR idx, edx = allow_void (0/1)) -> eax = ret_ty (0 on err)
+check_call_expr:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov r12d, edx                       ; allow_void
+    call ast_at
+    mov rbx, rax
+
+    mov ecx, [rbx + 0x10]               ; callee_off
+    mov edx, [rbx + 0x0C]               ; callee_len
+    call fn_lookup
+    cmp eax, -1
+    je .err_unknown
+    mov r13d, eax                       ; fn_id
+    mov ecx, eax
+    call fn_ptr
+    mov r14, rax                        ; fn entry
+
+    ; Check argc == param_count
+    mov ecx, [rbx + 0x18]               ; arg_count
+    cmp ecx, [r14 + 0x0C]
+    jne .err_argc
+
+    ; Track max outgoing call args for current fn stack frame!
+    mov eax, [rbx + 0x18]
+    cmp eax, [rel cur_fn_max_args]
+    jbe .max_ok
+    mov [rel cur_fn_max_args], eax
+.max_ok:
+    ; Typecheck each argument against parameter type (supports bidirectional literals + widening!)
+    xor rsi, rsi
+    mov r15d, [r14 + 0x08]              ; param_start
+    mov edi, [rbx + 0x14]               ; arg_start
+.arg_loop:
+    cmp esi, [rbx + 0x18]
+    jae .args_ok
+    lea rcx, [r15 + rsi]
+    call param_ptr
+    mov edx, [rax + 0x08]               ; param expected type
+    lea rax, [rdi + rsi]
+    mov rcx, [rel ptr_call_arg_buf]
+    mov ecx, [rcx + rax*4]              ; arg expr idx
+    call check_expr
+    test eax, eax
+    jz .fail
+    inc esi
+    jmp .arg_loop
+
+.args_ok:
+    mov eax, [r14 + 0x10]               ; ret_ty
+    ; Stamp packed (fn_id | ret_ty<<16) into AST_CALL_EXPR.0x1C
+    mov ecx, eax
+    shl ecx, 16
+    or ecx, r13d
+    mov [rbx + 0x1C], ecx
+    cmp eax, TY_VOID
+    jne .ret
+    test r12d, r12d
+    jnz .ret
+    ; void call used in value position!
+    lea rcx, [rel e055_code]
+    lea rdx, [rel msg_void_call_val]
+    mov r8d, [rbx + 0x04]
+    mov r9d, [rbx + 0x08]
+    call diag_err_at
+    jmp .fail
+
+.err_unknown:
+    lea rcx, [rel e012_code]
+    lea rdx, [rel msg_only_print]
+    mov r8d, [rbx + 0x04]
+    mov r9d, [rbx + 0x08]
+    call diag_err_at
+    jmp .fail
+.err_argc:
+    lea rcx, [rel e051_code]
+    lea rdx, [rel msg_bad_argc]
+    mov r8d, [rbx + 0x04]
+    mov r9d, [rbx + 0x08]
+    call diag_err_at
+.fail:
+    xor eax, eax
+.ret:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
 check_expr:
     push rbx
     push r12
@@ -335,8 +486,17 @@ check_expr:
     je .chk_cast
     cmp eax, AST_BINARY
     je .chk_binary
+    cmp eax, AST_CALL_EXPR
+    je .chk_call
     xor eax, eax
     jmp .ret
+.chk_call:
+    xor edx, edx                        ; allow_void = 0
+    call check_call_expr
+    test eax, eax
+    jz .fail
+    mov r13d, eax
+    jmp .check_compat
 .chk_str:  mov r13d, TY_STR
     jmp .check_compat
 .chk_bool: mov r13d, TY_BOOL
@@ -543,25 +703,77 @@ check_expr:
     pop rbx
     ret
 
-; sem_check_if(ecx = AST_IF node_idx) -> eax (1/0)
+; node_always_returns(ecx = AST node_idx) -> eax (1 if every path returns)
+node_always_returns:
+    push rbx
+    push rsi
+    push r12
+    push r13
+    sub rsp, 0x28
+    call ast_at
+    mov rbx, rax
+    mov eax, [rbx + 0x00]
+    cmp eax, AST_RETURN
+    je .yes
+    cmp eax, AST_IF
+    je .chk_if
+    cmp eax, AST_BLOCK
+    je .chk_blk
+    jmp .no
+.chk_if:
+    cmp dword [rbx + 0x14], -1
+    je .no
+    mov ecx, [rbx + 0x10]
+    call node_always_returns
+    test eax, eax
+    jz .no
+    mov ecx, [rbx + 0x14]
+    call node_always_returns
+    jmp .ret
+.chk_blk:
+    mov r12d, [rbx + 0x0C]
+    mov r13d, [rbx + 0x10]
+    xor rsi, rsi
+.bl_loop:
+    cmp esi, r12d
+    jae .no
+    lea rax, [r13 + rsi]
+    mov rcx, [rel ptr_stmt_list_buf]
+    mov ecx, [rcx + rax*4]
+    call node_always_returns
+    test eax, eax
+    jnz .yes
+    inc esi
+    jmp .bl_loop
+.yes: mov eax, 1
+    jmp .ret
+.no:  xor eax, eax
+.ret:
+    add rsp, 0x28
+    pop r13
+    pop r12
+    pop rsi
+    pop rbx
+    ret
+
 sem_check_if:
     push rbx
     push r12
     sub rsp, 0x28
     call ast_at
     mov rbx, rax
-    mov ecx, [rbx + 0x0C]               ; cond_idx
+    mov ecx, [rbx + 0x0C]
     xor edx, edx
     call check_expr
     test eax, eax
     jz .fail
     cmp eax, TY_BOOL
     jne .err_cond
-    mov ecx, [rbx + 0x10]               ; then_blk
+    mov ecx, [rbx + 0x10]
     call sem_check_block
     test eax, eax
     jz .fail
-    mov r12d, [rbx + 0x14]              ; else_node
+    mov r12d, [rbx + 0x14]
     cmp r12d, -1
     je .ok
     mov ecx, r12d
@@ -592,7 +804,6 @@ sem_check_if:
     pop rbx
     ret
 
-; sem_check_block(ecx = AST_BLOCK node_idx) -> eax (1/0)
 sem_check_block:
     push rbx
     push rsi
@@ -602,15 +813,11 @@ sem_check_block:
     push r14
     push r15
     sub rsp, 0x40
-
     call ast_at
-    mov r12d, [rax + 0x0C]              ; count
-    mov r13d, [rax + 0x10]              ; start
-
-    ; Enter new lexical scope
-    mov r15, [rel active_sym_count]     ; saved active count
+    mov r12d, [rax + 0x0C]
+    mov r13d, [rax + 0x10]
+    mov r15, [rel active_sym_count]
     inc dword [rel scope_depth]
-
     xor rsi, rsi
 .loop:
     cmp esi, r12d
@@ -618,6 +825,7 @@ sem_check_block:
     lea rax, [r13 + rsi]
     mov rcx, [rel ptr_stmt_list_buf]
     mov ecx, [rcx + rax*4]
+    mov [rsp + 0x3C], ecx               ; save stmt idx
     call ast_at
     mov rbx, rax
     mov eax, [rbx + 0x00]
@@ -627,6 +835,10 @@ sem_check_block:
     je .c_assign
     cmp eax, AST_CALL_STMT
     je .c_call
+    cmp eax, AST_CALL_EXPR_STMT
+    je .c_call_stmt
+    cmp eax, AST_RETURN
+    je .c_return
     cmp eax, AST_IF
     je .c_if
     cmp eax, AST_WHILE
@@ -644,8 +856,8 @@ sem_check_block:
     jmp .next
 
 .c_let:
-    mov ecx, [rbx + 0x10]               ; name_off (u32)
-    mov edx, [rbx + 0x0C]               ; name_len
+    mov ecx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
     call sym_lookup_cur_scope
     cmp eax, -1
     jne .err_redecl
@@ -659,11 +871,10 @@ sem_check_block:
     call check_expr
     test eax, eax
     jz .fail
-    mov r14d, eax                       ; resolved_ty
+    mov r14d, eax
     mov ecx, r14d
     shl ecx, 16
     or dword [rbx + 0x18], ecx
-    ; sym_add(name_off, name_len, type_id, is_mut, line, col)
     mov ecx, [rbx + 0x10]
     mov edx, [rbx + 0x0C]
     mov r8d, r14d
@@ -676,11 +887,11 @@ sem_check_block:
     call sym_add
     cmp eax, -1
     je .fail
-    mov [rbx + 0x14], eax               ; stamp sym_id into AST_LET_DECL!
+    mov [rbx + 0x14], eax
     jmp .next
 
 .c_assign:
-    mov rcx, [rbx + 0x10]
+    mov ecx, [rbx + 0x10]
     mov edx, [rbx + 0x0C]
     call sym_lookup_active
     cmp eax, -1
@@ -699,15 +910,6 @@ sem_check_block:
     jmp .next
 
 .c_call:
-    cmp dword [rbx + 0x0C], 5
-    jne .err_bad_call
-    mov rcx, [rel ptr_src_buf]
-    add rcx, [rbx + 0x10]
-    lea rdx, [rel s_print_name]
-    mov r8d, 5
-    call mem_eq
-    test eax, eax
-    jz .err_bad_call
     mov ecx, [rbx + 0x18]
     xor edx, edx
     call check_expr
@@ -716,10 +918,39 @@ sem_check_block:
     mov [rbx + 0x1C], eax
     jmp .next
 
+.c_call_stmt:
+    mov ecx, [rbx + 0x0C]               ; AST_CALL_EXPR idx
+    mov edx, 1                          ; allow_void = 1
+    call check_call_expr
+    test eax, eax
+    jz .fail
+    jmp .next
+
+.c_return:
+    mov r14d, [rbx + 0x0C]              ; expr_idx (-1 if bare)
+    mov eax, [rel cur_fn_ret_ty]
+    cmp eax, TY_VOID
+    jne .ret_nonvoid
+    cmp r14d, -1
+    je .next
+    lea rcx, [rel e052_code]
+    lea rdx, [rel msg_ret_in_void]
+    mov r8d, [rbx + 0x04]
+    mov r9d, [rbx + 0x08]
+    call diag_err_at
+    jmp .fail
+.ret_nonvoid:
+    cmp r14d, -1
+    je .err_bare_ret
+    mov ecx, r14d
+    mov edx, eax                        ; expected = cur_fn_ret_ty
+    call check_expr
+    test eax, eax
+    jz .fail
+    jmp .next
+
 .c_if:
-    lea rax, [r13 + rsi]
-    mov rcx, [rel ptr_stmt_list_buf]
-    mov ecx, [rcx + rax*4]
+    mov ecx, [rsp + 0x3C]
     call sem_check_if
     test eax, eax
     jz .fail
@@ -751,32 +982,31 @@ sem_check_block:
     jmp .next
 
 .c_for:
-    mov ecx, [rbx + 0x1C]               ; meta_idx
+    mov ecx, [rbx + 0x1C]
     call ast_at
-    mov r14, rax                        ; AST_FOR_META
-    mov ecx, [r14 + 0x08]               ; start_expr
-    mov edx, [r14 + 0x0C]               ; end_expr
+    mov r14, rax
+    mov ecx, [r14 + 0x08]
+    mov edx, [r14 + 0x0C]
     xor r8d, r8d
     mov r9, rbx
     call unify_pair
     test eax, eax
     jz .fail
-    mov [rsp + 0x30], eax               ; elem_ty
+    mov [rsp + 0x30], eax
     mov ecx, eax
     call type_is_int
     test eax, eax
     jz .err_for_int
     mov eax, [rsp + 0x30]
-    mov [r14 + 0x14], eax               ; store elem_ty
+    mov [r14 + 0x14], eax
 
-    ; Open loop-variable scope wrapping the body block (allows shadowing outer loop var!)
-    mov [rsp + 0x38], r15               ; save outer active_sym_count
+    mov [rsp + 0x38], r15
     mov rdi, [rel active_sym_count]
     inc dword [rel scope_depth]
-    mov ecx, [rbx + 0x10]               ; var name_off
-    mov edx, [rbx + 0x0C]               ; var name_len
-    mov r8d, [rsp + 0x30]               ; elem_ty
-    xor r9d, r9d                        ; loop var is immutable!
+    mov ecx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
+    mov r8d, [rsp + 0x30]
+    xor r9d, r9d
     mov eax, [rbx + 0x04]
     mov [rsp + 0x20], rax
     mov eax, [rbx + 0x08]
@@ -784,9 +1014,9 @@ sem_check_block:
     call sym_add
     cmp eax, -1
     je .fail
-    mov [r14 + 0x10], eax               ; stamp sym_id into AST_FOR_META!
+    mov [r14 + 0x10], eax
     inc dword [rel loop_depth]
-    mov ecx, [rbx + 0x18]               ; body_blk_idx
+    mov ecx, [rbx + 0x18]
     call sem_check_block
     dec dword [rel loop_depth]
     dec dword [rel scope_depth]
@@ -802,17 +1032,13 @@ sem_check_block:
     jmp .next
 
 .c_blk:
-    lea rax, [r13 + rsi]
-    mov rcx, [rel ptr_stmt_list_buf]
-    mov ecx, [rcx + rax*4]
+    mov ecx, [rsp + 0x3C]
     call sem_check_block
     test eax, eax
     jz .fail
-
 .next:
     inc esi
     jmp .loop
-
 .ok:
     dec dword [rel scope_depth]
     mov [rel active_sym_count], r15
@@ -857,9 +1083,9 @@ sem_check_block:
     mov [rsp + 0x28], r14
     call diag_err_at_note
     jmp .fail
-.err_bad_call:
-    lea rcx, [rel e012_code]
-    lea rdx, [rel msg_only_print]
+.err_bare_ret:
+    lea rcx, [rel e053_code]
+    lea rdx, [rel msg_bare_ret]
     mov r8d, [rbx + 0x04]
     mov r9d, [rbx + 0x08]
     call diag_err_at
@@ -902,73 +1128,225 @@ sem_check_block:
 sem_check:
     push rbx
     push rsi
+    push rdi
     push r12
-    sub rsp, 0x20
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+
     mov qword [rel main_fn_count], 0
     mov qword [rel main_fn_idx], 0
     mov qword [rel sym_count], 0
     mov qword [rel active_sym_count], 0
-    mov dword [rel scope_depth], 0
-    mov dword [rel loop_depth], 0
-    mov qword [rel local_count], 0
+
+    ; Pass 1: Validate unique function signatures & locate main()
     xor rsi, rsi
-    mov r12, [rel ptr_ast_buf]
-.loop:
-    cmp rsi, [rel ast_count]
-    jae .after
-    mov rbx, rsi
-    shl rbx, 5
-    add rbx, r12
-    cmp dword [rbx + 0x00], AST_FN_DECL
-    jne .next
-    cmp dword [rbx + 0x0C], 4
-    jne .err_bad_fn
+.sig_loop:
+    cmp rsi, [rel fn_count]
+    jae .pass2
+    mov ecx, esi
+    call fn_ptr
+    mov rbx, rax
+    ; Check duplicate name against earlier functions [0..rsi)
+    xor rdi, rdi
+.dup_loop:
+    cmp rdi, rsi
+    jae .chk_is_main
+    mov ecx, edi
+    call fn_ptr
+    mov r12, rax
+    mov eax, [rbx + 0x04]
+    cmp eax, [r12 + 0x04]
+    jne .dup_next
     mov rcx, [rel ptr_src_buf]
-    add rcx, [rbx + 0x10]
+    mov eax, [rbx + 0x00]
+    add rcx, rax
+    mov rdx, [rel ptr_src_buf]
+    mov eax, [r12 + 0x00]
+    add rdx, rax
+    mov r8d, [rbx + 0x04]
+    call mem_eq
+    test eax, eax
+    jnz .err_dup_fn
+.dup_next:
+    inc rdi
+    jmp .dup_loop
+
+.chk_is_main:
+    cmp dword [rbx + 0x04], 4
+    jne .chk_params
+    mov rcx, [rel ptr_src_buf]
+    mov eax, [rbx + 0x00]
+    add rcx, rax
     lea rdx, [rel s_main_name]
     mov r8d, 4
     call mem_eq
     test eax, eax
-    jz .err_bad_fn
-    cmp qword [rel main_fn_count], 0
-    jne .err_dup_main
+    jz .chk_params
+    ; main must take 0 params and return void
+    cmp dword [rbx + 0x0C], 0
+    jne .err_bad_main
+    cmp dword [rbx + 0x10], TY_VOID
+    jne .err_bad_main
     mov [rel main_fn_idx], rsi
     mov qword [rel main_fn_count], 1
+
+.chk_params:
+    cmp dword [rbx + 0x0C], 16
+    ja .err_too_many_params
+    xor rdi, rdi
+    mov r13d, [rbx + 0x08]
+.pm_loop:
+    cmp edi, [rbx + 0x0C]
+    jae .sig_next
+    lea rcx, [r13 + rdi]
+    call param_ptr
+    cmp dword [rax + 0x08], TY_VOID
+    je .err_void_param
+    inc edi
+    jmp .pm_loop
+.sig_next:
+    inc rsi
+    jmp .sig_loop
+
+.pass2:
+    cmp qword [rel main_fn_count], 0
+    je .err_no_main
+
+    xor rsi, rsi
+.body_loop:
+    cmp rsi, [rel fn_count]
+    jae .ok
+    mov ecx, esi
+    call fn_ptr
+    mov rbx, rax
+    mov [rel cur_fn_id], esi
+    mov eax, [rbx + 0x10]
+    mov [rel cur_fn_ret_ty], eax
+    mov dword [rel cur_fn_local_cnt], 0
+    mov dword [rel cur_fn_max_args], 0
+    mov qword [rel active_sym_count], 0
+    mov dword [rel scope_depth], 1
+    mov dword [rel loop_depth], 0
+
+    ; Add immutable parameter symbols
+    xor rdi, rdi
+    mov r13d, [rbx + 0x08]
+.add_pm:
+    cmp edi, [rbx + 0x0C]
+    jae .chk_fn_body
+    lea rcx, [r13 + rdi]
+    call param_ptr
+    mov r14, rax
+    mov ecx, [r14 + 0x00]
+    mov edx, [r14 + 0x04]
+    call sym_lookup_cur_scope
+    cmp eax, -1
+    jne .err_dup_param
+    mov ecx, [r14 + 0x00]
+    mov edx, [r14 + 0x04]
+    mov r8d, [r14 + 0x08]
+    xor r9d, r9d
+    mov eax, [r14 + 0x0C]
+    mov [rsp + 0x20], rax
+    mov eax, [r14 + 0x10]
+    mov [rsp + 0x28], rax
+    call sym_add
+    cmp eax, -1
+    je .fail
+    mov [r14 + 0x14], eax               ; param sym_id
+    inc edi
+    jmp .add_pm
+
+.chk_fn_body:
     mov ecx, [rbx + 0x18]               ; body_blk_idx
     call sem_check_block
     test eax, eax
     jz .fail
-.next:
+
+    ; Definite return check for non-void functions
+    cmp dword [rbx + 0x10], TY_VOID
+    je .save_fn_stats
+    mov ecx, [rbx + 0x18]
+    call node_always_returns
+    test eax, eax
+    jz .err_missing_ret
+
+.save_fn_stats:
+    mov eax, [rel cur_fn_local_cnt]
+    mov [rbx + 0x24], eax
+    mov eax, [rel cur_fn_max_args]
+    mov [rbx + 0x2C], eax
     inc rsi
-    jmp .loop
-.after:
-    cmp qword [rel main_fn_count], 0
-    je .err_no_main
+    jmp .body_loop
+
+.ok:
     mov eax, 1
     jmp .ret
+
 .err_no_main:
     lea rcx, [rel e010_code]
     lea rdx, [rel msg_no_main]
     call diag_err
     jmp .fail
-.err_dup_main:
+.err_dup_fn:
+    ; Keep E011 specifically for duplicate main()!
+    cmp dword [rbx + 0x04], 4
+    jne .dup_non_main
+    mov rcx, [rel ptr_src_buf]
+    mov eax, [rbx + 0x00]
+    add rcx, rax
+    lea rdx, [rel s_main_name]
+    mov r8d, 4
+    call mem_eq
+    test eax, eax
+    jz .dup_non_main
     lea rcx, [rel e011_code]
     lea rdx, [rel msg_dup_main]
-    mov r8d, [rbx + 0x04]
-    mov r9d, [rbx + 0x08]
+    jmp .diag_rbx
+.dup_non_main:
+    lea rcx, [rel e050_code]
+    lea rdx, [rel msg_dup_fn]
+    jmp .diag_rbx
+.err_bad_main:
+    lea rcx, [rel e011_code]
+    lea rdx, [rel msg_bad_main]
+    jmp .diag_rbx
+.err_too_many_params:
+    lea rcx, [rel e051_code]
+    lea rdx, [rel msg_max_params]
+    jmp .diag_rbx
+.err_void_param:
+    lea rcx, [rel e026_code]
+    lea rdx, [rel msg_void_param]
+    mov r8d, [rax + 0x0C]
+    mov r9d, [rax + 0x10]
     call diag_err_at
     jmp .fail
-.err_bad_fn:
-    lea rcx, [rel e011_code]
-    lea rdx, [rel msg_only_main]
-    mov r8d, [rbx + 0x04]
-    mov r9d, [rbx + 0x08]
+.err_dup_param:
+    lea rcx, [rel e022_code]
+    lea rdx, [rel msg_dup_param]
+    mov r8d, [r14 + 0x0C]
+    mov r9d, [r14 + 0x10]
+    call diag_err_at
+    jmp .fail
+.err_missing_ret:
+    lea rcx, [rel e054_code]
+    lea rdx, [rel msg_missing_ret]
+.diag_rbx:
+    mov r8d, [rbx + 0x1C]
+    mov r9d, [rbx + 0x20]
     call diag_err_at
 .fail:
     xor eax, eax
 .ret:
-    add rsp, 0x20
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
     pop r12
+    pop rdi
     pop rsi
     pop rbx
     ret
@@ -978,8 +1356,17 @@ section .rdata
     s_print_name:      db "print", 0
     msg_no_main:       db "missing required 'fn main()' entry point", 0
     msg_dup_main:      db "duplicate 'fn main()' declaration", 0
-    msg_only_main:     db "only 'fn main()' is supported in v0.0.4 (user functions arrive in v0.0.5)", 0
-    msg_only_print:    db "unknown function call (only 'print' built-in exists in v0.0.4)", 0
+    msg_bad_main:      db "'fn main()' must take 0 parameters and return 'void' in v0.0.5", 0
+    msg_dup_fn:        db "duplicate function declaration", 0
+    msg_max_params:    db "too many parameters (maximum 16 in Stage 1)", 0
+    msg_void_param:    db "parameter cannot have type 'void'", 0
+    msg_dup_param:     db "duplicate parameter name", 0
+    msg_only_print:    db "unknown function call", 0
+    msg_bad_argc:      db "wrong number of arguments in function call", 0
+    msg_ret_in_void:   db "cannot return a value from a 'void' function", 0
+    msg_bare_ret:      db "non-'void' function must return a value", 0
+    msg_missing_ret:   db "not all control-flow paths return a value", 0
+    msg_void_call_val: db "cannot use result of 'void' function as a value", 0
     msg_undecl_var:    db "undeclared variable", 0
     msg_redecl:        db "cannot re-declare variable in the same scope", 0
     msg_void_var:      db "cannot declare a variable of type 'void'", 0

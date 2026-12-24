@@ -3,6 +3,46 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.5] — 2026-12-24 (Functions, Win64 ABI, Strings in Calls/Returns, `av check` & `av run`)
+
+### Added
+- Multi-function compilation pipeline across all Stage 1 assembly modules (`bootstrap/assembly/`):
+  - Top-level declarations with parameters (`(a: i32, b: i32)`), optional `-> RetTy` (defaults to `void`), multi-line parameter and argument lists, forward references, recursion, and mutual recursion.
+  - Per-function isolated lexical scope stacks and local numbering; immutable parameters; `E050` (dup fn), `E051` (wrong argc / >16 params), `E052` (value return in `void`), `E053` (bare return in non-`void`), `E054` (missing return via `node_always_returns`), `E055` (`void` call used as value), `E026` (`void` parameter), `E011` (`main` signature must be `fn main()` returning `void`).
+  - A-IR (`ir.asm`): emits `IR_FN_BEGIN`, `IR_PARAM`, `IR_CALL` (re-entrant arg lowering with contiguous `ir_arg_buf` slices), `IR_RET_VAL`, `IR_RET`, `IR_FN_END`, plus `AST_LIT_STR` in expression position for `str` arguments and returns.
+  - Direct Win64 `RBP`-framed codegen (`codegen_x64.asm`): `push rbp; mov rbp, rsp; sub rsp, frame_size`, `_start` stub storing `g_h_stdout` once in `.bss`, incoming/outgoing register args (`rcx`, `rdx`, `r8`, `r9`) and stack args (`>= 4` at `[rbp+0x30+...]` / `[rsp+0x20+...]`), internal `str` ABI passing `{ ptr, len }` pointer and returning `(rax, rdx)`, 16-byte `TY_STR` temp/param sizing, and `disp8`/`disp32` `[rbp - d]` addressing.
+  - PE32+ emitter (`pe_writer.asm`): upgraded to 4 sections (`.text`, `.rdata`, `.idata`, `.bss` zero-initialized `g_h_stdout` with 0 raw bytes on disk, `SizeOfHeaders = 0x400`).
+  - `optimizer.asm`: clears constant-folding knowledge across `IR_FN_BEGIN`, `IR_CALL`, and `IR_PARAM`.
+  - CLI (`main.asm`): implemented `av check <file.av>` (type/semantic check without emitting an exe) and `av run <file.av>` (compiles to `D:\AVON\build\binaries\av_run_tmp.exe`, executes via `CreateProcessA` inheriting stdio, propagates exit code including trap `101`, and deletes the temp exe).
+  - Updated `--emit-ast` (`parser.asm`) and `--emit-ir` (`ir.asm`) to print calls, returns, function names, and params.
+- Added [examples/basics/functions.av](examples/basics/functions.av) and expanded `tools/test/run_tests.py` from 92 to **112 passing tests** (including 16-arg function, `str` literal return & stack args 5/6, `disp32` large frame with 8 args, `av check` & `av run` including trap `101` cleanup, and `E050`–`E055` / `E011` / `E020` / `E021` / `E022` / `E026` negative tests).
+- Marks completion of the Stage 1 Intel x86-64 assembly seed compiler (`av1`), ready to pivot to Stage 2 self-hosting (`av2` written in AVON).
+
+### Changed
+- `tests/compiler/non_main_fn.av` (helper function + `fn main()`) is now valid AVON code in `v0.0.5` and moved to a positive test; `E011` remains covered by `tests/compiler/dup_main.av` plus bad `main` signature tests.
+- `hello.exe` grew from `2,048 B` to `2,560 B` due to the 4-section PE32+ header (`SizeOfHeaders = 0x400`) and `.bss` section descriptor.
+
+### Fixed
+- Enabled newlines inside parameter lists (`parse_program`) and call argument lists (`parse_call_expr_rest`).
+- Fixed `emit_ir` printing `opt_fold_count` with `print_u64_out` instead of `print_out_cstr`.
+- Replaced 32-bit `lea` instructions in `ir.asm`, `semantic.asm`, and `codegen_x64.asm` with 64-bit registers for `asm64.py` compatibility.
+- Removed duplicate `seq_mov_rax_rdx` label in `codegen_x64.asm`.
+
+### Known Limitations
+- Stage 1 (`av1`) caps functions at 16 parameters; no floating-point (`f32`/`f64`), strings ops/concat, arrays, slices, structs, enums, `Option`/`Result`, or `import` modules yet (planned in Stage 2 `v0.0.6`–`v0.1.0` in AVON itself).
+- `fn main()` must take 0 parameters and return `void`.
+
+## [0.0.4] — 2026-12-24 (Control Flow, Ranges & Scoped Shadowing)
+
+### Added
+- Extended `lexer.asm`, `parser.asm`, `semantic.asm`, and `ir.asm` with `if` / `else if` / `else` (strictly `bool` conditions, `E041`), `while`, `loop`, `for i in a..b` and `a..=b` (inclusive loops check equality before increment so `0u8..=255u8` executes 256 iterations with zero overflow), `break` / `continue` (`E040` outside loop), nested loops, and standalone `{ ... }` blocks.
+- Added lexical scope stack (`ptr_scope_buf`, `scope_depth`) allowing inner-scope shadowing while preserving `E022` for same-block redeclaration.
+- Added `examples/basics/control_flow.av` and expanded `tools/test/run_tests.py` from 81 to 92 passing tests.
+
+### Fixed
+- Added 1-byte lookahead in `lexer.asm` so integer literals before `..` / `..=` do not trigger `E025`.
+- Preserved non-volatile `rdi` across `sym_add` in `semantic.asm` so loop variable scoping never leaks outside `for`.
+
 ## [0.0.3] — 2026-12-24 (Expressions, Casts, Constant Folding & Checked Overflow)
 
 ### Added

@@ -1,7 +1,12 @@
 ; ============================================================================
-; ir.asm — AVON v0.0.4 Target-Independent A-IR Generator
-; Lowers nested blocks, if/else if/else, while, loop, for .. / ..= (overflow-
-; safe at MAX!), break, continue, and scoped shadowing via stamped sym_ids.
+; ir.asm — AVON v0.0.5 Target-Independent A-IR Generator
+; Multi-function lowering:
+;   - Emits IR_FN_BEGIN / IR_PARAM / body / [IR_RET] / IR_FN_END per fn
+;   - Re-entrant AST_CALL_EXPR lowering with contiguous ir_arg_buf slices
+;   - AST_LIT_STR in expression position (str args & str returns)
+;   - AST_CALL_EXPR_STMT and AST_RETURN (bare and valued)
+;   - Preserves v0.0.4 nested blocks, if/else, while, loop, for ../..=,
+;     break, continue, and scoped shadowing via stamped sym_ids.
 ; ============================================================================
 
 section .text
@@ -53,7 +58,9 @@ lower_expr:
     push r13
     push r14
     push r15
-    sub rsp, 0x30
+    sub rsp, 0x70                       ; 5 pushes (40) + 0x70 (112) + ret (8) = 160 (%16==0)
+                                        ; [rsp+0x20..0x5F]: 16 u32 evaluated call-arg temps
+                                        ; [rsp+0x60..0x6F]: scratch for call metadata
     call ast_at
     mov rbx, rax
     mov eax, [rbx + 0x00]
@@ -63,6 +70,8 @@ lower_expr:
     je .le_bc
     cmp eax, AST_LIT_CHAR
     je .le_bc
+    cmp eax, AST_LIT_STR
+    je .le_str
     cmp eax, AST_VAR_REF
     je .le_var
     cmp eax, AST_UNARY
@@ -71,6 +80,8 @@ lower_expr:
     je .le_cast
     cmp eax, AST_BINARY
     je .le_bin
+    cmp eax, AST_CALL_EXPR
+    je .le_call
     mov eax, -1
     jmp .ret
 .le_int:
@@ -96,6 +107,29 @@ lower_expr:
     mov edx, r12d
     mov r8d, [rbx + 0x18]
     mov r9d, [rbx + 0x0C]
+    call ir_emit
+    test eax, eax
+    jz .fail
+    mov eax, r12d
+    jmp .ret
+.le_str:
+    mov rax, [rel slot_count]
+    mov r13d, eax
+    inc rax
+    mov [rel slot_count], rax
+    mov ecx, IR_CONST_STR
+    mov edx, r13d
+    mov r8, [rbx + 0x10]
+    mov r9d, [rbx + 0x0C]
+    call ir_emit
+    test eax, eax
+    jz .fail
+    call alloc_temp
+    mov r12d, eax
+    mov ecx, IR_STORE_STR
+    mov edx, r12d
+    mov r8d, r13d
+    xor r9, r9
     call ir_emit
     test eax, eax
     jz .fail
@@ -290,10 +324,81 @@ lower_expr:
     call ir_emit
     mov eax, r12d
     jmp .ret
+.le_call:
+    mov eax, [rbx + 0x14]               ; arg_start in call_arg_buf
+    mov [rsp + 0x60], eax
+    mov eax, [rbx + 0x18]               ; argc (<= 16 guaranteed by semantic)
+    mov [rsp + 0x64], eax
+    mov eax, [rbx + 0x1C]               ; packed fn_id | (ret_ty << 16)
+    mov ecx, eax
+    and ecx, 0xFFFF
+    mov [rsp + 0x68], ecx               ; fn_id
+    shr eax, 16
+    mov [rsp + 0x6C], eax               ; ret_ty
+
+    xor r14d, r14d
+.lc_arg_loop:
+    cmp r14d, [rsp + 0x64]
+    jae .lc_args_done
+    mov eax, [rsp + 0x60]
+    add eax, r14d
+    mov rcx, [rel ptr_call_arg_buf]
+    mov ecx, [rcx + rax*4]
+    call lower_expr
+    cmp eax, -1
+    je .fail
+    mov [rsp + 0x20 + r14*4], eax
+    inc r14d
+    jmp .lc_arg_loop
+
+.lc_args_done:
+    mov r13, [rel ir_arg_count]         ; ir_arg_start
+    mov r14d, [rsp + 0x64]              ; argc
+    lea rax, [r13 + r14]
+    cmp rax, IR_ARG_CAP
+    ja .lc_ovf
+    test r14d, r14d
+    jz .lc_emit
+    mov rcx, r13
+    shl rcx, 2
+    add rcx, [rel ptr_ir_arg_buf]
+    lea rdx, [rsp + 0x20]
+    mov r8d, r14d
+    shl r8d, 2
+    call mem_copy
+    lea rax, [r13 + r14]
+    mov [rel ir_arg_count], rax
+
+.lc_emit:
+    mov r15d, -1                        ; ret_tmp = -1 for void calls
+    cmp dword [rsp + 0x6C], TY_VOID
+    je .lc_go
+    call alloc_temp
+    mov r15d, eax
+.lc_go:
+    mov r8d, [rsp + 0x68]               ; fn_id
+    shl r8, 32
+    mov eax, [rsp + 0x64]               ; argc
+    or r8, rax
+    mov r9d, [rsp + 0x6C]               ; ret_ty
+    shl r9, 32
+    mov eax, r13d                       ; ir_arg_start
+    or r9, rax
+    mov ecx, IR_CALL
+    mov edx, r15d
+    call ir_emit
+    test eax, eax
+    jz .fail
+    mov eax, r15d
+    jmp .ret
+.lc_ovf:
+    lea rcx, [rel e013_code]
+    lea rdx, [rel msg_ir_ovf]
+    call diag_err
 .fail:
     mov eax, -1
 .ret:
-    add rsp, 0x30
+    add rsp, 0x70
     pop r15
     pop r14
     pop r13
@@ -414,7 +519,6 @@ lower_if:
 
     cmp dword [rbx + 0x14], -1
     je .no_else
-    ; Has else
     mov ecx, IR_JZ
     mov edx, r13d
     mov r8d, r12d
@@ -513,6 +617,10 @@ lower_block:
     je .l_assign
     cmp eax, AST_CALL_STMT
     je .l_call
+    cmp eax, AST_CALL_EXPR_STMT
+    je .l_call_stmt
+    cmp eax, AST_RETURN
+    je .l_return
     cmp eax, AST_IF
     je .l_if
     cmp eax, AST_WHILE
@@ -530,7 +638,7 @@ lower_block:
     jmp .next
 
 .l_let:
-    mov ecx, [rbx + 0x14]               ; stamped sym_id!
+    mov ecx, [rbx + 0x14]               ; stamped sym_id
     call sym_ptr
     mov r14d, [rax + 0x1C]              ; local_id
     mov r15d, [rax + 0x0C]              ; type_id
@@ -633,6 +741,38 @@ lower_block:
     call ir_emit
     jmp .next
 
+.l_call_stmt:
+    mov ecx, [rbx + 0x0C]               ; AST_CALL_EXPR idx
+    call lower_expr
+    cmp dword [rel had_error], 0
+    jne .fail
+    jmp .next
+
+.l_return:
+    mov ecx, [rbx + 0x0C]
+    cmp ecx, -1
+    je .lr_void
+    call lower_expr
+    cmp eax, -1
+    je .fail
+    mov r8d, eax
+    mov ecx, IR_RET_VAL
+    mov edx, [rel cur_fn_ret_ty]
+    xor r9, r9
+    call ir_emit
+    test eax, eax
+    jz .fail
+    jmp .next
+.lr_void:
+    mov ecx, IR_RET
+    xor edx, edx
+    xor r8, r8
+    xor r9, r9
+    call ir_emit
+    test eax, eax
+    jz .fail
+    jmp .next
+
 .l_if:
     mov ecx, [rsp + 0x20]
     call lower_if
@@ -659,7 +799,6 @@ lower_block:
     mov edx, r15d
     xor r9, r9
     call ir_emit
-    ; Push loop labels
     mov edi, [rel loop_depth]
     lea rcx, [rel loop_break_lbls]
     mov [rcx + rdi*4], r15d
@@ -729,14 +868,12 @@ lower_block:
     mov eax, [r14 + 0x04]
     mov [rsp + 0x2C], eax               ; inclusive
 
-    ; alloca i_local
     mov ecx, IR_ALLOCA
     mov edx, edi
     mov r8d, r15d
     xor r9, r9
     call ir_emit
 
-    ; i_local = start_expr
     mov ecx, edi
     mov edx, r15d
     mov r8d, [r14 + 0x08]
@@ -744,7 +881,6 @@ lower_block:
     test eax, eax
     jz .fail
 
-    ; end_tmp = eval(end_expr) evaluated ONCE before loop
     mov ecx, [r14 + 0x0C]
     call lower_expr
     cmp eax, -1
@@ -758,14 +894,12 @@ lower_block:
     call alloc_label
     mov [rsp + 0x3C], eax               ; L_end
 
-    ; L_cond:
     mov ecx, IR_LABEL
     mov edx, [rsp + 0x34]
     xor r8, r8
     xor r9, r9
     call ir_emit
 
-    ; t_cur = load i_local ; t_cmp = (t_cur < or <= end_tmp)
     call alloc_temp
     mov r14d, eax
     mov ecx, IR_LOAD_LOCAL
@@ -796,7 +930,6 @@ lower_block:
     xor r9, r9
     call ir_emit
 
-    ; Push break=L_end, cont=L_cont
     mov edi, [rel loop_depth]
     lea rcx, [rel loop_break_lbls]
     mov eax, [rsp + 0x3C]
@@ -811,14 +944,12 @@ lower_block:
     test eax, eax
     jz .fail
 
-    ; L_cont:
     mov ecx, IR_LABEL
     mov edx, [rsp + 0x38]
     xor r8, r8
     xor r9, r9
     call ir_emit
 
-    ; Reload i_local
     call alloc_temp
     mov r14d, eax
     mov ecx, IR_LOAD_LOCAL
@@ -827,7 +958,6 @@ lower_block:
     mov r9d, [rsp + 0x28]
     call ir_emit
 
-    ; If inclusive, check (i_local == end_tmp) -> exit BEFORE increment! (Zero overflow at MAX!)
     cmp dword [rsp + 0x2C], 0
     je .for_inc
     call alloc_temp
@@ -937,43 +1067,105 @@ lower_block:
 ir_lower:
     push rbx
     push rsi
+    push rdi
     push r12
+    push r13
+    push r14
     sub rsp, 0x20
+
     mov qword [rel ir_count], 0
     mov qword [rel slot_count], 0
-    mov qword [rel temp_count], 0
+    mov qword [rel ir_arg_count], 0
     mov qword [rel label_count], 0
+
+    xor rsi, rsi                        ; fn_id
+.fn_loop:
+    cmp rsi, [rel fn_count]
+    jae .ok
+    mov ecx, esi
+    call fn_ptr
+    mov rbx, rax                        ; fn entry
+    mov [rel cur_fn_id], esi
+    mov eax, [rbx + 0x10]
+    mov [rel cur_fn_ret_ty], eax
+    mov eax, [rbx + 0x24]               ; local_count for this fn
+    mov [rel local_count], rax
+    mov qword [rel temp_count], 0
     mov dword [rel loop_depth], 0
 
     mov ecx, IR_FN_BEGIN
-    xor edx, edx
-    xor r8, r8
-    xor r9, r9
+    mov edx, esi
+    mov r8d, [rbx + 0x0C]               ; param_count
+    mov r9d, [rbx + 0x10]               ; ret_ty
     call ir_emit
-    mov rax, [rel main_fn_idx]
-    shl rax, 5
-    add rax, [rel ptr_ast_buf]
-    mov ecx, [rax + 0x18]               ; main body_blk_idx
+    test eax, eax
+    jz .fail
+
+    ; Emit IR_PARAM for each parameter in order
+    xor rdi, rdi
+    mov r12d, [rbx + 0x08]              ; param_start
+    mov r13d, [rbx + 0x0C]              ; param_count
+.pm_loop:
+    cmp edi, r13d
+    jae .pm_done
+    lea rcx, [r12 + rdi]
+    call param_ptr
+    mov r14, rax
+    mov ecx, [r14 + 0x14]               ; param sym_id
+    call sym_ptr
+    mov edx, [rax + 0x1C]               ; local_id
+    mov ecx, IR_PARAM
+    mov r8d, edi                        ; param_idx
+    mov r9d, [r14 + 0x08]               ; type_id
+    call ir_emit
+    test eax, eax
+    jz .fail
+    inc edi
+    jmp .pm_loop
+.pm_done:
+
+    mov ecx, [rbx + 0x18]               ; body_blk_idx
     call lower_block
     test eax, eax
     jz .fail
+
+    ; Ensure void functions always have a trailing return
+    cmp dword [rbx + 0x10], TY_VOID
+    jne .fn_end
     mov ecx, IR_RET
     xor edx, edx
     xor r8, r8
     xor r9, r9
     call ir_emit
+    test eax, eax
+    jz .fail
+.fn_end:
     mov ecx, IR_FN_END
-    xor edx, edx
+    mov edx, esi
     xor r8, r8
     xor r9, r9
     call ir_emit
+    test eax, eax
+    jz .fail
+
+    ; Save temp_count into fn_buf[fn_id]+0x28
+    mov eax, [rel temp_count]
+    mov [rbx + 0x28], eax
+
+    inc rsi
+    jmp .fn_loop
+
+.ok:
     mov eax, 1
     jmp .ret
 .fail:
     xor eax, eax
 .ret:
     add rsp, 0x20
+    pop r14
+    pop r13
     pop r12
+    pop rdi
     pop rsi
     pop rbx
     ret
@@ -996,6 +1188,12 @@ emit_ir:
     mov eax, [rbx + 0x00]
     cmp eax, IR_FN_BEGIN
     je .p_begin
+    cmp eax, IR_PARAM
+    je .p_param
+    cmp eax, IR_CALL
+    je .p_call
+    cmp eax, IR_RET_VAL
+    je .p_ret_val
     cmp eax, IR_CONST_STR
     je .p_const
     cmp eax, IR_CALL_PRINT
@@ -1043,7 +1241,75 @@ emit_ir:
     lea rcx, [rel s_ir_nop]
     call print_out_cstr
     jmp .next
-.p_begin: lea rcx, [rel s_ir_begin]
+.p_begin:
+    lea rcx, [rel s_ir_begin_pre]
+    call print_out_cstr
+    mov ecx, [rbx + 0x04]
+    call fn_ptr
+    mov ecx, [rax + 0x00]
+    mov edx, [rax + 0x04]
+    add rcx, [rel ptr_src_buf]
+    call print_out_str
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    jmp .next
+.p_param:
+    lea rcx, [rel s_ir_param]
+    call print_out_cstr
+    mov ecx, [rbx + 0x04]
+    call print_u64_out
+    lea rcx, [rel s_ir_arg]
+    call print_out_cstr
+    mov rcx, [rbx + 0x08]
+    call print_u64_out
+    lea rcx, [rel s_colon_sp]
+    call print_out_cstr
+    mov rcx, [rbx + 0x10]
+    call type_name_cstr
+    mov rcx, rax
+    call print_out_cstr
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    jmp .next
+.p_call:
+    lea rcx, [rel s_ir_call_pre]
+    call print_out_cstr
+    cmp dword [rbx + 0x04], -1
+    je .pc_void
+    lea rcx, [rel s_ir_t]
+    call print_out_cstr
+    mov ecx, [rbx + 0x04]
+    call print_u64_out
+    lea rcx, [rel s_ir_eq]
+    call print_out_cstr
+.pc_void:
+    mov rax, [rbx + 0x08]
+    shr rax, 32
+    mov ecx, eax
+    call fn_ptr
+    mov ecx, [rax + 0x00]
+    mov edx, [rax + 0x04]
+    add rcx, [rel ptr_src_buf]
+    call print_out_str
+    lea rcx, [rel s_ir_argc]
+    call print_out_cstr
+    mov ecx, [rbx + 0x08]
+    call print_u64_out
+    lea rcx, [rel s_ir_rp_nl]
+    call print_out_cstr
+    jmp .next
+.p_ret_val:
+    lea rcx, [rel s_ir_ret_val]
+    call print_out_cstr
+    mov rcx, [rbx + 0x08]
+    call print_u64_out
+    lea rcx, [rel s_colon_sp]
+    call print_out_cstr
+    mov ecx, [rbx + 0x04]
+    call type_name_cstr
+    mov rcx, rax
+    call print_out_cstr
+    lea rcx, [rel s_nl]
     call print_out_cstr
     jmp .next
 .p_const:
@@ -1299,7 +1565,14 @@ emit_ir:
 section .rdata
     msg_ir_ovf:      db "A-IR buffer capacity exceeded", 0
     s_ir_hdr:        db "=== A-IR (post-opt) ===\n", 0
-    s_ir_begin:      db "  FN_BEGIN main\n", 0
+    s_ir_begin_pre:  db "  FN_BEGIN ", 0
+    s_ir_param:      db "  PARAM l", 0
+    s_ir_arg:        db " = arg", 0
+    s_ir_call_pre:   db "  CALL ", 0
+    s_ir_t:          db "t", 0
+    s_ir_argc:       db "(argc=", 0
+    s_ir_rp_nl:      db ")\n", 0
+    s_ir_ret_val:    db "  RET_VAL t", 0
     s_ir_const:      db "  CONST_STR s", 0
     s_ir_const_mid:  db " = \"", 0
     s_ir_print:      db "  CALL_PRINT pool#", 0
@@ -1327,7 +1600,7 @@ section .rdata
     s_ir_jnz:        db "  JNZ L", 0
     s_ir_movt:       db "  MOV_TMP t", 0
     s_colon_sp:      db ": ", 0
-    s_ir_ret:        db "  RET 0\n", 0
+    s_ir_ret:        db "  RET\n", 0
     s_ir_end:        db "  FN_END\n", 0
     s_ir_nop:        db "  NOP (deduped)\n", 0
     s_quote_nl:      db "\"\n", 0

@@ -1,9 +1,9 @@
-# Project AVON — Status Report (`v0.0.3` Expressions & Checked Arithmetic)
+# Project AVON — Status Report (`v0.0.5` Functions & Stage 1 Seed Complete)
 
 **Date:** 2026-12-24
-**Current Version:** **`v0.0.3`** (Stage 1 Intel x86-64 assembly seed compiler `av1`)
+**Current Version:** **`v0.0.5`** (Stage 1 Intel x86-64 assembly seed compiler `av1` **complete**)
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** Local repository initialized (`main`, tagged `v0.0.2` and `v0.0.3`; remote GitHub repo not yet created)
+**Git Status:** Local repository on `main`, tagged `v0.0.2`, `v0.0.3`, `v0.0.4`, `v0.0.5` (remote GitHub repo not yet created)
 **Project Root:** `D:\AVON` (zero files outside `D:\AVON`)
 
 ---
@@ -12,51 +12,60 @@
 
 | Artifact | Size | SHA-256 | Notes |
 | --- | --- | --- | --- |
-| `D:\AVON\build\bootstrap\av.exe` | **35,840 B** | `A7646FBA34EF8354A5FC0E97C43CDAF85C15F1E39E0322F3D023F5DC48E2A000` | Native PE32+, `kernel32.dll` only, zero LLVM, deterministic rebuild verified |
-| `D:\AVON\build\binaries\hello.exe` | **2,048 B** | `F2A2B8B11A081700A050C12CCB0D06953079D9806FF790A9C5DE371D8B7E9918` | `v0.0.1` regression binary intact |
+| `D:\AVON\build\bootstrap\av.exe` | **47,616 B** | `09D6122021E3C3E043607C7998E2B10422BC675761964D1109C3016BEAA2343F` | Native PE32+, `kernel32.dll` only, zero LLVM, deterministic rebuild verified |
+| `D:\AVON\build\binaries\hello.exe` | **2,560 B** | `D6AC7C5A20B31D3F8FF54A2DF8FCFD6C84D656D7D9BFA118F1386536373142F7` | 4-section PE32+ (`.text`, `.rdata`, `.idata`, `.bss` 0B raw), zero CRT, deterministic |
 
 ---
 
 ## 2. Test Totals
 
-**`81/81 passed, 0 failed`** (`python D:\AVON\tools\test\run_tests.py`, exit code `0`)
+**`112/112 passed, 0 failed`** (`python D:\AVON\tools\test\run_tests.py`, exit code `0`)
 
-- All 53 `v0.0.1` + `v0.0.2` regression tests pass (now asserting exact `error[E0xx]:` diagnostic headers!).
-- All 28 new `v0.0.3` tests pass:
-  - [expressions.av](examples/basics/expressions.av) (precedence, `/`, `%`, casts, short-circuit, constant folding verified via `--emit-ir`)
-  - 18 runtime/cast/comparison/logic operations including `u64` max arithmetic & signed/unsigned comparisons & mixed `i8 + i32` widening
-  - Runtime short-circuit verification (`false && (10 / z == 1)` and `true || (10 / z == 1)` do not trap)
-  - 15 live checked hardware-flag runtime trap tests (all exit `101` with stderr panic): `i8`/`u8`/`i32`/`i64`/`u64` `+`, `-`, `*`, `INT64_MIN/-1`, `INT8_MIN/-1`, `i32`/`u64` `/ 0`, `i32 % 0`, `-INT64_MIN`
-  - 10 compile-time negative tests (`E021`, `E027`, `E028`) with exact operator column reporting
-
----
-
-## 3. Completed Features (`v0.0.1`–`v0.0.3`)
-
-- Dual `MIT OR Apache-2.0` licensing with verbatim official Apache-2.0 text (`SHA256: CFC7749B...`) and clean local git history.
-- Finalized `v0.1.0` specification suite (13 documents under `docs/`).
-- Lazy Win32 `VirtualAlloc` arenas + multi-line source-excerpt diagnostics with `= note:`.
-- `let`/`mut`, inference, explicit annotations (`i8..i64`, `isize`, `u8..u64`, `usize`, `bool`, `char`, `str`, `void`), lossless widening, same-block redeclaration checks.
-- Full precedence-climbing expression parser (`||`, `&&`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `as`, unary `-`/`!`, `(expr)`).
-- Short-circuit A-IR (`IR_LABEL`, `IR_JMP`, `IR_JZ`, `IR_JNZ`) and safe straight-line constant folding.
-- Exact-width checked x86-64 arithmetic (`jo`/`jc`, `/0`, `INT_MIN/-1`) trapping cleanly to stderr with exit code `101`.
-- On-demand zero-CRT helpers (`rt_print_*`, `rt_trap_*`) — unused helpers are omitted, keeping `hello.exe` at 2,048 bytes.
+- `v0.0.1`–`v0.0.4` regressions: **91/91** passing (note: `tests/compiler/non_main_fn.av` moved to positive test `v005/non_main_fn_now_valid` since helper functions are now valid; `E011` remains covered by `dup_main.av` and bad `main` signature tests).
+- `v0.0.5` new tests: **21/21** passing:
+  - [functions.av](examples/basics/functions.av) (forward calls, `add`, `factorial(10) = 3628800`, `fib(10) = 55`, mutual recursion `is_even`/`is_odd`, 6-arg stack params `sum6 = 21`, `str` param/return `greet`, nested calls, `void` call)
+  - `str` literal return, `str` passed on stack (args 5 & 6), `echo_twice`
+  - 16-argument function with multi-line parameter list, early `return` inside `while`/`if`/`void`, discarded return value, implicit widening in args & return, caller/callee local isolation
+  - Large frame (`disp32` `[rbp - d]`) combined with 8-arg stack+register call
+  - `av check` (pass without emitting exe + fail `E054`) and `av run` (from alternate cwd, exit `0`, trap propagation exit `101`, `av_run_tmp.exe` cleanup verified)
+  - 15 negative tests: `E050` dup fn, `E011` `main` params/ret, `E051` wrong argc & >16 params, `E052` value return in `void`, `E053` bare return in non-`void`, `E054` missing return, `E055` `void` call as value, `E026` `void` param, `E022` dup param, `E020` immutable param, `E021` bad arg/ret type, `E012` unknown fn
 
 ---
 
-## 4. Not Yet Implemented
+## 3. Completed Features (`v0.0.1`–`v0.0.5`)
 
-- `v0.0.4`: `if` / `else if` / `else`, `while`, `for` (`..` and `..=`), `break`, `continue`, nested loops, inner-scope shadowing.
-- `v0.0.5`: User-defined `fn` with params, return types, recursion, Win64 calling convention frames, `av run`, `av check`.
-- Stage 2 pivot (after `v0.0.5`): Rewrite compiler in AVON (`av2`), then build `v0.0.6`–`v0.1.0` (`f32`/`f64`, UTF-8 string ops, arrays/slices/bounds checks, structs/enums, heap/`Option`/`Result`, `import` modules, `std.io`/`std.math`/`std.string`/`std.array`, `av test`).
+- Dual `MIT OR Apache-2.0` licensing with verbatim official Apache-2.0 text and finalized 13-doc `v0.1.0` spec suite.
+- CLI: `av build <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]`, `av run <file.av>`, `av check <file.av>`, `av --version`, `av --help`.
+- Lazy Win32 `VirtualAlloc` arenas + multi-line source-excerpt diagnostics with `= note:` (`E001`–`E055`).
+- Variables (`let`/`mut`), primitive types (`i8..i64`, `isize`, `u8..u64`, `usize`, `bool`, `char`, `str`, `void`), bidirectional literal inference, lossless same-signedness widening, explicit `as` casts.
+- Full precedence-climbing expressions (`||`, `&&`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `as`, unary `-`/`!`), short-circuit IR labels, safe constant folding, checked overflow/div-zero/INT_MIN traps exiting `101` in all builds.
+- Control flow: `if`/`else if`/`else`, `while`, `loop`, `for i in a..b` & `a..=b` (overflow-safe at `MAX`), `break`, `continue`, nested loops, lexical scopes with inner shadowing.
+- Functions: multi-line params/args, optional `-> RetTy`, forward calls, recursion & mutual recursion, Win64 `RBP`-framed ABI (register + stack args, `str` `{ ptr, len }` pointer-in / `(rax, rdx)`-out), definite return checking, 4-section PE32+ output with `.bss` `g_h_stdout`.
 
 ---
 
-## 5. Next Recommended Task
+## 4. Not Yet Implemented (Stage 2+ in AVON)
 
-Begin **`v0.0.4` — Conditions, Loops & Scoped Shadowing**:
-1. Extend `lexer.asm` with `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `..`, `..=`.
-2. Add block/statement scoping (`scope_depth` in `sym_buf`) enabling inner-scope shadowing while keeping same-block redeclaration `E022`.
-3. Parse `if`/`else if`/`else` (strictly `bool` condition), `while`, `for x in a..b` / `a..=b`, `break`, `continue`, and nested loops.
-4. Lower directly to the existing `IR_LABEL` / `IR_JMP` / `IR_JZ` / `IR_JNZ` A-IR instructions (already built and verified in `v0.0.3`!).
-5. Add comprehensive `v0.0.4` control-flow, shadowing, and boundary tests.
+- Stage 2 Pivot: Rewrite compiler (`av2`) in AVON itself, compile with `av1`, verify `av2` self-compiles.
+- `v0.0.6`: `f32`/`f64` (SSE2), UTF-8 string ops/concat, fixed arrays, slices, bounds checks.
+- `v0.0.7`: `struct`, `enum`, tuples, field access, basic pattern matching.
+- `v0.0.8`: Heap allocator, `Option<T>`, `Result<T, E>`, ownership/move foundations.
+- `v0.0.9`: `import`, multi-file DAG, `pub`, `std.io`, `std.math`, `std.string`, `std.array`, `av.toml`.
+- `v0.1.0`: Integrated usable Windows x86-64 release + `av test` + tutorials.
+
+---
+
+## 5. Known Limitations
+
+- Stage 1 (`av1`) caps functions at 16 parameters (per-fn check `E051`).
+- `fn main()` must take 0 parameters and return `void`.
+- Single-file compilation only (multi-file `import` arrives in `v0.0.9`).
+- Windows x86-64 PE32+ only; Stage 0 Python assembler (`bootstrap/stage0/asm64.py`) is used solely to assemble `av1` and is never invoked when compiling `.av` files.
+
+---
+
+## 6. Next Recommended Task
+
+Begin **Stage 2 Early Self-Hosting Pivot (`av2`)**:
+1. Design minimal `av2` compiler structure under `compiler/` (or `bootstrap/stage2/`) written purely in `v0.0.5` AVON (note: since `v0.0.5` lacks structs/arrays/file-I/O stdlib yet, first verify whether to add minimal compiler-intrinsic file I/O + byte arrays/`malloc` hooks or implement Stage 2 `v0.0.6` minimal substrate in `av1` first, then rewrite cleanly in AVON — discuss trade-offs before starting!).
+2. Optionally create the private GitHub remote (`gh repo create AVON --private --source=. --push`) and push tags if desired.

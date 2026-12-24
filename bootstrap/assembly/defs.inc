@@ -1,5 +1,5 @@
 ; ============================================================================
-; AVON Stage 1 Compiler — Shared Constants & Structure Layouts (v0.0.4)
+; AVON Stage 1 Compiler — Shared Constants & Structure Layouts (v0.0.5)
 ; Target: Windows x86-64 PE32+ (Microsoft x64 ABI)
 ; ============================================================================
 
@@ -62,6 +62,20 @@ LOCAL_META_CAP          equ 65536
 LOCAL_META_SIZE         equ 16
 LOCAL_META_BUF_CAP      equ 1048576
 
+FN_CAP                  equ 1024
+FN_SIZE                 equ 48
+FN_BUF_CAP              equ 49152
+
+PARAM_CAP               equ 8192
+PARAM_SIZE              equ 24
+PARAM_BUF_CAP           equ 196608
+
+CALL_ARG_CAP            equ 65536
+CALL_ARG_BUF_CAP        equ 262144
+
+IR_ARG_CAP              equ 65536
+IR_ARG_BUF_CAP          equ 262144
+
 LOOP_STACK_CAP          equ 256
 PATH_BUF_CAP            equ 512
 ARGV_MAX                equ 16
@@ -113,6 +127,9 @@ TOK_KW_BREAK            equ 39
 TOK_KW_CONTINUE         equ 40
 TOK_DOTDOT              equ 41
 TOK_DOTDOTEQ            equ 42
+TOK_COMMA               equ 43
+TOK_ARROW               equ 44
+TOK_KW_RETURN           equ 45
 
 ; ---------------------------------------------------------------------------
 ; Primitive Type IDs
@@ -182,6 +199,9 @@ AST_FOR                 equ 17  ; 0x0C name_len, 0x10 name_off, 0x18 start_expr,
 AST_FOR_META            equ 18
 AST_BREAK               equ 19
 AST_CONTINUE            equ 20
+AST_CALL_EXPR           equ 21  ; 0x0C callee_len, 0x10 callee_off, 0x14 arg_start, 0x18 arg_count, 0x1C packed(fn_id|ret_ty<<16)
+AST_RETURN              equ 22  ; 0x0C expr_idx (-1 for bare return)
+AST_CALL_EXPR_STMT      equ 23  ; 0x0C call_expr_idx
 
 ; NOTE: AST_LET_DECL stores sym_id in 0x18? No, AST_LET_DECL is 32 bytes:
 ;   0x00 kind=3, 0x04 line, 0x08 col, 0x0C name_len, 0x10 name_off (u32), 0x14 sym_id (u32), 0x18 packed(is_mut|annot<<8|res<<16), 0x1C init_expr!
@@ -215,6 +235,9 @@ IR_JMP                  equ 21
 IR_JZ                   equ 22
 IR_JNZ                  equ 23
 IR_MOV_TMP              equ 24
+IR_PARAM                equ 25  ; dst = local_id, op0 = param_idx, op1 = type_id
+IR_CALL                 equ 26  ; dst = ret_tmp (or -1 if void), op0 = (fn_id<<32)|argc, op1 = (ret_ty<<32)|ir_arg_start
+IR_RET_VAL              equ 27  ; dst = type_id, op0 = src_tmp
 
 ; Fixup target kinds
 FIX_IAT_GETSTDHANDLE    equ 1
@@ -230,13 +253,15 @@ FIX_CODE_TRAP_DIV0      equ 10
 FIX_CODE_LABEL          equ 11
 FIX_POOL_RAW_OVF        equ 12
 FIX_POOL_RAW_DIV0       equ 13
+FIX_CODE_FN             equ 14
+FIX_BSS_STDOUT          equ 15
 
-; Emitted PE32+ layout constants
+; Emitted PE32+ layout constants (4 sections: .text, .rdata, .idata, .bss)
 PE_IMAGE_BASE_LO        equ 0x40000000
 PE_IMAGE_BASE_HI        equ 0x00000001
 PE_FILE_ALIGN           equ 0x200
 PE_SECT_ALIGN           equ 0x1000
-PE_HEADERS_SIZE         equ 0x200
+PE_HEADERS_SIZE         equ 0x400
 PE_TEXT_RVA             equ 0x1000
 
 ; Fixed .idata offsets in emitted executables (159 bytes total)

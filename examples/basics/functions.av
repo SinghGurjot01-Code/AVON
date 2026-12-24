@@ -1,0 +1,61 @@
+// AVON v0.0.5 — Functions, Recursion, Forward Calls, Stack Params, Strings
+
+fn main() {
+    print(add(10, 32))
+    print(factorial(10))
+    print(fib(10))
+    print(is_even(42))
+    print(is_odd(42))
+    print(sum6(1, 2, 3, 4, 5, 6))
+    print(greet("AVON"))
+    print(add(double(3), double(4)))
+    say_done()
+}
+
+fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+fn factorial(n: i64) -> i64 {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+fn fib(n: i32) -> i32 {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn is_even(n: i32) -> bool {
+    if n == 0 {
+        return true
+    }
+    return is_odd(n - 1)
+}
+
+fn is_odd(n: i32) -> bool {
+    if n == 0 {
+        return false
+    }
+    return is_even(n - 1)
+}
+
+fn sum6(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {
+    return a + b + c + d + e + f
+}
+
+fn greet(name: str) -> str {
+    return name
+}
+
+fn say_done() {
+    print("done")
+}

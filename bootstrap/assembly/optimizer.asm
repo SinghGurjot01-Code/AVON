@@ -470,7 +470,14 @@ opt_run:
     add rbx, r12
     mov eax, [rbx + 0x00]
 
+; Clear constant-folding knowledge across function boundaries, labels, calls, params
     cmp eax, IR_LABEL
+    je .f_clear
+    cmp eax, IR_FN_BEGIN
+    je .f_clear
+    cmp eax, IR_CALL
+    je .f_clear
+    cmp eax, IR_PARAM
     je .f_clear
     cmp eax, IR_LOAD_CONST
     je .f_lc

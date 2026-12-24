@@ -89,10 +89,12 @@ lex_all:
     je .tok_semi
     cmp al, ':'
     je .tok_colon
+    cmp al, ','
+    je .tok_comma
     cmp al, '='
     je .handle_eq
     cmp al, '-'
-    je .tok_minus
+    je .handle_minus
     cmp al, '+'
     je .tok_plus
     cmp al, '*'
@@ -262,7 +264,18 @@ lex_all:
     jmp .emit_single
 .tok_colon:   mov ecx, TOK_COLON
     jmp .emit_single
-.tok_minus:   mov ecx, TOK_MINUS
+.tok_comma:   mov ecx, TOK_COMMA
+    jmp .emit_single
+.handle_minus:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .minus_one
+    cmp byte [r12 + rax], '>'
+    jne .minus_one
+    mov ecx, TOK_ARROW
+    jmp .emit_double
+.minus_one:
+    mov ecx, TOK_MINUS
     jmp .emit_single
 .tok_plus:    mov ecx, TOK_PLUS
     jmp .emit_single
@@ -560,6 +573,8 @@ lex_all:
     je .kw_len4
     cmp r9, 5
     je .kw_len5
+    cmp r9, 6
+    je .kw_len6
     cmp r9, 8
     je .kw_len8
     jmp .id_push
@@ -653,6 +668,14 @@ lex_all:
     cmp byte [r12 + r15 + 4], 'k'
     jne .id_push
     mov ecx, TOK_KW_BREAK
+    jmp .id_push
+
+.kw_len6:
+    cmp dword [r12 + r15], 0x75746572   ; "retu"
+    jne .id_push
+    cmp word [r12 + r15 + 4], 0x6E72    ; "rn"
+    jne .id_push
+    mov ecx, TOK_KW_RETURN
     jmp .id_push
 
 .kw_len8:
@@ -1063,7 +1086,19 @@ emit_tokens:
     je .k_cont
     cmp eax, TOK_DOTDOT
     je .k_dd
-    lea rcx, [rel tk_ddeq]
+    cmp eax, TOK_DOTDOTEQ
+    je .k_ddeq
+    cmp eax, TOK_COMMA
+    je .k_comma
+    cmp eax, TOK_ARROW
+    je .k_arrow
+    lea rcx, [rel tk_ret]
+    jmp .print_kind
+.k_ddeq:  lea rcx, [rel tk_ddeq]
+    jmp .print_kind
+.k_comma: lea rcx, [rel tk_comma]
+    jmp .print_kind
+.k_arrow: lea rcx, [rel tk_arrow]
     jmp .print_kind
 .k_as:    lea rcx, [rel tk_as]
     jmp .print_kind
@@ -1278,6 +1313,9 @@ section .rdata
     tk_cont:         db "KW_CONT ", 0
     tk_dd:           db "DOTDOT  ", 0
     tk_ddeq:         db "DOTDOTE ", 0
+    tk_comma:        db "COMMA   ", 0
+    tk_arrow:        db "ARROW   ", 0
+    tk_ret:          db "KW_RET  ", 0
     tk_nl:           db "NEWLINE ", 0
     s_colon:         db ":", 0
     s_space:         db " ", 0

@@ -1,11 +1,11 @@
 ; ============================================================================
-; AVON Stage 1 Compiler (v0.0.4) — Intel x86-64 Assembly Source
+; AVON Stage 1 Compiler (v0.0.5) — Intel x86-64 Assembly Source
 ; Entry module linking all compiler stages via %include.
 ; Produces native Windows x86-64 PE32+ av.exe importing ONLY kernel32.dll.
 ; Zero LLVM. Zero CRT. Zero external assembler/linker at .av compile time.
 ; ============================================================================
 
-import kernel32.dll: GetCommandLineA, GetStdHandle, CreateFileA, GetFileSize, ReadFile, WriteFile, CloseHandle, VirtualAlloc, ExitProcess
+import kernel32.dll: GetCommandLineA, GetStdHandle, CreateFileA, GetFileSize, ReadFile, WriteFile, CloseHandle, VirtualAlloc, CreateProcessA, WaitForSingleObject, GetExitCodeProcess, DeleteFileA, ExitProcess
 
 entry av_entry
 
@@ -41,6 +41,11 @@ section .bss
     ptr_str_raw_buf:    resq 1
     ptr_ast_buf:        resq 1
     ptr_stmt_list_buf:  resq 1
+    ptr_fn_buf:         resq 1
+    ptr_param_buf:      resq 1
+    ptr_call_arg_buf:   resq 1
+    ptr_ir_arg_buf:     resq 1
+    ptr_fn_code_offs:   resq 1
     ptr_sym_buf:        resq 1
     ptr_scope_buf:      resq 1
     ptr_ir_buf:         resq 1
@@ -60,6 +65,16 @@ section .bss
     ast_count:          resq 1
     stmt_list_count:    resq 1
     stmt_tmp_sp:        resq 1
+    fn_count:           resq 1
+    param_count:        resq 1
+    call_arg_count:     resq 1
+    ir_arg_count:       resq 1
+    cur_fn_id:          resd 1
+    cur_fn_ret_ty:      resd 1
+    cur_fn_local_cnt:   resd 1
+    cur_fn_max_args:    resd 1
+    mode_check_only:    resd 1
+    mode_run_after:     resd 1
     sym_count:          resq 1
     active_sym_count:   resq 1
     scope_depth:        resd 1
@@ -68,6 +83,11 @@ section .bss
     loop_break_lbls:    resd LOOP_STACK_CAP
     loop_cont_lbls:     resd LOOP_STACK_CAP
     stmt_tmp_buf:       resd 4096
+    arg_tmp_buf:        resd 256
+    arg_tmp_sp:         resq 1
+    startup_info:       resb 104
+    proc_info:          resb 24
+    child_exit_code:    resd 1
     temp_count:         resq 1
     label_count:        resq 1
     ir_count:           resq 1

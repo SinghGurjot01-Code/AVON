@@ -62,6 +62,36 @@ arenas_init:
     jz .fail
     mov [rel ptr_stmt_list_buf], rax
 
+    mov ecx, FN_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_fn_buf], rax
+
+    mov ecx, PARAM_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_param_buf], rax
+
+    mov ecx, CALL_ARG_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_call_arg_buf], rax
+
+    mov ecx, IR_ARG_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_ir_arg_buf], rax
+
+    mov ecx, 4096                       ; 1024 fn code offsets (u32)
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_fn_code_offs], rax
+
     mov ecx, SYM_BUF_CAP
     call arena_alloc
     test rax, rax

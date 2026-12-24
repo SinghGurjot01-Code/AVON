@@ -6,10 +6,10 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** `v0.0.1` — First Light (Windows x86-64 PE32+ native Hello World)
+- **Current milestone:** `v0.0.5` — Functions, Scopes & Stage 1 Assembly Seed Complete (`112/112` tests passing)
 - **Project root:** `D:\AVON`
 
-## Hello World (`v0.0.1`)
+## Quick Start (`v0.0.5`)
 
 ```avon
 fn main() {
@@ -17,9 +17,11 @@ fn main() {
 }
 ```
 
-Compile and run using AVON's native Stage 1 compiler (`av.exe`, written in x86-64 assembly):
+Compile and run using AVON's native Stage 1 compiler (`av.exe`, written in Intel x86-64 assembly):
 
 ```powershell
+D:\AVON\build\bootstrap\av.exe run D:\AVON\examples\hello_world\hello.av
+# or build a standalone native .exe:
 D:\AVON\build\bootstrap\av.exe build D:\AVON\examples\hello_world\hello.av -o D:\AVON\build\binaries\hello.exe
 D:\AVON\build\binaries\hello.exe
 ```
@@ -30,6 +32,8 @@ Output:
 Hello, World!
 ```
 
+See [examples/basics/functions.av](examples/basics/functions.av) for forward calls, recursion, mutual recursion, stack arguments, and `str` parameters/returns.
+
 ## Architectural Commitments
 
 1. **No permanent dependency on another language** — Bootstrap progresses from Stage 0 (minimal x86-64 assembler) -> Stage 1 (`av.exe` written in Intel x86-64 assembly) -> Stage 2 (expanded compiler) -> Stage 3 (compiler rewritten in AVON) -> Stage 4/5 (reproducible self-hosting).
@@ -37,21 +41,19 @@ Hello, World!
 3. **True native executables** — Generated `.exe` binaries import only `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`). There is no interpreter, VM, CRT dependency, or hidden transpilation.
 4. **Honest incrementalism** — Only implemented and tested features are reported as working.
 
-## Implemented vs. Planned (`v0.0.1`)
+## Implemented vs. Planned (`v0.0.5`)
 
 | Feature | Status |
 | --- | --- |
-| `.av` source recognition & validation | Implemented (`v0.0.1`) |
-| Lexer (keywords, identifiers, strings with escapes, punctuation, comments, line/col) | Implemented (`v0.0.1`) |
-| Parser & AST (`fn main() { ... }`, `print("...")` statements) | Implemented (`v0.0.1`) |
-| Semantic analysis (entry point check, duplicate `main`, built-in validation) | Implemented (`v0.0.1`) |
-| A-IR lowering & string-pool deduplication optimization pass | Implemented (`v0.0.1`) |
-| Custom x86-64 machine-code generator (no LLVM, no external assembler) | Implemented (`v0.0.1`) |
-| Custom PE32+ native executable writer (no external linker) | Implemented (`v0.0.1`) |
-| Diagnostics (`error[E0xx]: ... at line L, col C`) | Implemented (`v0.0.1`) |
-| CLI: `av build`, `-o`, `--emit-tokens`, `--emit-ast`, `--emit-ir`, `--version`, `--help` | Implemented (`v0.0.1`) |
-| Variables, primitives, arithmetic, control flow, user functions, structs | Planned (`v0.0.2`–`v0.1.0`) |
-| Hybrid memory management, stdlib, Linux/macOS/Android targets, self-hosting | Planned (`v0.2.0`–`v1.0.0`) |
+| `.av` source recognition, `VirtualAlloc` arenas, multi-line diagnostics (`E001`–`E055`) | Implemented (`v0.0.1`–`v0.0.5`) |
+| Variables (`let`/`mut`), primitives (`i8..i64`, `isize`, `u8..u64`, `usize`, `bool`, `char`, `str`, `void`), widening | Implemented (`v0.0.2`) |
+| Expressions, precedence, casts (`as`), short-circuit `&&`/`||`, constant folding, checked overflow traps (`101`) | Implemented (`v0.0.3`) |
+| Control flow (`if`/`else if`/`else`, `while`, `loop`, `for ..` / `..=`, `break`, `continue`, inner shadowing) | Implemented (`v0.0.4`) |
+| Functions (params, `-> RetTy`, recursion, mutual recursion, Win64 `RBP` ABI, `str` pass/return, definite return check) | Implemented (`v0.0.5`) |
+| A-IR lowering, string-pool dedup, constant folding, custom x86-64 codegen, 4-section PE32+ writer (`.bss`) | Implemented (`v0.0.1`–`v0.0.5`) |
+| CLI: `av build`, `-o`, `--emit-tokens`, `--emit-ast`, `--emit-ir`, `av run`, `av check`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.0.5`) |
+| Early self-hosting (`av2`), `f32`/`f64`, UTF-8 string ops, arrays/slices, structs/enums, `Option`/`Result`, `import` | Planned (Stage 2 / `v0.0.6`–`v0.1.0`) |
+| Hybrid memory management, full stdlib, Linux/macOS/Android targets, fixpoint self-hosting | Planned (`v0.2.0`–`v1.0.0`) |
 
 ## Build & Test
 
