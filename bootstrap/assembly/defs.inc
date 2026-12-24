@@ -1,5 +1,5 @@
 ; ============================================================================
-; AVON Stage 1 Compiler — Shared Constants & Structure Layouts (v0.0.3)
+; AVON Stage 1 Compiler — Shared Constants & Structure Layouts (v0.0.4)
 ; Target: Windows x86-64 PE32+ (Microsoft x64 ABI)
 ; ============================================================================
 
@@ -28,9 +28,15 @@ AST_CAP                 equ 65536
 AST_SIZE                equ 32
 AST_BUF_CAP             equ 2097152
 
+STMT_LIST_CAP           equ 65536
+STMT_LIST_BUF_CAP       equ 262144      ; 65536 * 4 bytes
+
 SYM_CAP                 equ 16384
 SYM_SIZE                equ 48
 SYM_BUF_CAP             equ 786432
+
+SCOPE_MAX_ACTIVE        equ 16384
+SCOPE_BUF_CAP           equ 65536       ; 16384 * 4 bytes (active sym_ids)
 
 IR_CAP                  equ 65536
 IR_SIZE                 equ 32
@@ -46,22 +52,23 @@ FIXUP_SIZE              equ 16
 FIXUP_BUF_CAP           equ 1048576
 
 LABEL_CAP               equ 16384
-LABEL_BUF_CAP           equ 65536       ; 16384 * 4 bytes
+LABEL_BUF_CAP           equ 65536
 
 CODE_BUF_CAP            equ 2097152
 PE_BUF_CAP              equ 4194304
 SLOT_MAP_CAP            equ 65536
 SLOT_MAP_BUF_CAP        equ 262144
-LOCAL_META_CAP          equ 65536       ; locals + expression temps
+LOCAL_META_CAP          equ 65536
 LOCAL_META_SIZE         equ 16
 LOCAL_META_BUF_CAP      equ 1048576
 
+LOOP_STACK_CAP          equ 256
 PATH_BUF_CAP            equ 512
 ARGV_MAX                equ 16
 ARGV_BUF_CAP            equ 4096
 
 ; ---------------------------------------------------------------------------
-; Token kinds (v0.0.1 + v0.0.2 preserved + v0.0.3 operators)
+; Token kinds (v0.0.1–v0.0.3 preserved + v0.0.4 control flow)
 ; ---------------------------------------------------------------------------
 TOK_EOF                 equ 0
 TOK_IDENT               equ 1
@@ -96,6 +103,16 @@ TOK_ANDAND              equ 29
 TOK_OROR                equ 30
 TOK_BANG                equ 31
 TOK_KW_AS               equ 32
+TOK_KW_IF               equ 33
+TOK_KW_ELSE             equ 34
+TOK_KW_WHILE            equ 35
+TOK_KW_FOR              equ 36
+TOK_KW_IN               equ 37
+TOK_KW_LOOP             equ 38
+TOK_KW_BREAK            equ 39
+TOK_KW_CONTINUE         equ 40
+TOK_DOTDOT              equ 41
+TOK_DOTDOTEQ            equ 42
 
 ; ---------------------------------------------------------------------------
 ; Primitive Type IDs
@@ -141,10 +158,10 @@ UN_NOT                  equ 2
 ; ---------------------------------------------------------------------------
 ; AST Node Kinds (32 bytes each)
 ; ---------------------------------------------------------------------------
-AST_FN_DECL             equ 1
-AST_CALL_STMT           equ 2
-AST_LET_DECL            equ 3
-AST_ASSIGN              equ 4
+AST_FN_DECL             equ 1   ; 0x0C name_len, 0x10 name_off, 0x18 body_blk_idx, 0x1C stmt_count
+AST_CALL_STMT           equ 2   ; 0x0C callee_len, 0x10 callee_off, 0x18 arg_expr, 0x1C arg_ty
+AST_LET_DECL            equ 3   ; 0x0C name_len, 0x10 name_off, 0x18 flags(is_mut|annot<<8|res<<16|sym_id?), 0x1C init_expr (store sym_id in 0x14? NO: 0x0C name_len packed? Check below!)
+AST_ASSIGN              equ 4   ; 0x0C name_len, 0x10 name_off, 0x18 sym_id, 0x1C rhs_expr
 AST_LIT_STR             equ 5
 AST_LIT_INT             equ 6
 AST_LIT_BOOL            equ 7
@@ -153,13 +170,23 @@ AST_VAR_REF             equ 9
 AST_BINARY              equ 10
 AST_UNARY               equ 11
 AST_CAST                equ 12
+AST_BLOCK               equ 13  ; 0x0C count, 0x10 list_start, 0x18 0, 0x1C 0
+AST_IF                  equ 14  ; 0x0C cond_idx, 0x10 then_blk_idx, 0x14 else_node_idx (-1 if none)
+AST_WHILE               equ 15  ; 0x0C cond_idx, 0x10 body_blk_idx
+AST_LOOP                equ 16  ; 0x10 body_blk_idx
+AST_FOR                 equ 17  ; 0x0C name_len, 0x10 name_off, 0x18 start_expr, 0x1C end_expr
+                                ; WAIT: need body_blk, inclusive, sym_id, elem_ty -> put extra in AST_FOR_TAIL or 2-field!
+                                ; Use a dedicated small extra slot? NO: put AST_FOR aux node AST_FOR_META immediately after AST_FOR!
+                                ; AST_FOR:      0x0C name_len, 0x10 name_off, 0x18 body_blk_idx, 0x1C meta_idx
+                                ; AST_FOR_META: 0x00=18, 0x04=inclusive, 0x08=start_expr, 0x0C=end_expr, 0x10=sym_id, 0x14=elem_ty
+AST_FOR_META            equ 18
+AST_BREAK               equ 19
+AST_CONTINUE            equ 20
 
-; AST_BINARY (32 bytes):
-;   0x00 kind=10, 0x04 line, 0x08 col, 0x0C op (BIN_*), 0x10 lhs_idx (u32), 0x14 rhs_idx (u32), 0x18 resolved_ty, 0x1C operand_ty
-; AST_UNARY (32 bytes):
-;   0x00 kind=11, 0x04 line, 0x08 col, 0x0C op (UN_*),  0x10 child_idx (u32), 0x14 0, 0x18 resolved_ty, 0x1C 0
-; AST_CAST (32 bytes):
-;   0x00 kind=12, 0x04 line, 0x08 col, 0x0C target_ty,  0x10 child_idx (u32), 0x14 src_ty, 0x18 resolved_ty (=target_ty), 0x1C 0
+; NOTE: AST_LET_DECL stores sym_id in 0x18? No, AST_LET_DECL is 32 bytes:
+;   0x00 kind=3, 0x04 line, 0x08 col, 0x0C name_len, 0x10 name_off (u32), 0x14 sym_id (u32), 0x18 packed(is_mut|annot<<8|res<<16), 0x1C init_expr!
+;   (src_buf fits well within u32 = 4 GiB!)
+; AST_ASSIGN stores name_off as u32 in 0x10, 0x14 reserved, 0x18 sym_id, 0x1C rhs_expr.
 
 ; ---------------------------------------------------------------------------
 ; A-IR Opcodes (target-independent, 32 bytes each)
@@ -176,18 +203,18 @@ IR_STORE_STR            equ 9
 IR_COPY_LOCAL           equ 10
 IR_PRINT_LOCAL          equ 11
 IR_PRINT_INT            equ 12
-IR_LOAD_CONST           equ 13  ; dst = tmp, op0 = type_id, op1 = u64 bit pattern
-IR_LOAD_LOCAL           equ 14  ; dst = tmp, op0 = local_id, op1 = type_id
-IR_STORE_TMP            equ 15  ; dst = type_id, op0 = local_id, op1 = tmp
-IR_PRINT_TMP            equ 16  ; dst = type_id, op0 = tmp
-IR_BINOP                equ 17  ; dst = tmp, op0 = (op<<32)|operand_ty, op1 = (lhs_tmp<<32)|rhs_tmp
-IR_UNOP                 equ 18  ; dst = tmp, op0 = (op<<32)|type_id, op1 = src_tmp
-IR_CAST                 equ 19  ; dst = tmp, op0 = (dst_ty<<32)|src_ty, op1 = src_tmp
-IR_LABEL                equ 20  ; dst = label_id
-IR_JMP                  equ 21  ; dst = label_id
-IR_JZ                   equ 22  ; dst = label_id, op0 = cond_tmp
-IR_JNZ                  equ 23  ; dst = label_id, op0 = cond_tmp
-IR_MOV_TMP              equ 24  ; dst = dst_tmp, op0 = src_tmp
+IR_LOAD_CONST           equ 13
+IR_LOAD_LOCAL           equ 14
+IR_STORE_TMP            equ 15
+IR_PRINT_TMP            equ 16
+IR_BINOP                equ 17
+IR_UNOP                 equ 18
+IR_CAST                 equ 19
+IR_LABEL                equ 20
+IR_JMP                  equ 21
+IR_JZ                   equ 22
+IR_JNZ                  equ 23
+IR_MOV_TMP              equ 24
 
 ; Fixup target kinds
 FIX_IAT_GETSTDHANDLE    equ 1
@@ -225,5 +252,3 @@ EMIT_HN0_OFF            equ 0x68
 EMIT_HN1_OFF            equ 0x78
 EMIT_HN2_OFF            equ 0x84
 EMIT_DLL_OFF            equ 0x92
-
-SYM_SIZE                equ 48

@@ -56,11 +56,23 @@ arenas_init:
     jz .fail
     mov [rel ptr_ast_buf], rax
 
+    mov ecx, STMT_LIST_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_stmt_list_buf], rax
+
     mov ecx, SYM_BUF_CAP
     call arena_alloc
     test rax, rax
     jz .fail
     mov [rel ptr_sym_buf], rax
+
+    mov ecx, SCOPE_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_scope_buf], rax
 
     mov ecx, IR_BUF_CAP
     call arena_alloc

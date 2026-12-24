@@ -109,6 +109,8 @@ lex_all:
     je .handle_amp
     cmp al, '|'
     je .handle_pipe
+    cmp al, '.'
+    je .handle_dot
 
     cmp al, '"'
     je .handle_string
@@ -359,6 +361,32 @@ lex_all:
     mov ecx, TOK_OROR
     jmp .emit_double
 
+.handle_dot:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .bad_char
+    cmp byte [r12 + rax], '.'
+    jne .bad_char
+    lea rax, [rsi + 2]
+    cmp rax, rdi
+    jae .dotdot
+    cmp byte [r12 + rax], '='
+    jne .dotdot
+    mov ecx, TOK_DOTDOTEQ
+    mov edx, r13d
+    mov r8d, r14d
+    mov r9d, 3
+    mov qword [rsp + 0x20], rsi
+    call lex_push_tok
+    test eax, eax
+    jz .fail
+    add rsi, 3
+    add r14d, 3
+    jmp .loop
+.dotdot:
+    mov ecx, TOK_DOTDOT
+    jmp .emit_double
+
 ; ---- Integer literal (dec, 0x hex, 0b bin, '_' separators) ----
 .handle_int:
     mov r15, rsi                        ; start offset
@@ -457,11 +485,17 @@ lex_all:
 .int_done:
     cmp dword [rsp + 0x34], 0
     je .bad_char                        ; e.g. bare "0x" or "0b"
-    ; Reject trailing decimal point (float not yet implemented in v0.0.2)
+    ; Reject single trailing '.' (float not yet implemented in Stage 1),
+    ; but allow '..' / '..=' range operators immediately after integer literals!
     cmp rsi, rdi
     jae .int_push
     cmp byte [r12 + rsi], '.'
-    je .err_float_unimpl
+    jne .int_push
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .err_float_unimpl
+    cmp byte [r12 + rax], '.'
+    jne .err_float_unimpl
 .int_push:
     mov r9, rsi
     sub r9, r15                         ; lexeme len
@@ -526,6 +560,8 @@ lex_all:
     je .kw_len4
     cmp r9, 5
     je .kw_len5
+    cmp r9, 8
+    je .kw_len8
     jmp .id_push
 
 .kw_len2:
@@ -533,12 +569,22 @@ lex_all:
     je .kw_fn
     cmp word [r12 + r15], 0x7361        ; "as"
     je .kw_as
+    cmp word [r12 + r15], 0x6669        ; "if"
+    je .kw_if
+    cmp word [r12 + r15], 0x6E69        ; "in"
+    je .kw_in
     jmp .id_push
 .kw_fn:
     mov ecx, TOK_KW_FN
     jmp .id_push
 .kw_as:
     mov ecx, TOK_KW_AS
+    jmp .id_push
+.kw_if:
+    mov ecx, TOK_KW_IF
+    jmp .id_push
+.kw_in:
+    mov ecx, TOK_KW_IN
     jmp .id_push
 
 .kw_len3:
@@ -552,26 +598,69 @@ lex_all:
     jmp .id_push
 .kw3_mut:
     cmp byte [r12 + r15], 'm'
-    jne .id_push
+    jne .kw3_for
     cmp byte [r12 + r15 + 1], 'u'
     jne .id_push
     cmp byte [r12 + r15 + 2], 't'
     jne .id_push
     mov ecx, TOK_KW_MUT
     jmp .id_push
+.kw3_for:
+    cmp byte [r12 + r15], 'f'
+    jne .id_push
+    cmp byte [r12 + r15 + 1], 'o'
+    jne .id_push
+    cmp byte [r12 + r15 + 2], 'r'
+    jne .id_push
+    mov ecx, TOK_KW_FOR
+    jmp .id_push
 
 .kw_len4:
     cmp dword [r12 + r15], 0x65757274   ; "true"
-    jne .id_push
+    je .kw_true
+    cmp dword [r12 + r15], 0x65736C65   ; "else"
+    je .kw_else
+    cmp dword [r12 + r15], 0x706F6F6C   ; "loop"
+    je .kw_loop
+    jmp .id_push
+.kw_true:
     mov ecx, TOK_KW_TRUE
+    jmp .id_push
+.kw_else:
+    mov ecx, TOK_KW_ELSE
+    jmp .id_push
+.kw_loop:
+    mov ecx, TOK_KW_LOOP
     jmp .id_push
 
 .kw_len5:
     cmp dword [r12 + r15], 0x736C6166   ; "fals"
-    jne .id_push
+    jne .kw5_while
     cmp byte [r12 + r15 + 4], 'e'
     jne .id_push
     mov ecx, TOK_KW_FALSE
+    jmp .id_push
+.kw5_while:
+    cmp dword [r12 + r15], 0x6C696877   ; "whil"
+    jne .kw5_break
+    cmp byte [r12 + r15 + 4], 'e'
+    jne .id_push
+    mov ecx, TOK_KW_WHILE
+    jmp .id_push
+.kw5_break:
+    cmp dword [r12 + r15], 0x61657262   ; "brea"
+    jne .id_push
+    cmp byte [r12 + r15 + 4], 'k'
+    jne .id_push
+    mov ecx, TOK_KW_BREAK
+    jmp .id_push
+
+.kw_len8:
+    cmp dword [r12 + r15], 0x746E6F63   ; "cont"
+    jne .id_push
+    cmp dword [r12 + r15 + 4], 0x65756E69 ; "inue"
+    jne .id_push
+    mov ecx, TOK_KW_CONTINUE
 
 .id_push:
     mov edx, r13d
@@ -954,7 +1043,47 @@ emit_tokens:
     je .k_or
     cmp eax, TOK_BANG
     je .k_bang
-    lea rcx, [rel tk_as]
+    cmp eax, TOK_KW_AS
+    je .k_as
+    cmp eax, TOK_KW_IF
+    je .k_if
+    cmp eax, TOK_KW_ELSE
+    je .k_else
+    cmp eax, TOK_KW_WHILE
+    je .k_while
+    cmp eax, TOK_KW_FOR
+    je .k_for
+    cmp eax, TOK_KW_IN
+    je .k_in
+    cmp eax, TOK_KW_LOOP
+    je .k_loop
+    cmp eax, TOK_KW_BREAK
+    je .k_break
+    cmp eax, TOK_KW_CONTINUE
+    je .k_cont
+    cmp eax, TOK_DOTDOT
+    je .k_dd
+    lea rcx, [rel tk_ddeq]
+    jmp .print_kind
+.k_as:    lea rcx, [rel tk_as]
+    jmp .print_kind
+.k_if:    lea rcx, [rel tk_if]
+    jmp .print_kind
+.k_else:  lea rcx, [rel tk_else]
+    jmp .print_kind
+.k_while: lea rcx, [rel tk_while]
+    jmp .print_kind
+.k_for:   lea rcx, [rel tk_for]
+    jmp .print_kind
+.k_in:    lea rcx, [rel tk_in]
+    jmp .print_kind
+.k_loop:  lea rcx, [rel tk_loop]
+    jmp .print_kind
+.k_break: lea rcx, [rel tk_break]
+    jmp .print_kind
+.k_cont:  lea rcx, [rel tk_cont]
+    jmp .print_kind
+.k_dd:    lea rcx, [rel tk_dd]
     jmp .print_kind
 .k_minus: lea rcx, [rel tk_minus]
     jmp .print_kind
@@ -1139,6 +1268,16 @@ section .rdata
     tk_or:           db "OROR    ", 0
     tk_bang:         db "BANG    ", 0
     tk_as:           db "KW_AS   ", 0
+    tk_if:           db "KW_IF   ", 0
+    tk_else:         db "KW_ELSE ", 0
+    tk_while:        db "KW_WHIL ", 0
+    tk_for:          db "KW_FOR  ", 0
+    tk_in:           db "KW_IN   ", 0
+    tk_loop:         db "KW_LOOP ", 0
+    tk_break:        db "KW_BRK  ", 0
+    tk_cont:         db "KW_CONT ", 0
+    tk_dd:           db "DOTDOT  ", 0
+    tk_ddeq:         db "DOTDOTE ", 0
     tk_nl:           db "NEWLINE ", 0
     s_colon:         db ":", 0
     s_space:         db " ", 0

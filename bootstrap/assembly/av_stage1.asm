@@ -1,5 +1,5 @@
 ; ============================================================================
-; AVON Stage 1 Compiler (v0.0.3) — Intel x86-64 Assembly Source
+; AVON Stage 1 Compiler (v0.0.4) — Intel x86-64 Assembly Source
 ; Entry module linking all compiler stages via %include.
 ; Produces native Windows x86-64 PE32+ av.exe importing ONLY kernel32.dll.
 ; Zero LLVM. Zero CRT. Zero external assembler/linker at .av compile time.
@@ -40,7 +40,9 @@ section .bss
     ptr_tok_buf:        resq 1
     ptr_str_raw_buf:    resq 1
     ptr_ast_buf:        resq 1
+    ptr_stmt_list_buf:  resq 1
     ptr_sym_buf:        resq 1
+    ptr_scope_buf:      resq 1
     ptr_ir_buf:         resq 1
     ptr_slot_to_pool:   resq 1
     ptr_pool_buf:       resq 1
@@ -56,8 +58,16 @@ section .bss
     tok_count:          resq 1
     str_raw_len:        resq 1
     ast_count:          resq 1
+    stmt_list_count:    resq 1
+    stmt_tmp_sp:        resq 1
     sym_count:          resq 1
+    active_sym_count:   resq 1
+    scope_depth:        resd 1
+    loop_depth:         resd 1
     local_count:        resq 1
+    loop_break_lbls:    resd LOOP_STACK_CAP
+    loop_cont_lbls:     resd LOOP_STACK_CAP
+    stmt_tmp_buf:       resd 4096
     temp_count:         resq 1
     label_count:        resq 1
     ir_count:           resq 1

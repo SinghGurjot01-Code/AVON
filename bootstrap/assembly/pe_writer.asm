@@ -105,7 +105,7 @@ pe_build:
 
     mov word [rbx + 0x98 + 0x00], 0x020B
     mov byte [rbx + 0x98 + 0x02], 0
-    mov byte [rbx + 0x98 + 0x03], 3
+    mov byte [rbx + 0x98 + 0x03], 4
     mov dword [rbx + 0x98 + 0x04], r12d
     mov eax, r13d
     add eax, PE_FILE_ALIGN
@@ -120,7 +120,7 @@ pe_build:
     mov word [rbx + 0x98 + 0x28], 6
     mov word [rbx + 0x98 + 0x2A], 0
     mov word [rbx + 0x98 + 0x2C], 0
-    mov word [rbx + 0x98 + 0x2E], 3
+    mov word [rbx + 0x98 + 0x2E], 4
     mov word [rbx + 0x98 + 0x30], 6
     mov word [rbx + 0x98 + 0x32], 0
     mov eax, r15d

@@ -157,9 +157,9 @@ def main() -> int:
     # 3. CLI version / help / errors
     def t_cli_ver_help():
         r = run([AV_EXE, "--version"])
-        assert r.returncode == 0 and "avon 0.0.3" in r.stdout, r.stdout
+        assert r.returncode == 0 and "avon 0.0.4" in r.stdout, r.stdout
         r = run([AV_EXE, "version"])
-        assert r.returncode == 0 and "avon 0.0.3" in r.stdout, r.stdout
+        assert r.returncode == 0 and "avon 0.0.4" in r.stdout, r.stdout
         r = run([AV_EXE, "--help"])
         assert r.returncode == 0 and "av build" in r.stdout
         r = run([AV_EXE])
@@ -712,6 +712,121 @@ def main() -> int:
     ]
     for n, src, code, sub in v003_negs:
         test(f"v003/err_{n}", make_inline_neg(n, src, code, sub))
+
+    # 14. v0.0.4 Conditions, Loops, Ranges, Break/Continue, Scoped Shadowing
+    def t_v004_example():
+        _, e, out_exe = compile_and_run(
+            os.path.join(ROOT, "examples", "basics", "control_flow.av"),
+            "v004_example",
+            ["--emit-ast", "--emit-ir"],
+        )
+        assert e.returncode == 0
+        expected = "Passed\n10\n9\n0\n1\n2\n2\n99\n10\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        return f"all 9 lines ok, {os.path.getsize(out_exe)}B PE32+"
+
+    def t_v004_nested_loops_and_break():
+        src = os.path.join(OUT_DIR, "v004_nested.av")
+        code = """fn main() {
+    mut total = 0
+    for i in 0..4 {
+        for j in 0..4 {
+            if j == 2 {
+                break
+            }
+            total = total + i * 10 + j
+        }
+    }
+    print(total)
+
+    // Empty ranges must execute 0 times
+    mut ran = 0
+    for k in 5..5 {
+        ran = 1
+    }
+    for k in 5..3 {
+        ran = 1
+    }
+    print(ran)
+
+    // End expression evaluated once
+    mut limit = 3
+    mut cnt = 0
+    for m in 0..limit {
+        limit = 10
+        cnt = cnt + 1
+    }
+    print(cnt)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v004_nested")
+        assert e.returncode == 0
+        # i=0:0+1=1, i=1:10+11=21, i=2:20+21=41, i=3:30+31=61 -> total=124
+        assert e.stdout == "124\n0\n3\n", repr(e.stdout)
+        return "nested break, empty range, eval-once ok"
+
+    def t_v004_inclusive_u8_max():
+        src = os.path.join(OUT_DIR, "v004_u8max.av")
+        code = """fn main() {
+    mut count: u32 = 0
+    let start: u8 = 0
+    let stop: u8 = 255
+    for b in start..=stop {
+        count = count + 1
+    }
+    print(count)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v004_u8max")
+        assert e.returncode == 0 and e.stdout == "256\n", repr(e.stdout)
+        return "0u8..=255u8 printed 256 with zero overflow"
+
+    def t_v004_if_branches():
+        src = os.path.join(OUT_DIR, "v004_if.av")
+        code = """fn main() {
+    let a = 95
+    if a >= 90 { print("A") } else if a >= 60 { print("B") } else { print("C") }
+    let b = 40
+    if b >= 90 { print("A") } else if b >= 60 { print("B") } else { print("C") }
+    if b < 50 {
+        print("low")
+    }
+    // Mutating outer variable from inner scope works
+    mut out = 1
+    if true {
+        out = 7
+        let out = 99
+        print(out)
+    }
+    print(out)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v004_if")
+        assert e.returncode == 0 and e.stdout == "A\nC\nlow\n99\n7\n", repr(e.stdout)
+        return "if/else-if/else + inner shadow ok"
+
+    test("v004/example_control_flow", t_v004_example)
+    test("v004/nested_loops_empty_evalonce", t_v004_nested_loops_and_break)
+    test("v004/inclusive_u8_max_no_overflow", t_v004_inclusive_u8_max)
+    test("v004/if_branches_and_shadowing", t_v004_if_branches)
+
+    v004_negs = [
+        ("if_non_bool_E041", "fn main() {\n    if 1 { print(1) }\n}\n", "E041", ""),
+        ("while_non_bool_E041", "fn main() {\n    while 1 { break }\n}\n", "E041", ""),
+        ("break_outside_E040", "fn main() {\n    break\n}\n", "E040", ""),
+        ("cont_outside_E040", "fn main() {\n    continue\n}\n", "E040", ""),
+        ("for_var_immut_E020", "fn main() {\n    for i in 0..3 { i = 5 }\n}\n", "E020", ""),
+        ("for_var_scope_E023", "fn main() {\n    for i in 0..3 { print(i) }\n    print(i)\n}\n", "E023", ""),
+        ("for_non_int_E027", "fn main() {\n    for i in false..true { break }\n}\n", "E027", ""),
+    ]
+    for n, src, code, sub in v004_negs:
+        test(f"v004/err_{n}", make_inline_neg(n, src, code, sub))
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

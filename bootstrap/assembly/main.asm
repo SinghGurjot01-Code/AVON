@@ -1,5 +1,5 @@
 ; ============================================================================
-; main.asm — AVON Stage 1 CLI Driver (v0.0.3)
+; main.asm — AVON Stage 1 CLI Driver (v0.0.4)
 ; Implemented commands ONLY:
 ;   av build <input.av> [-o <output.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]
 ;   av --version | version
@@ -409,15 +409,15 @@ av_entry:
     call qword [rel imp_ExitProcess]
 
 section .rdata
-    s_version_line:  db "avon 0.0.3 (x86_64-windows-pe32+, stage1-asm)\n", 0
+    s_version_line:  db "avon 0.0.4 (x86_64-windows-pe32+, stage1-asm)\n", 0
     s_help_text:
-        db "AVON Compiler v0.0.3 — Simple to write. Fast to run. Powerful when needed.\n"
+        db "AVON Compiler v0.0.4 — Simple to write. Fast to run. Powerful when needed.\n"
         db "Usage:\n"
         db "  av build <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]\n"
         db "  av --version | version\n"
         db "  av --help    | help\n"
         db "\n"
-        db "Note: Only the commands above are implemented in v0.0.3.\n", 0
+        db "Note: Only the commands above are implemented in v0.0.4.\n", 0
 
     s_flag_ver:      db "--version", 0
     s_cmd_ver:       db "version", 0
@@ -433,7 +433,7 @@ section .rdata
     msg_bad_cmd:     db "unknown command (use 'av build <file.av>' or 'av --help')", 0
     msg_bad_flag:    db "unknown flag passed to 'av build'", 0
     msg_miss_out:    db "missing or invalid path after '-o'", 0
-    msg_multi_in:    db "only one input .av file is accepted in v0.0.3", 0
+    msg_multi_in:    db "only one input .av file is accepted in v0.0.4", 0
     msg_no_in:       db "missing input .av source file", 0
     msg_bad_ext:     db "input file must have the '.av' extension", 0
 

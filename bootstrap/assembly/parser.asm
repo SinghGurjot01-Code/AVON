@@ -1,14 +1,10 @@
 ; ============================================================================
-; parser.asm — AVON v0.0.3 Recursive-Descent Parser + Precedence Expressions
-; Precedence (lowest to highest):
-;   1. ||             (left-assoc)
-;   2. &&             (left-assoc)
-;   3. == != < <= > >= (left-assoc)
-;   4. + -            (left-assoc)
-;   5. * / %          (left-assoc)
-;   6. as <type>      (postfix left-assoc)
-;   7. unary - !      (right-assoc; '-' directly before INT folds into AST_LIT_INT)
-;   8. primary: STRING | INT | true | false | CHAR | IDENT | '(' expr ')'
+; parser.asm — AVON v0.0.4 Recursive-Descent Parser + Nested Block AST
+; Supports:
+;   fn main() <block>
+;   stmt := let_decl | mut_decl | assign | call | if | while | loop | for
+;         | break | continue | block
+;   Full precedence-climbing expressions (|| && == != < <= > >= + - * / % as - !)
 ; ============================================================================
 
 section .text
@@ -46,7 +42,6 @@ ast_at:
     add rax, [rel ptr_ast_buf]
     ret
 
-; make_bin_node(ecx = op, edx = lhs, r8d = rhs, r9d = line, [rsp+0x28] = col) -> eax = node_idx (-1 on err)
 make_bin_node:
     push r12
     push r13
@@ -62,7 +57,7 @@ make_bin_node:
     jz .ovf
     mov dword [rax + 0x00], AST_BINARY
     mov [rax + 0x04], r15d
-    mov ecx, [rsp + 0x70]               ; 4 pushes (0x20) + sub (0x28) + caller 5th arg (0x28)
+    mov ecx, [rsp + 0x70]
     mov [rax + 0x08], ecx
     mov [rax + 0x0C], r12d
     mov [rax + 0x10], r13d
@@ -85,7 +80,6 @@ make_bin_node:
     pop r12
     ret
 
-; parse_type_token() -> eax = TY_* (or 0 on error)
 parse_type_token:
     push r12
     sub rsp, 0x20
@@ -127,7 +121,7 @@ parse_type_token:
     pop r12
     ret
 
-; ---- Level 8: Primary ----
+; ---- Expressions ----
 parse_primary:
     push rbx
     push r12
@@ -149,7 +143,6 @@ parse_primary:
     je .p_char
     cmp ecx, TOK_IDENT
     je .p_var
-
     lea rcx, [rel e008_code]
     lea rdx, [rel msg_exp_value]
     mov r8d, [r12 + 0x04]
@@ -157,7 +150,6 @@ parse_primary:
     call diag_err_at
     mov eax, -1
     jmp .ret
-
 .p_group:
     inc rsi
     call parse_expr
@@ -179,7 +171,6 @@ parse_primary:
     call diag_err_at
     mov eax, -1
     jmp .ret
-
 .p_str:
     call ast_alloc
     test rax, rax
@@ -198,7 +189,6 @@ parse_primary:
     inc rsi
     mov eax, edx
     jmp .ret
-
 .p_int:
     call ast_alloc
     test rax, rax
@@ -208,7 +198,7 @@ parse_primary:
     mov [rax + 0x04], ecx
     mov ecx, [r12 + 0x08]
     mov [rax + 0x08], ecx
-    mov dword [rax + 0x0C], 0           ; is_neg = 0
+    mov dword [rax + 0x0C], 0
     mov rcx, [r12 + 0x10]
     mov [rax + 0x10], rcx
     mov dword [rax + 0x18], TY_UNKNOWN
@@ -217,12 +207,9 @@ parse_primary:
     inc rsi
     mov eax, edx
     jmp .ret
-
-.p_true:
-    mov ebx, 1
+.p_true:  mov ebx, 1
     jmp .p_bool
-.p_false:
-    xor ebx, ebx
+.p_false: xor ebx, ebx
 .p_bool:
     call ast_alloc
     test rax, rax
@@ -239,7 +226,6 @@ parse_primary:
     inc rsi
     mov eax, edx
     jmp .ret
-
 .p_char:
     call ast_alloc
     test rax, rax
@@ -257,7 +243,6 @@ parse_primary:
     inc rsi
     mov eax, edx
     jmp .ret
-
 .p_var:
     call ast_alloc
     test rax, rax
@@ -276,7 +261,6 @@ parse_primary:
     inc rsi
     mov eax, edx
     jmp .ret
-
 .ovf:
     mov eax, -1
 .ret:
@@ -285,7 +269,6 @@ parse_primary:
     pop rbx
     ret
 
-; ---- Level 7: Unary (- ! ) — right-assoc ----
 parse_unary:
     push rbx
     push r12
@@ -300,14 +283,12 @@ parse_unary:
     je .u_bang
     call parse_primary
     jmp .ret
-
 .u_minus:
-    mov r13d, [r12 + 0x04]              ; line
-    mov ebx, [r12 + 0x08]               ; col
+    mov r13d, [r12 + 0x04]
+    mov ebx, [r12 + 0x08]
     inc rsi
     call tok_ptr
     mov r12, rax
-    ; Direct '-' before integer literal -> fold into AST_LIT_INT (handles INT64_MIN!)
     cmp dword [r12 + 0x00], TOK_INT
     jne .u_neg_expr
     call ast_alloc
@@ -318,7 +299,7 @@ parse_unary:
     mov [rax + 0x04], ecx
     mov ecx, [r12 + 0x08]
     mov [rax + 0x08], ecx
-    mov dword [rax + 0x0C], 1           ; is_neg = 1
+    mov dword [rax + 0x0C], 1
     mov rcx, [r12 + 0x10]
     mov [rax + 0x10], rcx
     mov dword [rax + 0x18], TY_UNKNOWN
@@ -327,12 +308,11 @@ parse_unary:
     inc rsi
     mov eax, edx
     jmp .ret
-
 .u_neg_expr:
     call parse_unary
     cmp eax, -1
     je .ret
-    mov r12d, eax                       ; child_idx
+    mov r12d, eax
     call ast_alloc
     test rax, rax
     jz .ovf
@@ -346,7 +326,6 @@ parse_unary:
     mov dword [rax + 0x1C], 0
     mov eax, edx
     jmp .ret
-
 .u_bang:
     mov r13d, [r12 + 0x04]
     mov ebx, [r12 + 0x08]
@@ -368,7 +347,6 @@ parse_unary:
     mov dword [rax + 0x1C], 0
     mov eax, edx
     jmp .ret
-
 .ovf:
     mov eax, -1
 .ret:
@@ -378,7 +356,6 @@ parse_unary:
     pop rbx
     ret
 
-; ---- Level 6: Postfix cast (`expr as <type>`) ----
 parse_cast:
     push rbx
     push r12
@@ -388,14 +365,14 @@ parse_cast:
     call parse_unary
     cmp eax, -1
     je .ret
-    mov ebx, eax                        ; lhs node_idx
+    mov ebx, eax
 .loop:
     call tok_ptr
     mov r12, rax
     cmp dword [r12 + 0x00], TOK_KW_AS
     jne .done
-    mov r13d, [r12 + 0x04]              ; line
-    mov r14d, [r12 + 0x08]              ; col
+    mov r13d, [r12 + 0x04]
+    mov r14d, [r12 + 0x08]
     inc rsi
     call parse_type_token
     test eax, eax
@@ -404,24 +381,22 @@ parse_cast:
     sub rsp, 0x28
     call ast_alloc
     add rsp, 0x28
-    pop rcx                             ; target_ty
+    pop rcx
     test rax, rax
     jz .err
     mov dword [rax + 0x00], AST_CAST
     mov [rax + 0x04], r13d
     mov [rax + 0x08], r14d
-    mov [rax + 0x0C], ecx               ; target_ty
-    mov [rax + 0x10], ebx               ; child_idx
-    mov dword [rax + 0x14], TY_UNKNOWN  ; src_ty
-    mov [rax + 0x18], ecx               ; resolved_ty
+    mov [rax + 0x0C], ecx
+    mov [rax + 0x10], ebx
+    mov dword [rax + 0x14], TY_UNKNOWN
+    mov [rax + 0x18], ecx
     mov dword [rax + 0x1C], 0
     mov ebx, edx
     jmp .loop
-.done:
-    mov eax, ebx
+.done: mov eax, ebx
     jmp .ret
-.err:
-    mov eax, -1
+.err: mov eax, -1
 .ret:
     add rsp, 0x28
     pop r14
@@ -430,7 +405,6 @@ parse_cast:
     pop rbx
     ret
 
-; ---- Level 5: Multiplicative (* / %) ----
 parse_mul:
     push rbx
     push r12
@@ -447,19 +421,19 @@ parse_mul:
     mov r12, rax
     mov ecx, [r12 + 0x00]
     cmp ecx, TOK_STAR
-    je .op_mul
+    je .om
     cmp ecx, TOK_SLASH
-    je .op_div
+    je .od
     cmp ecx, TOK_PERCENT
-    je .op_mod
+    je .op
     mov eax, ebx
     jmp .ret
-.op_mul: mov r13d, BIN_MUL
-    jmp .do_bin
-.op_div: mov r13d, BIN_DIV
-    jmp .do_bin
-.op_mod: mov r13d, BIN_MOD
-.do_bin:
+.om: mov r13d, BIN_MUL
+    jmp .go
+.od: mov r13d, BIN_DIV
+    jmp .go
+.op: mov r13d, BIN_MOD
+.go:
     mov r14d, [r12 + 0x04]
     mov r15d, [r12 + 0x08]
     inc rsi
@@ -485,7 +459,6 @@ parse_mul:
     pop rbx
     ret
 
-; ---- Level 4: Additive (+ -) ----
 parse_add:
     push rbx
     push r12
@@ -502,15 +475,15 @@ parse_add:
     mov r12, rax
     mov ecx, [r12 + 0x00]
     cmp ecx, TOK_PLUS
-    je .op_add
+    je .oa
     cmp ecx, TOK_MINUS
-    je .op_sub
+    je .os
     mov eax, ebx
     jmp .ret
-.op_add: mov r13d, BIN_ADD
-    jmp .do_bin
-.op_sub: mov r13d, BIN_SUB
-.do_bin:
+.oa: mov r13d, BIN_ADD
+    jmp .go
+.os: mov r13d, BIN_SUB
+.go:
     mov r14d, [r12 + 0x04]
     mov r15d, [r12 + 0x08]
     inc rsi
@@ -536,7 +509,6 @@ parse_add:
     pop rbx
     ret
 
-; ---- Level 3: Comparisons (== != < <= > >=) ----
 parse_cmp:
     push rbx
     push r12
@@ -553,31 +525,31 @@ parse_cmp:
     mov r12, rax
     mov ecx, [r12 + 0x00]
     cmp ecx, TOK_EQEQ
-    je .op_eq
+    je .oeq
     cmp ecx, TOK_NEQ
-    je .op_neq
+    je .one
     cmp ecx, TOK_LT
-    je .op_lt
+    je .olt
     cmp ecx, TOK_LE
-    je .op_le
+    je .ole
     cmp ecx, TOK_GT
-    je .op_gt
+    je .ogt
     cmp ecx, TOK_GE
-    je .op_ge
+    je .oge
     mov eax, ebx
     jmp .ret
-.op_eq:  mov r13d, BIN_EQ
-    jmp .do_bin
-.op_neq: mov r13d, BIN_NEQ
-    jmp .do_bin
-.op_lt:  mov r13d, BIN_LT
-    jmp .do_bin
-.op_le:  mov r13d, BIN_LE
-    jmp .do_bin
-.op_gt:  mov r13d, BIN_GT
-    jmp .do_bin
-.op_ge:  mov r13d, BIN_GE
-.do_bin:
+.oeq: mov r13d, BIN_EQ
+    jmp .go
+.one: mov r13d, BIN_NEQ
+    jmp .go
+.olt: mov r13d, BIN_LT
+    jmp .go
+.ole: mov r13d, BIN_LE
+    jmp .go
+.ogt: mov r13d, BIN_GT
+    jmp .go
+.oge: mov r13d, BIN_GE
+.go:
     mov r14d, [r12 + 0x04]
     mov r15d, [r12 + 0x08]
     inc rsi
@@ -603,7 +575,6 @@ parse_cmp:
     pop rbx
     ret
 
-; ---- Level 2: Logical AND (&&) ----
 parse_and:
     push rbx
     push r12
@@ -635,8 +606,7 @@ parse_and:
     je .ret
     mov ebx, eax
     jmp .loop
-.done:
-    mov eax, ebx
+.done: mov eax, ebx
 .ret:
     add rsp, 0x38
     pop r15
@@ -645,7 +615,6 @@ parse_and:
     pop rbx
     ret
 
-; ---- Level 1: Logical OR (||) ----
 parse_expr:
     push rbx
     push r12
@@ -677,8 +646,7 @@ parse_expr:
     je .ret
     mov ebx, eax
     jmp .loop
-.done:
-    mov eax, ebx
+.done: mov eax, ebx
 .ret:
     add rsp, 0x38
     pop r15
@@ -687,122 +655,197 @@ parse_expr:
     pop rbx
     ret
 
-; ---- Program / Statement Parser ----
-parse_program:
+; ---- Statements & Nested Blocks ----
+; skip_nl() skips TOK_NEWLINE tokens
+skip_nl:
+.loop:
+    mov rax, rsi
+    shl rax, 5
+    add rax, [rel ptr_tok_buf]
+    cmp dword [rax + 0x00], TOK_NEWLINE
+    jne .done
+    inc rsi
+    jmp .loop
+.done:
+    ret
+
+; parse_if() -> eax = AST_IF node_idx (-1 on err)
+parse_if:
     push rbx
-    push rsi
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x38
-
-    mov qword [rel ast_count], 0
-    xor rsi, rsi
-
-.skip_top_nl:
+    sub rsp, 0x20
     call tok_ptr
-    cmp dword [rax + 0x00], TOK_NEWLINE
-    jne .check_top_eof
-    inc rsi
-    jmp .skip_top_nl
-
-.check_top_eof:
-    cmp dword [rax + 0x00], TOK_EOF
-    je .done_ok
-
-.fn_loop:
-    call tok_ptr
-    mov r12, rax
-    cmp dword [r12 + 0x00], TOK_EOF
-    je .done_ok
-    cmp dword [r12 + 0x00], TOK_NEWLINE
-    je .skip_between_fn
-    cmp dword [r12 + 0x00], TOK_KW_FN
-    jne .err_expect_fn
-
-    inc rsi
-    call tok_ptr
-    mov r12, rax
-    cmp dword [r12 + 0x00], TOK_IDENT
-    jne .err_expect_fn_name
+    mov r12, rax                        ; 'if' token
+    mov r13d, [r12 + 0x04]
+    mov r14d, [r12 + 0x08]
     inc rsi
 
+    call parse_expr
+    cmp eax, -1
+    je .err
+    mov ebx, eax                        ; cond_idx
+
+    call skip_nl
+    call parse_block
+    cmp eax, -1
+    je .err
+    mov r15d, eax                       ; then_blk_idx
+
+    ; Optional 'else' (may follow newline? allow 'else' on same line or next)
+    mov r12d, -1                        ; else_node_idx = -1
+    mov rcx, rsi                        ; save pos in case no 'else'
+    call skip_nl
+    call tok_ptr
+    cmp dword [rax + 0x00], TOK_KW_ELSE
+    je .has_else
+    mov rsi, rcx                        ; restore (don't swallow statement separator newline!)
+    jmp .emit_if
+
+.has_else:
+    inc rsi
+    call skip_nl
+    call tok_ptr
+    cmp dword [rax + 0x00], TOK_KW_IF
+    je .else_if
+    call parse_block
+    cmp eax, -1
+    je .err
+    mov r12d, eax
+    jmp .emit_if
+.else_if:
+    call parse_if
+    cmp eax, -1
+    je .err
+    mov r12d, eax
+
+.emit_if:
     call ast_alloc
     test rax, rax
-    jz .fail
-    mov r13, rax
-    mov dword [r13 + 0x00], AST_FN_DECL
-    mov ecx, [r12 + 0x04]
-    mov [r13 + 0x04], ecx
-    mov ecx, [r12 + 0x08]
-    mov [r13 + 0x08], ecx
-    mov ecx, [r12 + 0x0C]
-    mov [r13 + 0x0C], ecx
-    mov rcx, [r12 + 0x10]
-    mov [r13 + 0x10], rcx
-    mov rcx, [rel ast_count]
-    mov [r13 + 0x18], ecx
-    mov dword [r13 + 0x1C], 0
+    jz .err
+    mov dword [rax + 0x00], AST_IF
+    mov [rax + 0x04], r13d
+    mov [rax + 0x08], r14d
+    mov [rax + 0x0C], ebx               ; cond_idx
+    mov [rax + 0x10], r15d              ; then_blk_idx
+    mov [rax + 0x14], r12d              ; else_node_idx (-1 if none)
+    mov dword [rax + 0x18], 0
+    mov dword [rax + 0x1C], 0
+    mov eax, edx
+    jmp .ret
+.err:
+    mov eax, -1
+.ret:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; parse_block() -> eax = AST_BLOCK node_idx (-1 on err)
+parse_block:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
 
     call tok_ptr
-    mov r12, rax
-    cmp dword [r12 + 0x00], TOK_LPAREN
-    jne .err_expect_lparen
-    inc rsi
-    call tok_ptr
-    mov r12, rax
-    cmp dword [r12 + 0x00], TOK_RPAREN
-    jne .err_expect_rparen
-    inc rsi
-
-.skip_before_lbrace:
-    call tok_ptr
-    cmp dword [rax + 0x00], TOK_NEWLINE
-    jne .expect_lbrace
-    inc rsi
-    jmp .skip_before_lbrace
-
-.expect_lbrace:
     mov r12, rax
     cmp dword [r12 + 0x00], TOK_LBRACE
-    jne .err_expect_lbrace
+    jne .err_lbrace
+    mov [rsp + 0x28], r12               ; save '{' token ptr (stable)
     inc rsi
 
-.body_loop:
+    mov r13, [rel stmt_tmp_sp]          ; block_tmp_start
+
+.stmt_loop:
     call tok_ptr
     mov r12, rax
     mov ecx, [r12 + 0x00]
     cmp ecx, TOK_NEWLINE
-    je .body_skip
+    je .skip_sep
     cmp ecx, TOK_SEMI
-    je .body_skip
+    je .skip_sep
     cmp ecx, TOK_RBRACE
-    je .body_end
+    je .close_blk
     cmp ecx, TOK_EOF
-    je .err_expect_rbrace
+    je .err_rbrace
 
     cmp ecx, TOK_KW_LET
-    je .parse_let
+    je .st_let
     cmp ecx, TOK_KW_MUT
-    je .parse_mut
+    je .st_mut
+    cmp ecx, TOK_KW_IF
+    je .st_if
+    cmp ecx, TOK_KW_WHILE
+    je .st_while
+    cmp ecx, TOK_KW_LOOP
+    je .st_loop
+    cmp ecx, TOK_KW_FOR
+    je .st_for
+    cmp ecx, TOK_KW_BREAK
+    je .st_break
+    cmp ecx, TOK_KW_CONTINUE
+    je .st_cont
+    cmp ecx, TOK_LBRACE
+    je .st_blk
     cmp ecx, TOK_IDENT
-    je .parse_ident_stmt
+    je .st_ident
     jmp .err_bad_stmt
 
-.parse_let:
+.skip_sep:
+    inc rsi
+    jmp .stmt_loop
+
+.push_stmt_need_sep:
+    mov rcx, [rel stmt_tmp_sp]
+    cmp rcx, 4096
+    jae .err_tmp_ovf
+    lea rdx, [rel stmt_tmp_buf]
+    mov [rdx + rcx*4], eax
+    inc rcx
+    mov [rel stmt_tmp_sp], rcx
+    ; require NL, ';', or '}'
+    call tok_ptr
+    mov r12, rax
+    mov ecx, [r12 + 0x00]
+    cmp ecx, TOK_NEWLINE
+    je .stmt_loop
+    cmp ecx, TOK_SEMI
+    je .stmt_loop
+    cmp ecx, TOK_RBRACE
+    je .stmt_loop
+    jmp .err_sep
+
+.push_stmt_block_end:
+    mov rcx, [rel stmt_tmp_sp]
+    cmp rcx, 4096
+    jae .err_tmp_ovf
+    lea rdx, [rel stmt_tmp_buf]
+    mov [rdx + rcx*4], eax
+    inc rcx
+    mov [rel stmt_tmp_sp], rcx
+    ; Block-terminated statements allow optional NL / ';' / '}'
+    jmp .stmt_loop
+
+.st_let:
     mov dword [rsp + 0x20], 0
-    jmp .parse_decl_common
-.parse_mut:
+    jmp .st_decl
+.st_mut:
     mov dword [rsp + 0x20], 1
-.parse_decl_common:
+.st_decl:
     inc rsi
     call tok_ptr
     mov r14, rax
     cmp dword [r14 + 0x00], TOK_IDENT
-    jne .err_expect_var_name
+    jne .err_var_name
     inc rsi
-
     mov dword [rsp + 0x24], TY_UNKNOWN
     call tok_ptr
     cmp dword [rax + 0x00], TOK_COLON
@@ -810,24 +853,21 @@ parse_program:
     inc rsi
     call parse_type_token
     test eax, eax
-    jz .fail
+    jz .err
     mov [rsp + 0x24], eax
-
 .decl_eq:
     call tok_ptr
     mov r12, rax
     cmp dword [r12 + 0x00], TOK_EQ
-    jne .err_expect_eq
+    jne .err_eq
     inc rsi
-
     call parse_expr
     cmp eax, -1
-    je .fail
+    je .err
     mov r15d, eax
-
     call ast_alloc
     test rax, rax
-    jz .fail
+    jz .err
     mov dword [rax + 0x00], AST_LET_DECL
     mov ecx, [r14 + 0x04]
     mov [rax + 0x04], ecx
@@ -836,36 +876,36 @@ parse_program:
     mov ecx, [r14 + 0x0C]
     mov [rax + 0x0C], ecx
     mov rcx, [r14 + 0x10]
-    mov [rax + 0x10], rcx
+    mov [rax + 0x10], ecx               ; name_off (u32)
+    mov dword [rax + 0x14], 0           ; sym_id (filled by semantic)
     mov ecx, [rsp + 0x24]
     shl ecx, 8
     or ecx, [rsp + 0x20]
     mov [rax + 0x18], ecx
     mov [rax + 0x1C], r15d
-    inc dword [r13 + 0x1C]
-    jmp .expect_stmt_sep
+    mov eax, edx
+    jmp .push_stmt_need_sep
 
-.parse_ident_stmt:
+.st_ident:
     mov r14, r12
     inc rsi
     call tok_ptr
     mov r12, rax
     cmp dword [r12 + 0x00], TOK_EQ
-    je .parse_assign
+    je .st_assign
     cmp dword [r12 + 0x00], TOK_LPAREN
-    je .parse_call
+    je .st_call
     jmp .err_bad_stmt
 
-.parse_assign:
+.st_assign:
     inc rsi
     call parse_expr
     cmp eax, -1
-    je .fail
+    je .err
     mov r15d, eax
-
     call ast_alloc
     test rax, rax
-    jz .fail
+    jz .err
     mov dword [rax + 0x00], AST_ASSIGN
     mov ecx, [r14 + 0x04]
     mov [rax + 0x04], ecx
@@ -877,25 +917,23 @@ parse_program:
     mov [rax + 0x10], rcx
     mov dword [rax + 0x18], 0
     mov [rax + 0x1C], r15d
-    inc dword [r13 + 0x1C]
-    jmp .expect_stmt_sep
+    mov eax, edx
+    jmp .push_stmt_need_sep
 
-.parse_call:
+.st_call:
     inc rsi
     call parse_expr
     cmp eax, -1
-    je .fail
+    je .err
     mov r15d, eax
-
     call tok_ptr
     mov r12, rax
     cmp dword [r12 + 0x00], TOK_RPAREN
-    jne .err_expect_rparen
+    jne .err_rparen
     inc rsi
-
     call ast_alloc
     test rax, rax
-    jz .fail
+    jz .err
     mov dword [rax + 0x00], AST_CALL_STMT
     mov ecx, [r14 + 0x04]
     mov [rax + 0x04], ecx
@@ -907,70 +945,336 @@ parse_program:
     mov [rax + 0x10], rcx
     mov [rax + 0x18], r15d
     mov dword [rax + 0x1C], 0
-    inc dword [r13 + 0x1C]
+    mov eax, edx
+    jmp .push_stmt_need_sep
 
-.expect_stmt_sep:
+.st_if:
+    call parse_if
+    cmp eax, -1
+    je .err
+    jmp .push_stmt_block_end
+
+.st_while:
+    mov r14, r12
+    inc rsi
+    call parse_expr
+    cmp eax, -1
+    je .err
+    mov r15d, eax                       ; cond
+    call skip_nl
+    call parse_block
+    cmp eax, -1
+    je .err
+    mov ebx, eax                        ; body_blk
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_WHILE
+    mov ecx, [r14 + 0x04]
+    mov [rax + 0x04], ecx
+    mov ecx, [r14 + 0x08]
+    mov [rax + 0x08], ecx
+    mov [rax + 0x0C], r15d
+    mov [rax + 0x10], ebx
+    mov eax, edx
+    jmp .push_stmt_block_end
+
+.st_loop:
+    mov r14, r12
+    inc rsi
+    call skip_nl
+    call parse_block
+    cmp eax, -1
+    je .err
+    mov ebx, eax
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_LOOP
+    mov ecx, [r14 + 0x04]
+    mov [rax + 0x04], ecx
+    mov ecx, [r14 + 0x08]
+    mov [rax + 0x08], ecx
+    mov [rax + 0x10], ebx
+    mov eax, edx
+    jmp .push_stmt_block_end
+
+.st_for:
+    mov [rsp + 0x30], r12               ; 'for' tok
+    inc rsi
+    call tok_ptr
+    mov r14, rax                        ; loop var IDENT
+    cmp dword [r14 + 0x00], TOK_IDENT
+    jne .err_var_name
+    inc rsi
     call tok_ptr
     mov r12, rax
-    mov ecx, [r12 + 0x00]
-    cmp ecx, TOK_NEWLINE
-    je .body_loop
-    cmp ecx, TOK_SEMI
-    je .body_loop
-    cmp ecx, TOK_RBRACE
-    je .body_loop
-    jmp .err_expect_sep
+    cmp dword [r12 + 0x00], TOK_KW_IN
+    jne .err_in
+    inc rsi
+    call parse_expr
+    cmp eax, -1
+    je .err
+    mov [rsp + 0x38], eax               ; start_expr
+    call tok_ptr
+    mov r12, rax
+    cmp dword [r12 + 0x00], TOK_DOTDOT
+    je .for_excl
+    cmp dword [r12 + 0x00], TOK_DOTDOTEQ
+    je .for_incl
+    jmp .err_range
+.for_excl: mov dword [rsp + 0x24], 0
+    jmp .for_end
+.for_incl: mov dword [rsp + 0x24], 1
+.for_end:
+    inc rsi
+    call parse_expr
+    cmp eax, -1
+    je .err
+    mov r15d, eax                       ; end_expr
+    call skip_nl
+    call parse_block
+    cmp eax, -1
+    je .err
+    mov ebx, eax                        ; body_blk_idx
 
-.body_skip:
+    ; Emit AST_FOR_META first
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_FOR_META
+    mov ecx, [rsp + 0x24]               ; inclusive
+    mov [rax + 0x04], ecx
+    mov ecx, [rsp + 0x38]               ; start_expr
+    mov [rax + 0x08], ecx
+    mov [rax + 0x0C], r15d              ; end_expr
+    mov dword [rax + 0x10], 0           ; sym_id (filled by semantic)
+    mov dword [rax + 0x14], TY_UNKNOWN  ; elem_ty
+    mov r15d, edx                       ; meta_idx
+
+    ; Emit AST_FOR
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_FOR
+    mov r12, [rsp + 0x30]
+    mov ecx, [r14 + 0x04]               ; loop var line/col
+    mov [rax + 0x04], ecx
+    mov ecx, [r14 + 0x08]
+    mov [rax + 0x08], ecx
+    mov ecx, [r14 + 0x0C]               ; var name_len
+    mov [rax + 0x0C], ecx
+    mov rcx, [r14 + 0x10]               ; var name_off
+    mov [rax + 0x10], rcx
+    mov [rax + 0x18], ebx               ; body_blk_idx
+    mov [rax + 0x1C], r15d              ; meta_idx
+    mov eax, edx
+    jmp .push_stmt_block_end
+
+.st_break:
+    mov r14, r12
     inc rsi
-    jmp .body_loop
-.body_end:
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_BREAK
+    mov ecx, [r14 + 0x04]
+    mov [rax + 0x04], ecx
+    mov ecx, [r14 + 0x08]
+    mov [rax + 0x08], ecx
+    mov eax, edx
+    jmp .push_stmt_need_sep
+
+.st_cont:
+    mov r14, r12
     inc rsi
-    jmp .fn_loop
-.skip_between_fn:
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_CONTINUE
+    mov ecx, [r14 + 0x04]
+    mov [rax + 0x04], ecx
+    mov ecx, [r14 + 0x08]
+    mov [rax + 0x08], ecx
+    mov eax, edx
+    jmp .push_stmt_need_sep
+
+.st_blk:
+    call parse_block
+    cmp eax, -1
+    je .err
+    jmp .push_stmt_block_end
+
+.close_blk:
+    inc rsi                             ; consume '}'
+    ; Copy stmt_tmp_buf[r13 .. stmt_tmp_sp) into stmt_list_buf
+    mov r14, [rel stmt_tmp_sp]
+    sub r14, r13                        ; count
+    mov r15, [rel stmt_list_count]      ; start
+    lea rax, [r15 + r14]
+    cmp rax, STMT_LIST_CAP
+    ja .err_tmp_ovf
+    test r14, r14
+    jz .empty_copy
+    mov rcx, r15
+    shl rcx, 2
+    add rcx, [rel ptr_stmt_list_buf]
+    lea rdx, [rel stmt_tmp_buf]
+    lea rdx, [rdx + r13*4]
+    mov r8, r14
+    shl r8, 2
+    call mem_copy
+.empty_copy:
+    lea rax, [r15 + r14]
+    mov [rel stmt_list_count], rax
+    mov [rel stmt_tmp_sp], r13          ; pop tmp stack
+
+    call ast_alloc
+    test rax, rax
+    jz .err
+    mov dword [rax + 0x00], AST_BLOCK
+    mov r12, [rsp + 0x28]
+    mov ecx, [r12 + 0x04]
+    mov [rax + 0x04], ecx
+    mov ecx, [r12 + 0x08]
+    mov [rax + 0x08], ecx
+    mov [rax + 0x0C], r14d              ; count
+    mov [rax + 0x10], r15d              ; start
+    mov dword [rax + 0x18], 0
+    mov dword [rax + 0x1C], 0
+    mov eax, edx
+    jmp .ret
+
+.err_lbrace:
+    lea rcx, [rel e006_code]
+    lea rdx, [rel msg_exp_lbrace]
+    jmp .diag
+.err_rbrace:
+    lea rcx, [rel e006_code]
+    lea rdx, [rel msg_exp_rbrace]
+    jmp .diag
+.err_rparen:
+    lea rcx, [rel e006_code]
+    lea rdx, [rel msg_exp_rparen]
+    jmp .diag
+.err_var_name:
+    mov r12, r14
+    lea rcx, [rel e006_code]
+    lea rdx, [rel msg_exp_var_name]
+    jmp .diag
+.err_eq:
+    lea rcx, [rel e006_code]
+    lea rdx, [rel msg_exp_eq]
+    jmp .diag
+.err_in:
+    lea rcx, [rel e006_code]
+    lea rdx, [rel msg_exp_in]
+    jmp .diag
+.err_range:
+    lea rcx, [rel e007_code]
+    lea rdx, [rel msg_exp_range]
+    jmp .diag
+.err_bad_stmt:
+    lea rcx, [rel e007_code]
+    lea rdx, [rel msg_bad_stmt]
+    jmp .diag
+.err_sep:
+    lea rcx, [rel e007_code]
+    lea rdx, [rel msg_exp_sep]
+.diag:
+    mov r8d, [r12 + 0x04]
+    mov r9d, [r12 + 0x08]
+    call diag_err_at
+    jmp .err
+.err_tmp_ovf:
+    lea rcx, [rel e013_code]
+    lea rdx, [rel msg_ast_ovf]
+    call diag_err
+.err:
+    mov eax, -1
+.ret:
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+parse_program:
+    push rbx
+    push rsi
+    push r12
+    push r13
+    sub rsp, 0x28
+
+    mov qword [rel ast_count], 0
+    mov qword [rel stmt_list_count], 0
+    mov qword [rel stmt_tmp_sp], 0
+    xor rsi, rsi
+
+.fn_loop:
+    call skip_nl
+    call tok_ptr
+    mov r12, rax
+    cmp dword [r12 + 0x00], TOK_EOF
+    je .done_ok
+    cmp dword [r12 + 0x00], TOK_KW_FN
+    jne .err_expect_fn
     inc rsi
+    call tok_ptr
+    mov r12, rax
+    cmp dword [r12 + 0x00], TOK_IDENT
+    jne .err_expect_fn_name
+    inc rsi
+    mov rbx, r12                        ; name token
+    call tok_ptr
+    mov r12, rax
+    cmp dword [r12 + 0x00], TOK_LPAREN
+    jne .err_expect_lparen
+    inc rsi
+    call tok_ptr
+    mov r12, rax
+    cmp dword [r12 + 0x00], TOK_RPAREN
+    jne .err_expect_rparen
+    inc rsi
+    call skip_nl
+    call parse_block
+    cmp eax, -1
+    je .fail
+    mov r13d, eax                       ; body_blk_idx
+    call ast_alloc
+    test rax, rax
+    jz .fail
+    mov dword [rax + 0x00], AST_FN_DECL
+    mov ecx, [rbx + 0x04]
+    mov [rax + 0x04], ecx
+    mov ecx, [rbx + 0x08]
+    mov [rax + 0x08], ecx
+    mov ecx, [rbx + 0x0C]
+    mov [rax + 0x0C], ecx
+    mov rcx, [rbx + 0x10]
+    mov [rax + 0x10], rcx
+    mov [rax + 0x18], r13d              ; body_blk_idx
+    mov dword [rax + 0x1C], 0
     jmp .fn_loop
 
 .err_expect_fn:
     lea rcx, [rel e005_code]
     lea rdx, [rel msg_exp_fn]
-    jmp .emit_tok_err
+    jmp .diag
 .err_expect_fn_name:
     lea rcx, [rel e006_code]
     lea rdx, [rel msg_exp_fn_name]
-    jmp .emit_tok_err
-.err_expect_var_name:
-    lea rcx, [rel e006_code]
-    lea rdx, [rel msg_exp_var_name]
-    jmp .emit_tok_err
+    jmp .diag
 .err_expect_lparen:
     lea rcx, [rel e006_code]
     lea rdx, [rel msg_exp_lparen]
-    jmp .emit_tok_err
+    jmp .diag
 .err_expect_rparen:
     lea rcx, [rel e006_code]
     lea rdx, [rel msg_exp_rparen]
-    jmp .emit_tok_err
-.err_expect_lbrace:
-    lea rcx, [rel e006_code]
-    lea rdx, [rel msg_exp_lbrace]
-    jmp .emit_tok_err
-.err_expect_rbrace:
-    lea rcx, [rel e006_code]
-    lea rdx, [rel msg_exp_rbrace]
-    jmp .emit_tok_err
-.err_expect_eq:
-    lea rcx, [rel e006_code]
-    lea rdx, [rel msg_exp_eq]
-    jmp .emit_tok_err
-.err_bad_stmt:
-    lea rcx, [rel e007_code]
-    lea rdx, [rel msg_bad_stmt]
-    jmp .emit_tok_err
-.err_expect_sep:
-    lea rcx, [rel e007_code]
-    lea rdx, [rel msg_exp_sep]
-.emit_tok_err:
+.diag:
     mov r8d, [r12 + 0x04]
     mov r9d, [r12 + 0x08]
     call diag_err_at
@@ -980,16 +1284,14 @@ parse_program:
 .done_ok:
     mov eax, 1
 .ret:
-    add rsp, 0x38
-    pop r15
-    pop r14
+    add rsp, 0x28
     pop r13
     pop r12
     pop rsi
     pop rbx
     ret
 
-; print_expr_node(ecx = node_idx)
+; ---- AST Printer (--emit-ast) ----
 print_expr_node:
     push rbx
     sub rsp, 0x20
@@ -1066,7 +1368,7 @@ print_expr_node:
     call print_out_cstr
     mov ecx, [rbx + 0x0C]
     call print_u64_out
-    lea rcx, [rel s_sp_op]
+    lea rcx, [rel s_space]
     call print_out_cstr
     mov ecx, [rbx + 0x14]
     call print_expr_node
@@ -1077,11 +1379,10 @@ print_expr_node:
     lea rcx, [rel s_lp_ch]
     call print_out_cstr
     cmp dword [rbx + 0x0C], UN_NEG
-    je .pu_neg
+    je .pu_n
     lea rcx, [rel s_bang_ch]
     jmp .pu_p
-.pu_neg:
-    lea rcx, [rel s_minus_ch]
+.pu_n: lea rcx, [rel s_minus_ch]
 .pu_p:
     call print_out_cstr
     mov ecx, [rbx + 0x10]
@@ -1107,6 +1408,160 @@ print_expr_node:
     pop rbx
     ret
 
+emit_ast_block:
+    push rbx
+    push rsi
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x20
+    call ast_at
+    mov r12d, [rax + 0x0C]              ; count
+    mov r13d, [rax + 0x10]              ; start
+    xor rsi, rsi
+.loop:
+    cmp esi, r12d
+    jae .done
+    lea r14, [r13 + rsi]
+    mov rax, [rel ptr_stmt_list_buf]
+    mov ecx, [rax + r14*4]
+    call ast_at
+    mov rbx, rax
+    mov eax, [rbx + 0x00]
+    cmp eax, AST_CALL_STMT
+    je .p_call
+    cmp eax, AST_LET_DECL
+    je .p_let
+    cmp eax, AST_ASSIGN
+    je .p_asgn
+    cmp eax, AST_IF
+    je .p_if
+    cmp eax, AST_WHILE
+    je .p_while
+    cmp eax, AST_LOOP
+    je .p_loop
+    cmp eax, AST_FOR
+    je .p_for
+    cmp eax, AST_BREAK
+    je .p_brk
+    cmp eax, AST_CONTINUE
+    je .p_cnt
+    cmp eax, AST_BLOCK
+    je .p_blk
+    jmp .next
+.p_call:
+    lea rcx, [rel s_ast_call]
+    call print_out_cstr
+    mov rcx, [rel ptr_src_buf]
+    add rcx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
+    call print_out_str
+    lea rcx, [rel s_space]
+    call print_out_cstr
+    mov ecx, [rbx + 0x18]
+    call print_expr_node
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    jmp .next
+.p_let:
+    mov eax, [rbx + 0x18]
+    test eax, 1
+    jnz .pm
+    lea rcx, [rel s_ast_let]
+    jmp .plh
+.pm: lea rcx, [rel s_ast_mut]
+.plh:
+    call print_out_cstr
+    mov rcx, [rel ptr_src_buf]
+    mov eax, [rbx + 0x10]
+    add rcx, rax
+    mov edx, [rbx + 0x0C]
+    call print_out_str
+    lea rcx, [rel s_ast_eq]
+    call print_out_cstr
+    mov ecx, [rbx + 0x1C]
+    call print_expr_node
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    jmp .next
+.p_asgn:
+    lea rcx, [rel s_ast_asgn]
+    call print_out_cstr
+    mov rcx, [rel ptr_src_buf]
+    add rcx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
+    call print_out_str
+    lea rcx, [rel s_ast_eq]
+    call print_out_cstr
+    mov ecx, [rbx + 0x1C]
+    call print_expr_node
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    jmp .next
+.p_if:
+    lea rcx, [rel s_ast_if]
+    call print_out_cstr
+    mov ecx, [rbx + 0x0C]
+    call print_expr_node
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    mov ecx, [rbx + 0x10]
+    call emit_ast_block
+    jmp .next
+.p_while:
+    lea rcx, [rel s_ast_while]
+    call print_out_cstr
+    mov ecx, [rbx + 0x0C]
+    call print_expr_node
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    mov ecx, [rbx + 0x10]
+    call emit_ast_block
+    jmp .next
+.p_loop:
+    lea rcx, [rel s_ast_loop]
+    call print_out_cstr
+    mov ecx, [rbx + 0x10]
+    call emit_ast_block
+    jmp .next
+.p_for:
+    lea rcx, [rel s_ast_for]
+    call print_out_cstr
+    mov rcx, [rel ptr_src_buf]
+    add rcx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
+    call print_out_str
+    lea rcx, [rel s_nl]
+    call print_out_cstr
+    mov ecx, [rbx + 0x18]
+    call emit_ast_block
+    jmp .next
+.p_brk:
+    lea rcx, [rel s_ast_brk]
+    call print_out_cstr
+    jmp .next
+.p_cnt:
+    lea rcx, [rel s_ast_cnt]
+    call print_out_cstr
+    jmp .next
+.p_blk:
+    lea rcx, [rel s_ast_blk]
+    call print_out_cstr
+    mov rax, [rel ptr_stmt_list_buf]
+    mov ecx, [rax + r14*4]
+    call emit_ast_block
+.next:
+    inc esi
+    jmp .loop
+.done:
+    add rsp, 0x20
+    pop r14
+    pop r13
+    pop r12
+    pop rsi
+    pop rbx
+    ret
+
 emit_ast:
     push rbx
     push rsi
@@ -1122,79 +1577,16 @@ emit_ast:
     mov rbx, rsi
     shl rbx, 5
     add rbx, r12
-    mov eax, [rbx + 0x00]
-    cmp eax, AST_FN_DECL
-    je .p_fn
-    cmp eax, AST_CALL_STMT
-    je .p_call
-    cmp eax, AST_LET_DECL
-    je .p_let
-    cmp eax, AST_ASSIGN
-    je .p_assign
-    jmp .next
-.p_fn:
+    cmp dword [rbx + 0x00], AST_FN_DECL
+    jne .next
     lea rcx, [rel s_ast_fn]
     call print_out_cstr
     mov rcx, [rel ptr_src_buf]
     add rcx, [rbx + 0x10]
     mov edx, [rbx + 0x0C]
     call print_out_str
-    lea rcx, [rel s_ast_stmts]
-    call print_out_cstr
-    mov ecx, [rbx + 0x1C]
-    call print_u64_out
     lea rcx, [rel s_pos_open]
     call print_out_cstr
-    jmp .p_pos
-.p_call:
-    lea rcx, [rel s_ast_call]
-    call print_out_cstr
-    mov rcx, [rel ptr_src_buf]
-    add rcx, [rbx + 0x10]
-    mov edx, [rbx + 0x0C]
-    call print_out_str
-    lea rcx, [rel s_space]
-    call print_out_cstr
-    mov ecx, [rbx + 0x18]
-    call print_expr_node
-    lea rcx, [rel s_pos_open]
-    call print_out_cstr
-    jmp .p_pos
-.p_let:
-    mov eax, [rbx + 0x18]
-    test eax, 1
-    jnz .pl_mut
-    lea rcx, [rel s_ast_let]
-    jmp .pl_hdr
-.pl_mut:
-    lea rcx, [rel s_ast_mut]
-.pl_hdr:
-    call print_out_cstr
-    mov rcx, [rel ptr_src_buf]
-    add rcx, [rbx + 0x10]
-    mov edx, [rbx + 0x0C]
-    call print_out_str
-    lea rcx, [rel s_ast_eq]
-    call print_out_cstr
-    mov ecx, [rbx + 0x1C]
-    call print_expr_node
-    lea rcx, [rel s_pos_open]
-    call print_out_cstr
-    jmp .p_pos
-.p_assign:
-    lea rcx, [rel s_ast_asgn]
-    call print_out_cstr
-    mov rcx, [rel ptr_src_buf]
-    add rcx, [rbx + 0x10]
-    mov edx, [rbx + 0x0C]
-    call print_out_str
-    lea rcx, [rel s_ast_eq]
-    call print_out_cstr
-    mov ecx, [rbx + 0x1C]
-    call print_expr_node
-    lea rcx, [rel s_pos_open]
-    call print_out_cstr
-.p_pos:
     mov ecx, [rbx + 0x04]
     call print_u64_out
     lea rcx, [rel s_colon]
@@ -1203,6 +1595,8 @@ emit_ast:
     call print_u64_out
     lea rcx, [rel s_pos_close]
     call print_out_cstr
+    mov ecx, [rbx + 0x18]
+    call emit_ast_block
 .next:
     inc rsi
     jmp .loop
@@ -1221,29 +1615,36 @@ section .rdata
     msg_exp_lparen:        db "expected '('", 0
     msg_exp_rparen:        db "expected ')'", 0
     msg_exp_lbrace:        db "expected '{'", 0
-    msg_exp_rbrace:        db "expected '}' to close function body", 0
+    msg_exp_rbrace:        db "expected '}' to close block", 0
     msg_exp_eq:            db "expected '=' in variable declaration", 0
+    msg_exp_in:            db "expected 'in' in 'for' loop", 0
+    msg_exp_range:         db "expected '..' or '..=' range operator in 'for' loop", 0
     msg_exp_type:          db "expected type name after ':' or 'as'", 0
     msg_unk_type:          db "unknown type name", 0
     msg_float_type_unimpl: db "floating-point types 'f32'/'f64' are scheduled for Stage 2 / v0.0.6", 0
-    msg_bad_stmt:          db "expected variable declaration, assignment, or call statement", 0
+    msg_bad_stmt:          db "expected statement inside block", 0
     msg_exp_sep:           db "expected newline, ';', or '}' after statement", 0
     msg_exp_value:         db "expected string, integer, bool, char literal, or variable", 0
 
     s_ast_hdr:       db "=== AST ===\n", 0
     s_ast_fn:        db "FN ", 0
-    s_ast_stmts:     db " stmts=", 0
     s_ast_call:      db "  CALL ", 0
     s_ast_let:       db "  LET ", 0
     s_ast_mut:       db "  MUT ", 0
     s_ast_asgn:      db "  ASSIGN ", 0
+    s_ast_if:        db "  IF ", 0
+    s_ast_while:     db "  WHILE ", 0
+    s_ast_loop:      db "  LOOP\n", 0
+    s_ast_for:       db "  FOR ", 0
+    s_ast_brk:       db "  BREAK\n", 0
+    s_ast_cnt:       db "  CONTINUE\n", 0
+    s_ast_blk:       db "  BLOCK\n", 0
     s_ast_eq:        db " = ", 0
     s_minus_ch:      db "-", 0
     s_bang_ch:       db "!", 0
     s_lp_ch:         db "(", 0
     s_rp_ch:         db ")", 0
     s_op_sp:         db " op#", 0
-    s_sp_op:         db " ", 0
     s_as_sp:         db " as ", 0
     s_true:          db "true", 0
     s_false:         db "false", 0
