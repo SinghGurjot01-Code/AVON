@@ -44,17 +44,32 @@ Instead, the bootstrap is cleanly separated into:
 | Stage | Description | Host Dependency |
 | --- | --- | --- |
 | **Stage 0** | `bootstrap/stage0/asm64.py` — mechanical x86-64 assembler + PE32+ emitter | Temporary Python 3.14 (no LLVM) |
-| **Stage 1** | `bootstrap/assembly/*.asm` -> `build/bootstrap/av.exe` (`v0.0.1`–`v0.0.5` compact seed compiler `av1`) | Windows `kernel32.dll` only |
-| **Stage 2** | **Early self-hosting pivot right after `v0.0.5`:** compiler rewritten in AVON (`av2`), built by `av1`, then builds `v0.0.6`–`v0.1.0` | Windows `kernel32.dll` only |
-| **Stage 3** | Full-featured compiler (`v0.2.0`+) developed in AVON under `compiler/` | AVON only |
+| **Stage 1** | `bootstrap/assembly/*.asm` -> `build/bootstrap/av.exe` (`v0.0.1`–`v0.0.5` compact seed compiler `av1` + 22 minimal `__*` bootstrap intrinsics in `intrinsics.asm`) | Windows `kernel32.dll` only |
+| **Stage 2** | **ACHIEVED (2026-12-24):** `bootstrap/stage2/av2.av` self-hosted compiler in pure AVON! `av1` -> `av2.exe`, `av2.exe` -> `av2_gen2.exe`, `av2_gen2.exe` -> `av2_gen3.exe` with verified fixpoint (`SHA256(av2_gen2) == SHA256(av2_gen3)`) and `113/113` passing tests! | Windows `kernel32.dll` only (zero Python/C/Rust/LLVM) |
+| **Stage 3** | Full-featured compiler (`v0.0.6`–`v0.2.0`+) evolved directly in AVON (moving toward modular `compiler/` once `import` arrives in `v0.0.9`) | AVON only |
 | **Stage 4** | Stage 3 compiles itself (`av3` -> `av4`) | AVON only |
 | **Stage 5** | Reproducible fixpoint (`av4` -> `av5`, verifying `SHA256(av4) == SHA256(av5)`) | Zero foreign languages |
 
-## 5. Reproducible Build Instructions
+## 5. Stage 1.5 Minimal Bootstrap Intrinsics
+
+To let `av2.av` allocate arenas, read/write `.av` and `.exe` files, parse CLI args, and emit x86-64/PE32+ bytes before `v0.0.6`–`v0.0.9` add arrays, structs, bitwise operators, and stdlib modules, `av1` and `av2` expose 22 minimal `__*` compiler intrinsics (zero CRT, `kernel32.dll` only):
+
+- **Memory / Bytes / Strings:** `__mem_alloc`, `__mem_load_u8`, `__mem_store_u8`, `__mem_load_i64`, `__mem_store_i64`, `__mem_copy`, `__str_ptr`, `__str_len`
+- **Bitwise:** `__bit_and`, `__bit_or`, `__bit_xor`, `__bit_shl`, `__bit_shr`
+- **CLI / OS / I/O:** `__arg_count`, `__arg_len`, `__arg_copy`, `__file_read`, `__file_write`, `__file_delete`, `__print_buf`, `__run_exe`, `__exit`
+
+Normal programs (like `hello.av`) never trigger the extended 13-import `.idata` table, so `hello.exe` stays **2,560 bytes** importing only `GetStdHandle`, `WriteFile`, and `ExitProcess`.
+
+## 6. Reproducible Build Instructions
 
 ```powershell
-# Assemble Stage 1 compiler from x86-64 assembly
+# 1. Assemble Stage 1 compiler from x86-64 assembly
 powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_bootstrap.ps1
 
-# Verify deterministic build: rebuild and compare SHA-256 hashes (PE TimeDateStamp = 0)
+# 2. Build Stage 2 self-hosted compiler & verify SHA-256 fixpoint (av1 -> av2 -> av2_gen2 -> av2_gen3)
+powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_stage2.ps1
+
+# 3. Run full 113-test suite on Stage 1 (av1) and Stage 2 (av2_gen2)
+python D:\AVON\tools\test\run_tests.py
+$env:AV_COMPILER = "D:\AVON\build\compiler\av2_gen2.exe"; python D:\AVON\tools\test\run_tests.py
 ```

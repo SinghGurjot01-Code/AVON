@@ -19,6 +19,7 @@ entry av_entry
 %include "ir.asm"
 %include "optimizer.asm"
 %include "codegen_x64.asm"
+%include "intrinsics.asm"
 %include "pe_writer.asm"
 %include "main.asm"
 
@@ -109,6 +110,13 @@ section .bss
     rt_need_char:       resd 1
     rt_need_trap_ovf:   resd 1
     rt_need_trap_div0:  resd 1
+    rt_need_sys:        resd 1
+    rt_need_arg_helper: resd 1
+    intr_need:          resb 32
+    intr_code_offs:     resd 32
+    intr_arg_helper_off: resd 1
+    idata_iat_base_off: resd 1
+    idata_actual_size:  resd 1
     rt_off_u64:         resd 1
     rt_off_i64:         resd 1
     rt_off_bool:        resd 1

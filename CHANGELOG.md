@@ -3,6 +3,23 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.5-stage2] — 2026-12-24 (Early Self-Hosting Fixpoint Achieved: `av2.av`)
+
+### Added
+- **Stage 1.5 minimal bootstrap intrinsics (`bootstrap/assembly/intrinsics.asm`):** Added 22 Win32/memory/bitwise/IO intrinsics (`__mem_alloc`, `__mem_load_u8`, `__mem_store_u8`, `__mem_load_i64`, `__mem_store_i64`, `__mem_copy`, `__str_ptr`, `__str_len`, `__bit_and`, `__bit_or`, `__bit_xor`, `__bit_shl`, `__bit_shr`, `__arg_count`, `__arg_len`, `__arg_copy`, `__file_read`, `__file_write`, `__file_delete`, `__print_buf`, `__run_exe`, `__exit`) as relocatable PIC assembly templates assembled by `asm64.py`.
+- **On-demand extended `.idata` (`pe_writer.asm`):** Normal executables keep the compact 3-import `.idata` (`hello.exe` stays `2,560 B`); programs using OS intrinsics emit a 13-import `kernel32.dll` `.idata` (zero CRT, zero LLVM) and properly page-align `.bss` (`SizeOfImage` / `SizeOfUninitializedData`).
+- **Self-hosted Stage 2 compiler (`bootstrap/stage2/av2.av`):** Complete AVON compiler written purely in AVON itself (CLI `build`/`run`/`check`/`--version`/`--help`, lexer, precedence-climbing parser, AST, semantic & type checker, multi-function A-IR, optimizer with string dedup + safe constant folding, Win64 `RBP`-framed x86-64 machine-code generator, 4-section PE32+ writer, multi-line source-excerpt diagnostics, and all 22 intrinsics).
+- Added reproducible Stage 2 bootstrap script `tools/build/build_stage2.ps1` and end-to-end intrinsic test `tests/runtime/intrinsics_smoke.av`.
+- Added `AV_COMPILER` override support to `tools/test/run_tests.py` + `stage2/intrinsics_smoke_all_22` test (`113/113` passing on **both** `av1` and self-hosted `av2_gen2.exe`).
+- **Verified byte-for-byte self-hosting fixpoint:**
+  - `av2.exe` (built by `av1`): `312,832 B`, SHA-256 `D2B05C87AC81AF7BA18B70A3263A1580A5504295B8832A5DDD6369547CAEAE8C`
+  - `av2_gen2.exe` (built by `av2.exe`): `312,832 B`, SHA-256 `7509C763B903C4F6503DED4852A765023FE3C7E6BC30C1A2CB1219C51C397FA2`
+  - `av2_gen3.exe` (built by `av2_gen2.exe`): `312,832 B`, SHA-256 `7509C763B903C4F6503DED4852A765023FE3C7E6BC30C1A2CB1219C51C397FA2`
+
+### Fixed
+- **String literal values no longer carry a trailing `\n`:** `IR_STORE_STR` now stores `pool_meta.raw_len` (without `\n`) so `__str_len("hello") == 5` and file paths passed to Win32 APIs are clean; `IR_PRINT_LOCAL` / `IR_PRINT_TMP` emit the trailing `\n` via a 1-byte `[rbp - 4]` stack scratch while `IR_CALL_PRINT` keeps using `pool_meta.pool_len` (`hello.exe` stays `2,560 B`).
+- Bumped Stage 1 arena caps (`IR_CAP = 262,144`, `FIXUP_CAP = 131,072`, `LABEL_CAP = 65,536`, `CODE_BUF_CAP = 4 MiB`) so `av1` compiles `av2.av` with wide headroom.
+
 ## [0.0.5] — 2026-12-24 (Functions, Win64 ABI, Strings in Calls/Returns, `av check` & `av run`)
 
 ### Added

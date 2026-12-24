@@ -1285,12 +1285,24 @@ emit_ir:
 .pc_void:
     mov rax, [rbx + 0x08]
     shr rax, 32
+    test eax, 0x8000
+    jnz .pc_intr
     mov ecx, eax
     call fn_ptr
     mov ecx, [rax + 0x00]
     mov edx, [rax + 0x04]
     add rcx, [rel ptr_src_buf]
     call print_out_str
+    jmp .pc_argc
+.pc_intr:
+    lea rcx, [rel s_ir_intr]
+    call print_out_cstr
+    mov rax, [rbx + 0x08]
+    shr rax, 32
+    and eax, 0x7FFF
+    mov ecx, eax
+    call print_u64_out
+.pc_argc:
     lea rcx, [rel s_ir_argc]
     call print_out_cstr
     mov ecx, [rbx + 0x08]
@@ -1569,6 +1581,7 @@ section .rdata
     s_ir_param:      db "  PARAM l", 0
     s_ir_arg:        db " = arg", 0
     s_ir_call_pre:   db "  CALL ", 0
+    s_ir_intr:       db "__intr#", 0
     s_ir_t:          db "t", 0
     s_ir_argc:       db "(argc=", 0
     s_ir_rp_nl:      db ")\n", 0

@@ -6,10 +6,10 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** `v0.0.5` — Functions, Scopes & Stage 1 Assembly Seed Complete (`112/112` tests passing)
+- **Current milestone:** **`v0.0.5` + Stage 2 Self-Hosted (`av2.av`)** — verified byte-for-byte fixpoint (`113/113` tests passing on both `av1` and `av2_gen2.exe`)
 - **Project root:** `D:\AVON`
 
-## Quick Start (`v0.0.5`)
+## Quick Start (Self-Hosted `av2`)
 
 ```avon
 fn main() {
@@ -17,12 +17,12 @@ fn main() {
 }
 ```
 
-Compile and run using AVON's native Stage 1 compiler (`av.exe`, written in Intel x86-64 assembly):
+Compile and run using AVON's **self-hosted Stage 2 compiler** (`av2_gen2.exe`, written in pure AVON, zero LLVM, zero CRT):
 
 ```powershell
-D:\AVON\build\bootstrap\av.exe run D:\AVON\examples\hello_world\hello.av
-# or build a standalone native .exe:
-D:\AVON\build\bootstrap\av.exe build D:\AVON\examples\hello_world\hello.av -o D:\AVON\build\binaries\hello.exe
+D:\AVON\build\compiler\av2_gen2.exe run D:\AVON\examples\hello_world\hello.av
+# or build a standalone native .exe (2,560 bytes, kernel32.dll only):
+D:\AVON\build\compiler\av2_gen2.exe build D:\AVON\examples\hello_world\hello.av -o D:\AVON\build\binaries\hello.exe
 D:\AVON\build\binaries\hello.exe
 ```
 

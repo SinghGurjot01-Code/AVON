@@ -379,7 +379,64 @@ check_call_expr:
     mov edx, [rbx + 0x0C]               ; callee_len
     call fn_lookup
     cmp eax, -1
-    je .err_unknown
+    jne .found_user_fn
+
+    ; Fallback: Stage 1.5 bootstrap intrinsics (__mem_*, __bit_*, __arg_*, __file_*, ...)
+    mov ecx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
+    call intr_lookup
+    test eax, eax
+    jz .err_unknown
+    mov r13d, eax                       ; intr_id (1..INTR_COUNT)
+    mov ecx, r13d
+    call intr_spec                      ; eax=argc, edx=ret_ty, r8d=packed param types
+    cmp [rbx + 0x18], eax
+    jne .err_argc
+    mov r14d, edx                       ; ret_ty
+    mov r15d, r8d                       ; packed p0..p3
+    ; Track max outgoing call args
+    cmp eax, [rel cur_fn_max_args]
+    jbe .imax_ok
+    mov [rel cur_fn_max_args], eax
+.imax_ok:
+    xor rsi, rsi
+    mov edi, [rbx + 0x14]               ; arg_start
+.iarg_loop:
+    cmp esi, [rbx + 0x18]
+    jae .iargs_ok
+    mov edx, r15d
+    mov ecx, esi
+    shl ecx, 3
+    shr edx, cl
+    and edx, 0xFF                       ; expected param type
+    lea rax, [rdi + rsi]
+    mov rcx, [rel ptr_call_arg_buf]
+    mov ecx, [rcx + rax*4]
+    call check_expr
+    test eax, eax
+    jz .fail
+    inc esi
+    jmp .iarg_loop
+.iargs_ok:
+    mov eax, r14d                       ; ret_ty
+    mov ecx, r14d
+    shl ecx, 16
+    mov edx, r13d
+    or edx, 0x8000                      ; intrinsic tag bit!
+    or ecx, edx
+    mov [rbx + 0x1C], ecx
+    cmp eax, TY_VOID
+    jne .ret
+    test r12d, r12d
+    jnz .ret
+    lea rcx, [rel e055_code]
+    lea rdx, [rel msg_void_call_val]
+    mov r8d, [rbx + 0x04]
+    mov r9d, [rbx + 0x08]
+    call diag_err_at
+    jmp .fail
+
+.found_user_fn:
     mov r13d, eax                       ; fn_id
     mov ecx, eax
     call fn_ptr

@@ -66,6 +66,17 @@ pe_build:
     add eax, PE_SECT_ALIGN
     mov [rsp + 0x20], rax               ; bss_rva
 
+    ; Set IAT base offset & .idata size depending on rt_need_sys
+    cmp dword [rel rt_need_sys], 0
+    jne .sys_idata_cfg
+    mov dword [rel idata_iat_base_off], EMIT_IAT_OFF
+    mov dword [rel idata_actual_size], EMIT_IDATA_SIZE
+    jmp .cfg_done
+.sys_idata_cfg:
+    mov dword [rel idata_iat_base_off], EMIT_IDATA_SYS_IAT_OFF
+    mov dword [rel idata_actual_size], 480 ; 13 kernel32.dll imports (< 0x200 raw sector)
+.cfg_done:
+
     mov ebx, PE_HEADERS_SIZE
     add ebx, r12d
     add ebx, r13d
@@ -117,7 +128,12 @@ pe_build:
     mov eax, r13d
     add eax, PE_FILE_ALIGN
     mov dword [rbx + 0x98 + 0x08], eax
-    mov dword [rbx + 0x98 + 0x0C], PE_SECT_ALIGN ; SizeOfUninitializedData (.bss)
+    mov ecx, PE_SECT_ALIGN
+    cmp dword [rel rt_need_arg_helper], 0
+    je .bss_hdr_ok
+    mov ecx, 0x2000                     ; >= EMIT_BSS_SYS_SIZE (0x1100) aligned to 0x1000
+.bss_hdr_ok:
+    mov dword [rbx + 0x98 + 0x0C], ecx  ; SizeOfUninitializedData (.bss)
     mov dword [rbx + 0x98 + 0x10], PE_TEXT_RVA
     mov dword [rbx + 0x98 + 0x14], PE_TEXT_RVA
     mov dword [rbx + 0x98 + 0x18], PE_IMAGE_BASE_LO
@@ -131,7 +147,7 @@ pe_build:
     mov word [rbx + 0x98 + 0x30], 6
     mov word [rbx + 0x98 + 0x32], 0
     mov eax, [rsp + 0x20]
-    add eax, PE_SECT_ALIGN               ; bss_rva + 0x1000 = SizeOfImage
+    add eax, ecx                        ; bss_rva + align(.bss) = SizeOfImage
     mov dword [rbx + 0x98 + 0x38], eax
     mov dword [rbx + 0x98 + 0x3C], PE_HEADERS_SIZE
     mov word [rbx + 0x98 + 0x44], 3
@@ -144,9 +160,14 @@ pe_build:
     mov dword [rbx + 0x98 + 0x78], r15d
     mov dword [rbx + 0x98 + 0x7C], EMIT_IDT_SIZE
     mov eax, r15d
-    add eax, EMIT_IAT_OFF
+    add eax, [rel idata_iat_base_off]
     mov dword [rbx + 0x98 + 0xD0], eax
-    mov dword [rbx + 0x98 + 0xD4], EMIT_IAT_SIZE
+    mov eax, EMIT_IAT_SIZE
+    cmp dword [rel rt_need_sys], 0
+    je .iat_sz_ok
+    mov eax, EMIT_IDATA_SYS_IAT_SIZE
+.iat_sz_ok:
+    mov dword [rbx + 0x98 + 0xD4], eax
 
     ; .text
     lea rdi, [rbx + 0x188]
@@ -184,7 +205,8 @@ pe_build:
     lea rdi, [rbx + 0x1D8]
     mov dword [rdi + 0x00], 0x6164692E
     mov word [rdi + 0x04], 0x6174
-    mov dword [rdi + 0x08], EMIT_IDATA_SIZE
+    mov eax, [rel idata_actual_size]
+    mov dword [rdi + 0x08], eax
     mov dword [rdi + 0x0C], r15d
     mov dword [rdi + 0x10], PE_FILE_ALIGN
     add esi, r13d
@@ -194,7 +216,12 @@ pe_build:
     ; .bss (0 bytes on disk, zero-initialized by Windows loader)
     lea rdi, [rbx + 0x200]
     mov dword [rdi + 0x00], 0x7373622E  ; ".bss"
-    mov dword [rdi + 0x08], 16          ; VirtualSize = 16 bytes (g_h_stdout)
+    mov eax, 16
+    cmp dword [rel rt_need_arg_helper], 0
+    je .bss_vsz_ok
+    mov eax, EMIT_BSS_SYS_SIZE
+.bss_vsz_ok:
+    mov dword [rdi + 0x08], eax         ; VirtualSize
     mov eax, [rsp + 0x20]
     mov dword [rdi + 0x0C], eax         ; VirtualAddress = bss_rva
     mov dword [rdi + 0x10], 0           ; SizeOfRawData = 0
@@ -219,6 +246,8 @@ pe_build:
 
 .build_idata:
     lea rdi, [rbx + rsi]
+    cmp dword [rel rt_need_sys], 0
+    jne .build_sys_idata
     mov eax, r15d
     add eax, EMIT_ILT_OFF
     mov dword [rdi + 0x00], eax
@@ -247,6 +276,67 @@ pe_build:
     mov r8d, 55
     call mem_copy
 
+    mov eax, 1
+    jmp .ret
+
+.build_sys_idata:
+    ; Extended 13-import kernel32.dll .idata:
+    ;   0x00 IDT (40B), 0x28 ILT (112B), 0x98 IAT (112B), 0x108 Hint/Name + DLL
+    mov eax, r15d
+    add eax, 0x28
+    mov dword [rdi + 0x00], eax         ; OriginalFirstThunk = ILT
+    mov eax, r15d
+    add eax, EMIT_IDATA_SYS_IAT_OFF
+    mov dword [rdi + 0x10], eax         ; FirstThunk = IAT
+
+    mov r12d, 0x108                     ; cursor inside .idata for hint/name table
+    xor r13d, r13d                      ; import index 0..12
+.si_loop:
+    cmp r13d, 13
+    jae .si_dll
+    ; Write thunk RVA (r15d + r12d) into ILT[i] and IAT[i]
+    mov eax, r15d
+    add eax, r12d
+    mov [rdi + 0x28 + r13*8], eax
+    mov [rdi + EMIT_IDATA_SYS_IAT_OFF + r13*8], eax
+    ; Write 2-byte hint = 0
+    mov word [rdi + r12], 0
+    add r12d, 2
+    ; Copy ASCII name + NUL
+    lea rax, [rel pe_sys_imp_names]
+    mov rdx, [rax + r13*8]
+    push rdx
+    sub rsp, 0x28
+    mov rcx, rdx
+    call str_len
+    add rsp, 0x28
+    pop rdx
+    lea r8, [rax + 1]                   ; include NUL
+    lea rcx, [rdi + r12]
+    push r8
+    sub rsp, 0x28
+    call mem_copy
+    add rsp, 0x28
+    pop r8
+    add r12d, r8d
+    ; 2-byte align next hint/name entry
+    test r12d, 1
+    jz .si_next
+    inc r12d
+.si_next:
+    inc r13d
+    jmp .si_loop
+.si_dll:
+    mov eax, r15d
+    add eax, r12d
+    mov dword [rdi + 0x0C], eax         ; Name RVA = "kernel32.dll"
+    lea rcx, [rdi + r12]
+    lea rdx, [rel pe_sys_dll_name]
+    mov r8d, 13
+    call mem_copy
+    add r12d, 13
+    ; Record exact .idata VirtualSize in section header [rbx + 0x1D8 + 0x08]
+    mov dword [rbx + 0x1D8 + 0x08], r12d
     mov eax, 1
     jmp .ret
 
@@ -280,3 +370,23 @@ section .rdata
         db 0, 0, "WriteFile", 0
         db 0, 0, "ExitProcess", 0
         db "kernel32.dll", 0
+
+    pe_sys_dll_name: db "kernel32.dll", 0
+    pe_sn0:  db "GetStdHandle", 0
+    pe_sn1:  db "WriteFile", 0
+    pe_sn2:  db "ExitProcess", 0
+    pe_sn3:  db "VirtualAlloc", 0
+    pe_sn4:  db "GetCommandLineA", 0
+    pe_sn5:  db "CreateFileA", 0
+    pe_sn6:  db "ReadFile", 0
+    pe_sn7:  db "CloseHandle", 0
+    pe_sn8:  db "DeleteFileA", 0
+    pe_sn9:  db "CreateProcessA", 0
+    pe_sn10: db "WaitForSingleObject", 0
+    pe_sn11: db "GetExitCodeProcess", 0
+    pe_sn12: db "GetFileSize", 0
+
+    align 8
+    pe_sys_imp_names:
+        dq pe_sn0, pe_sn1, pe_sn2, pe_sn3, pe_sn4, pe_sn5, pe_sn6
+        dq pe_sn7, pe_sn8, pe_sn9, pe_sn10, pe_sn11, pe_sn12

@@ -16,7 +16,7 @@ import sys
 from typing import List, Tuple
 
 ROOT = r"D:\AVON"
-AV_EXE = os.path.join(ROOT, "build", "bootstrap", "av.exe")
+AV_EXE = os.environ.get("AV_COMPILER", os.path.join(ROOT, "build", "bootstrap", "av.exe"))
 OUT_DIR = os.path.join(ROOT, "tests", "integration", ".out")
 ASM_TOOL = os.path.join(ROOT, "bootstrap", "stage0", "asm64.py")
 STAGE1_ASM = os.path.join(ROOT, "bootstrap", "assembly", "av_stage1.asm")
@@ -144,8 +144,16 @@ def main() -> int:
         assert b"LLVM" not in pe["raw"].upper()
         return f"{pe['size']}B, imports=kernel32.dll only, zero LLVM"
 
-    # 2. Deterministic Stage 1 rebuild
+    # 2. Deterministic rebuild (Stage 1 asm64 repro OR Stage 2 self-host fixpoint)
     def t_repro_av():
+        if os.environ.get("AV_COMPILER"):
+            gen3 = os.path.join(OUT_DIR, "av2_repro_fixpoint.exe")
+            r = run([AV_EXE, "build", os.path.join(ROOT, "bootstrap", "stage2", "av2.av"), "-o", gen3])
+            assert r.returncode == 0, r.stderr
+            h1 = sha256_file(AV_EXE)
+            h2 = sha256_file(gen3)
+            assert h1 == h2, f"Fixpoint mismatch: {h1} != {h2}"
+            return f"self-host fixpoint SHA256={h1[:16]}..."
         av2 = os.path.join(OUT_DIR, "av_repro.exe")
         r = run([sys.executable, ASM_TOOL, STAGE1_ASM, "-o", av2])
         assert r.returncode == 0, r.stderr
@@ -1023,6 +1031,26 @@ fn inner_x(x: i32) -> i32 {
     ]
     for n, src, code, sub in v005_negs:
         test(f"v005/err_{n}", make_inline_neg(n, src, code, sub))
+
+    # 16. Stage 1.5 / Stage 2 bootstrap intrinsics smoke test
+    def t_intrinsics_smoke():
+        smoke = os.path.join(ROOT, "tests", "runtime", "intrinsics_smoke.av")
+        out_exe = os.path.join(OUT_DIR, "intrinsics_smoke.exe")
+        comp = run([AV_EXE, "build", smoke, "-o", out_exe])
+        assert comp.returncode == 0, comp.stderr
+        res = run([out_exe, "AVON_ARG"])
+        assert res.returncode == 42, f"Expected exit 42, got {res.returncode}"
+        expected = (
+            "AB\n1234567890123\n-99\nhello\n48\n21\n240\n1024\n15\n"
+            "2\n8\nAVON_ARG\n0\n5\nhello\n0\nHello, World!\n0\n"
+        )
+        assert res.stdout == expected, f"got {res.stdout!r} want {expected!r}"
+        pe = parse_pe32plus(out_exe)
+        assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
+        assert len(pe["imports"][0][1]) == 13
+        return "22/22 intrinsics, 13 kernel32 imports, exit=42"
+
+    test("stage2/intrinsics_smoke_all_22", t_intrinsics_smoke)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

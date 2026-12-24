@@ -38,23 +38,23 @@ SYM_BUF_CAP             equ 786432
 SCOPE_MAX_ACTIVE        equ 16384
 SCOPE_BUF_CAP           equ 65536       ; 16384 * 4 bytes (active sym_ids)
 
-IR_CAP                  equ 65536
+IR_CAP                  equ 262144
 IR_SIZE                 equ 32
-IR_BUF_CAP              equ 2097152
+IR_BUF_CAP              equ 8388608
 
 POOL_BUF_CAP            equ 1048576
 POOL_META_CAP           equ 16384
 POOL_META_SIZE          equ 32
 POOL_META_BUF_CAP       equ 524288
 
-FIXUP_CAP               equ 65536
+FIXUP_CAP               equ 131072
 FIXUP_SIZE              equ 16
-FIXUP_BUF_CAP           equ 1048576
+FIXUP_BUF_CAP           equ 2097152
 
-LABEL_CAP               equ 16384
-LABEL_BUF_CAP           equ 65536
+LABEL_CAP               equ 65536
+LABEL_BUF_CAP           equ 262144
 
-CODE_BUF_CAP            equ 2097152
+CODE_BUF_CAP            equ 4194304
 PE_BUF_CAP              equ 4194304
 SLOT_MAP_CAP            equ 65536
 SLOT_MAP_BUF_CAP        equ 262144
@@ -255,6 +255,48 @@ FIX_POOL_RAW_OVF        equ 12
 FIX_POOL_RAW_DIV0       equ 13
 FIX_CODE_FN             equ 14
 FIX_BSS_STDOUT          equ 15
+FIX_CODE_INTR           equ 16
+FIX_BSS_BASE            equ 17
+FIX_IAT_VIRTUALALLOC    equ 18
+FIX_IAT_GETCMDLINE      equ 19
+FIX_IAT_CREATEFILE      equ 20
+FIX_IAT_READFILE        equ 21
+FIX_IAT_CLOSEHANDLE     equ 22
+FIX_IAT_DELETEFILE      equ 23
+FIX_IAT_CREATEPROC      equ 24
+FIX_IAT_WAITOBJ         equ 25
+FIX_IAT_GETEXITCODE     equ 26
+FIX_IAT_GETFILESIZE     equ 27
+
+INTR_COUNT              equ 22
+INTR_MEM_ALLOC          equ 1
+INTR_MEM_LOAD_U8        equ 2
+INTR_MEM_STORE_U8       equ 3
+INTR_MEM_LOAD_I64       equ 4
+INTR_MEM_STORE_I64      equ 5
+INTR_MEM_COPY           equ 6
+INTR_STR_PTR            equ 7
+INTR_STR_LEN            equ 8
+INTR_BIT_AND            equ 9
+INTR_BIT_OR             equ 10
+INTR_BIT_XOR            equ 11
+INTR_BIT_SHL            equ 12
+INTR_BIT_SHR            equ 13
+INTR_ARG_COUNT          equ 14
+INTR_ARG_LEN            equ 15
+INTR_ARG_COPY           equ 16
+INTR_FILE_READ          equ 17
+INTR_FILE_WRITE         equ 18
+INTR_FILE_DELETE        equ 19
+INTR_PRINT_BUF          equ 20
+INTR_RUN_EXE            equ 21
+INTR_EXIT               equ 22
+
+; Extended .idata layout (13 kernel32.dll imports when rt_need_sys != 0)
+EMIT_IDATA_SYS_IAT_OFF  equ 0x98
+EMIT_IDATA_SYS_IAT_SIZE equ 112
+EMIT_BSS_SYS_SIZE       equ 0x1100
+BSS_ARG_BASE_OFF        equ 0x08
 
 ; Emitted PE32+ layout constants (4 sections: .text, .rdata, .idata, .bss)
 PE_IMAGE_BASE_LO        equ 0x40000000

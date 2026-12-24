@@ -1,0 +1,3870 @@
+// ============================================================================
+// AVON Stage 2 Self-Hosted Compiler (av2.av)
+// Written purely in AVON (v0.0.5 + minimal __* bootstrap intrinsics).
+// Zero LLVM. Zero C/C++/Rust/Python/JS. Zero external assembler or linker.
+// Produces native Windows x86-64 PE32+ executables importing only kernel32.dll.
+//
+// Pipeline:
+//   .av source -> Lexer -> Parser -> AST -> Semantic & Type Checker
+//              -> A-IR -> Optimizer (string dedup + safe const fold)
+//              -> x86-64 Machine-Code Generator (Win64 RBP ABI)
+//              -> 4-section PE32+ Writer (.text, .rdata, .idata, .bss)
+// ============================================================================
+
+// ---- Low-level state/array helpers (single state struct in VirtualAlloc) ----
+fn gget(s: i64, off: i64) -> i64 { return __mem_load_i64(s, off) }
+fn gset(s: i64, off: i64, v: i64) { __mem_store_i64(s, off, v) }
+
+fn u8_get(p: i64, off: i64) -> i64 { return __mem_load_u8(p, off) }
+fn u8_set(p: i64, off: i64, v: i64) { __mem_store_u8(p, off, __bit_and(v, 255)) }
+
+fn u32_get(p: i64, off: i64) -> i64 {
+    let b0 = __mem_load_u8(p, off)
+    let b1 = __mem_load_u8(p, off + 1)
+    let b2 = __mem_load_u8(p, off + 2)
+    let b3 = __mem_load_u8(p, off + 3)
+    return __bit_or(__bit_or(b0, __bit_shl(b1, 8)), __bit_or(__bit_shl(b2, 16), __bit_shl(b3, 24)))
+}
+
+fn u16_set(p: i64, off: i64, v: i64) {
+    u8_set(p, off, v)
+    u8_set(p, off + 1, __bit_shr(v, 8))
+}
+
+fn u32_set(p: i64, off: i64, v: i64) {
+    u8_set(p, off, v)
+    u8_set(p, off + 1, __bit_shr(v, 8))
+    u8_set(p, off + 2, __bit_shr(v, 16))
+    u8_set(p, off + 3, __bit_shr(v, 24))
+}
+
+fn i64_get(p: i64, off: i64) -> i64 { return __mem_load_i64(p, off) }
+fn i64_set(p: i64, off: i64, v: i64) { __mem_store_i64(p, off, v) }
+
+fn mem_zero(p: i64, n: i64) {
+    mut i: i64 = 0
+    while i + 8 <= n {
+        __mem_store_i64(p, i, 0)
+        i = i + 8
+    }
+    while i < n {
+        __mem_store_u8(p, i, 0)
+        i = i + 1
+    }
+}
+
+fn mem_eq(p1: i64, p2: i64, n: i64) -> bool {
+    mut i: i64 = 0
+    while i < n {
+        if u8_get(p1, i) != u8_get(p2, i) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn str_eq_buf(p: i64, n: i64, lit: str) -> bool {
+    let ln = __str_len(lit)
+    if n != ln { return false }
+    return mem_eq(p, __str_ptr(lit), ln)
+}
+
+fn align_up(v: i64, al: i64) -> i64 {
+    let rem = v % al
+    if rem == 0 { return v }
+    return v + (al - rem)
+}
+
+fn put_bytes(is_err: i64, p: i64, n: i64) {
+    if n > 0 { __print_buf(is_err, p, n) }
+}
+
+fn put_str(is_err: i64, msg: str) {
+    __print_buf(is_err, __str_ptr(msg), __str_len(msg))
+}
+
+fn put_nl(is_err: i64) {
+    let m = __mem_alloc(8)
+    u8_set(m, 0, 10)
+    __print_buf(is_err, m, 1)
+}
+
+fn put_u64(s: i64, is_err: i64, v: i64) {
+    let b = gget(s, 408)
+    if v == 0 {
+        u8_set(b, 0, 48)
+        __print_buf(is_err, b, 1)
+        return
+    }
+    mut n = v
+    mut pos: i64 = 31
+    if n < 0 {
+        // Print '-' using absolute value carefully (handles positive & typical negatives)
+        u8_set(b, 0, 45)
+        __print_buf(is_err, b, 1)
+        if n == -9223372036854775808 {
+            put_str(is_err, "9223372036854775808")
+            return
+        }
+        n = -n
+    }
+    while n > 0 {
+        u8_set(b, pos, 48 + (n % 10))
+        pos = pos - 1
+        n = n / 10
+    }
+    __print_buf(is_err, b + pos + 1, 31 - pos)
+}
+
+fn put_esc_bytes(s: i64, p: i64, n: i64) {
+    let b = gget(s, 408)
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(p, i)
+        if ch == 10 { put_str(0, "\\n") }
+        else if ch == 13 { put_str(0, "\\r") }
+        else if ch == 9 { put_str(0, "\\t") }
+        else if ch == 92 { put_str(0, "\\\\") }
+        else if ch == 34 { put_str(0, "\\\"") }
+        else if ch == 0 { put_str(0, "\\0") }
+        else {
+            u8_set(b, 0, ch)
+            __print_buf(0, b, 1)
+        }
+        i = i + 1
+    }
+}
+
+// ============================================================================
+// State buffer slot map (byte offsets into `s`, each slot = 8 bytes)
+// ============================================================================
+//   0: ptr_src         8: src_len        16: src_cap
+//  24: ptr_tok        32: tok_count      40: ptr_str_raw     48: str_raw_len
+//  56: ptr_ast        64: ast_count      72: ptr_stmt_list   80: stmt_list_count
+//  88: ptr_stmt_tmp   96: stmt_tmp_sp   104: ptr_fn         112: fn_count
+// 120: ptr_param     128: param_count   136: ptr_call_arg   144: call_arg_count
+// 152: ptr_arg_tmp   160: arg_tmp_sp    168: ptr_sym        176: sym_count
+// 184: ptr_scope     192: active_syms   200: scope_depth    208: loop_depth
+// 216: ptr_loop_brk  224: ptr_loop_cnt  232: ptr_ir         240: ir_count
+// 248: ptr_ir_arg    256: ir_arg_count  264: ptr_slot_pool  272: slot_count
+// 280: ptr_pool      288: pool_len      296: ptr_pool_meta  304: pool_count
+// 312: opt_dedup     320: opt_fold      328: ptr_opt_is_c   336: ptr_opt_cval
+// 344: ptr_loc_meta  352: ptr_lbl_offs  360: label_count    368: ptr_fn_offs
+// 376: ptr_fixup     384: fixup_count   392: ptr_code       400: code_len
+// 408: ptr_tmp_num   416: ptr_pe        424: pe_len         432: ptr_in_path
+// 440: in_path_len   448: ptr_out_path  456: out_path_len   464: had_error
+// 472: cur_fn_id     480: cur_fn_ret    488: cur_fn_locals  496: cur_fn_maxargs
+// 504: main_fn_idx   512: main_fn_cnt   520: local_count    528: temp_count
+// 536: rt_u64        544: rt_i64        552: rt_bool        560: rt_char
+// 568: rt_ovf        576: rt_div0       584: rt_sys         592: rt_arg_hlp
+// 600: off_u64       608: off_i64       616: off_bool       624: off_char
+// 632: off_ovf       640: off_div0      648: off_arg_hlp    656: pool_off_ovf
+// 664: pool_off_div0 672: ptr_intr_need 680: ptr_intr_offs  688: iat_base_off
+// 696: idata_sz      704: flag_tok      712: flag_ast       720: flag_ir
+// 728: mode_check    736: mode_run      744: ptr_caret      752: cur_pos
+// 760: ptr_pool_rvas 768: ptr_tmp_path  776: ptr_intr_sys   784: bss_vsize
+
+fn state_init() -> i64 {
+    let s = __mem_alloc(4096)
+    gset(s, 0, __mem_alloc(2097152))      // src 2 MiB
+    gset(s, 16, 2097152)
+    gset(s, 24, __mem_alloc(8388608))     // tok 131072 * 64B (or 40B -> use 64B slots = 8 qwords!)
+    gset(s, 40, __mem_alloc(2097152))     // str_raw 2 MiB
+    gset(s, 56, __mem_alloc(8388608))     // ast 131072 * 64B (8 qwords/node -> super simple!)
+    gset(s, 72, __mem_alloc(1048576))     // stmt_list 131072 * 8B
+    gset(s, 88, __mem_alloc(65536))       // stmt_tmp 8192 * 8B
+    gset(s, 104, __mem_alloc(131072))     // fn 1024 * 128B (16 qwords)
+    gset(s, 120, __mem_alloc(524288))     // param 8192 * 64B (8 qwords)
+    gset(s, 136, __mem_alloc(1048576))    // call_arg 131072 * 8B
+    gset(s, 152, __mem_alloc(16384))      // arg_tmp 2048 * 8B
+    gset(s, 168, __mem_alloc(1048576))    // sym 16384 * 64B (8 qwords)
+    gset(s, 184, __mem_alloc(131072))     // scope 16384 * 8B
+    gset(s, 216, __mem_alloc(4096))       // loop_brk 512 * 8B
+    gset(s, 224, __mem_alloc(4096))       // loop_cnt 512 * 8B
+    gset(s, 232, __mem_alloc(16777216))   // ir 262144 * 64B (8 qwords)
+    gset(s, 248, __mem_alloc(1048576))    // ir_arg 131072 * 8B
+    gset(s, 264, __mem_alloc(524288))     // slot_to_pool 65536 * 8B
+    gset(s, 280, __mem_alloc(2097152))    // pool 2 MiB
+    gset(s, 296, __mem_alloc(524288))     // pool_meta 16384 * 32B (4 qwords)
+    gset(s, 328, __mem_alloc(65536))      // opt_is_const 65536B
+    gset(s, 336, __mem_alloc(524288))     // opt_const_val 65536 * 8B
+    gset(s, 344, __mem_alloc(1048576))    // local_meta 65536 * 16B (2 qwords)
+    gset(s, 352, __mem_alloc(524288))     // label_offs 65536 * 8B
+    gset(s, 368, __mem_alloc(8192))       // fn_code_offs 1024 * 8B
+    gset(s, 376, __mem_alloc(4194304))    // fixup 131072 * 32B (4 qwords)
+    gset(s, 392, __mem_alloc(4194304))    // code 4 MiB
+    gset(s, 408, __mem_alloc(256))        // tmp_num
+    gset(s, 416, __mem_alloc(4194304))    // pe 4 MiB
+    gset(s, 432, __mem_alloc(1024))       // in_path
+    gset(s, 448, __mem_alloc(1024))       // out_path
+    gset(s, 672, __mem_alloc(256))        // intr_need (32 * 8B)
+    gset(s, 680, __mem_alloc(256))        // intr_offs (32 * 8B)
+    gset(s, 744, __mem_alloc(512))        // caret buf
+    gset(s, 768, __mem_alloc(1024))       // tmp_path
+    return s
+}
+
+// ============================================================================
+// Diagnostics (multi-line source excerpt + optional = note:)
+// ============================================================================
+fn diag_err(s: i64, code: str, msg: str) {
+    gset(s, 464, 1)
+    put_str(1, "error[")
+    put_str(1, code)
+    put_str(1, "]: ")
+    put_str(1, msg)
+    put_nl(1)
+}
+
+fn diag_excerpt(s: i64, line: i64, col: i64) {
+    let src = gget(s, 0)
+    let slen = gget(s, 8)
+    if slen == 0 || line <= 0 { return }
+    put_str(1, "  --> ")
+    put_bytes(1, gget(s, 432), gget(s, 440))
+    put_str(1, ":")
+    put_u64(s, 1, line)
+    put_str(1, ":")
+    put_u64(s, 1, col)
+    put_nl(1)
+
+    mut pos: i64 = 0
+    mut cur: i64 = 1
+    while cur < line && pos < slen {
+        let ch = u8_get(src, pos)
+        if ch == 13 {
+            pos = pos + 1
+            if pos < slen && u8_get(src, pos) == 10 { pos = pos + 1 }
+            cur = cur + 1
+        } else if ch == 10 {
+            pos = pos + 1
+            cur = cur + 1
+        } else {
+            pos = pos + 1
+        }
+    }
+    mut end = pos
+    while end < slen {
+        let ch = u8_get(src, end)
+        if ch == 13 || ch == 10 { break }
+        end = end + 1
+    }
+    put_str(1, "  ")
+    put_u64(s, 1, line)
+    put_str(1, " | ")
+    put_bytes(1, src + pos, end - pos)
+    put_nl(1)
+
+    put_str(1, "  ")
+    mut digits: i64 = 1
+    mut t = line
+    while t >= 10 {
+        digits = digits + 1
+        t = t / 10
+    }
+    let cb = gget(s, 744)
+    mut i: i64 = 0
+    while i < digits {
+        u8_set(cb, i, 32)
+        i = i + 1
+    }
+    put_bytes(1, cb, digits)
+    put_str(1, " | ")
+    mut pad = col - 1
+    if pad < 0 { pad = 0 }
+    if pad > 240 { pad = 240 }
+    i = 0
+    while i < pad {
+        u8_set(cb, i, 32)
+        i = i + 1
+    }
+    put_bytes(1, cb, pad)
+    put_str(1, "^")
+    put_nl(1)
+}
+
+fn diag_at(s: i64, code: str, msg: str, line: i64, col: i64) {
+    gset(s, 464, 1)
+    put_str(1, "error[")
+    put_str(1, code)
+    put_str(1, "]: ")
+    put_str(1, msg)
+    put_str(1, " at line ")
+    put_u64(s, 1, line)
+    put_str(1, ", col ")
+    put_u64(s, 1, col)
+    put_nl(1)
+    diag_excerpt(s, line, col)
+}
+
+fn diag_at_note(s: i64, code: str, msg: str, line: i64, col: i64, note: str, nline: i64) {
+    diag_at(s, code, msg, line, col)
+    put_str(1, "  = note: ")
+    put_str(1, note)
+    if nline > 0 { put_u64(s, 1, nline) }
+    put_nl(1)
+}
+
+// ============================================================================
+// Type IDs & Rules (matching v0.1.0 spec exactly)
+// ============================================================================
+// TY_UNKNOWN=0 TY_VOID=1
+// TY_I8=2 TY_I16=3 TY_I32=4 TY_I64=5 TY_ISIZE=6
+// TY_U8=7 TY_U16=8 TY_U32=9 TY_U64=10 TY_USIZE=11
+// TY_BOOL=12 TY_CHAR=13 TY_STR=14 TY_F32=15 TY_F64=16
+
+fn ty_is_signed(t: i64) -> bool { return t >= 2 && t <= 6 }
+fn ty_is_unsigned(t: i64) -> bool { return t >= 7 && t <= 11 }
+fn ty_is_int(t: i64) -> bool { return t >= 2 && t <= 11 }
+
+fn ty_can_widen(src: i64, dst: i64) -> bool {
+    if src == dst { return true }
+    if src >= 2 && src <= 5 && dst >= 2 && dst <= 5 && src < dst { return true }
+    if src >= 7 && src <= 10 && dst >= 7 && dst <= 10 && src < dst { return true }
+    return false
+}
+
+fn ty_lookup(p: i64, n: i64) -> i64 {
+    if str_eq_buf(p, n, "void") { return 1 }
+    if str_eq_buf(p, n, "i8") { return 2 }
+    if str_eq_buf(p, n, "i16") { return 3 }
+    if str_eq_buf(p, n, "i32") { return 4 }
+    if str_eq_buf(p, n, "i64") { return 5 }
+    if str_eq_buf(p, n, "isize") { return 6 }
+    if str_eq_buf(p, n, "u8") { return 7 }
+    if str_eq_buf(p, n, "u16") { return 8 }
+    if str_eq_buf(p, n, "u32") { return 9 }
+    if str_eq_buf(p, n, "u64") { return 10 }
+    if str_eq_buf(p, n, "usize") { return 11 }
+    if str_eq_buf(p, n, "bool") { return 12 }
+    if str_eq_buf(p, n, "char") { return 13 }
+    if str_eq_buf(p, n, "str") { return 14 }
+    if str_eq_buf(p, n, "f32") { return 15 }
+    if str_eq_buf(p, n, "f64") { return 16 }
+    return 0
+}
+
+fn ty_name(t: i64) -> str {
+    if t == 1 { return "void" }
+    if t == 2 { return "i8" }
+    if t == 3 { return "i16" }
+    if t == 4 { return "i32" }
+    if t == 5 { return "i64" }
+    if t == 6 { return "isize" }
+    if t == 7 { return "u8" }
+    if t == 8 { return "u16" }
+    if t == 9 { return "u32" }
+    if t == 10 { return "u64" }
+    if t == 11 { return "usize" }
+    if t == 12 { return "bool" }
+    if t == 13 { return "char" }
+    if t == 14 { return "str" }
+    if t == 15 { return "f32" }
+    if t == 16 { return "f64" }
+    return "?"
+}
+
+// Unsigned 64-bit <= comparison (works when high bit is set, e.g. u64 > INT64_MAX)
+fn u64_le(a: i64, b: i64) -> bool {
+    let sa = __bit_shr(a, 63)
+    let sb = __bit_shr(b, 63)
+    if sa != sb { return sa < sb }
+    return a <= b
+}
+
+fn int_fits(mag: i64, is_neg: i64, ty: i64) -> bool {
+    if is_neg != 0 {
+        if ty_is_unsigned(ty) {
+            if mag == 0 { return true }
+            return false
+        }
+        if ty == 2 { return u64_le(mag, 128) }
+        if ty == 3 { return u64_le(mag, 32768) }
+        if ty == 4 { return u64_le(mag, 2147483648) }
+        if ty == 5 || ty == 6 { return u64_le(mag, __bit_shl(1, 63)) }
+        return false
+    }
+    if ty == 2 { return u64_le(mag, 127) }
+    if ty == 3 { return u64_le(mag, 32767) }
+    if ty == 4 { return u64_le(mag, 2147483647) }
+    if ty == 5 || ty == 6 { return u64_le(mag, 9223372036854775807) }
+    if ty == 7 { return u64_le(mag, 255) }
+    if ty == 8 { return u64_le(mag, 65535) }
+    if ty == 9 { return u64_le(mag, 4294967295) }
+    if ty == 10 || ty == 11 { return true }
+    return false
+}
+
+// ============================================================================
+// Bootstrap Intrinsic Table (matches Stage 1.5 intrinsics.asm identically)
+// ============================================================================
+fn intr_lookup(p: i64, n: i64) -> i64 {
+    if str_eq_buf(p, n, "__mem_alloc") { return 1 }
+    if str_eq_buf(p, n, "__mem_load_u8") { return 2 }
+    if str_eq_buf(p, n, "__mem_store_u8") { return 3 }
+    if str_eq_buf(p, n, "__mem_load_i64") { return 4 }
+    if str_eq_buf(p, n, "__mem_store_i64") { return 5 }
+    if str_eq_buf(p, n, "__mem_copy") { return 6 }
+    if str_eq_buf(p, n, "__str_ptr") { return 7 }
+    if str_eq_buf(p, n, "__str_len") { return 8 }
+    if str_eq_buf(p, n, "__bit_and") { return 9 }
+    if str_eq_buf(p, n, "__bit_or") { return 10 }
+    if str_eq_buf(p, n, "__bit_xor") { return 11 }
+    if str_eq_buf(p, n, "__bit_shl") { return 12 }
+    if str_eq_buf(p, n, "__bit_shr") { return 13 }
+    if str_eq_buf(p, n, "__arg_count") { return 14 }
+    if str_eq_buf(p, n, "__arg_len") { return 15 }
+    if str_eq_buf(p, n, "__arg_copy") { return 16 }
+    if str_eq_buf(p, n, "__file_read") { return 17 }
+    if str_eq_buf(p, n, "__file_write") { return 18 }
+    if str_eq_buf(p, n, "__file_delete") { return 19 }
+    if str_eq_buf(p, n, "__print_buf") { return 20 }
+    if str_eq_buf(p, n, "__run_exe") { return 21 }
+    if str_eq_buf(p, n, "__exit") { return 22 }
+    return 0
+}
+
+fn intr_argc(id: i64) -> i64 {
+    if id == 14 { return 0 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 { return 1 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 { return 2 }
+    if id == 17 || id == 18 { return 4 }
+    return 3
+}
+
+fn intr_ret_ty(id: i64) -> i64 {
+    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 { return 1 }
+    return 5
+}
+
+fn intr_param_ty(id: i64, idx: i64) -> i64 {
+    if (id == 7 || id == 8) && idx == 0 { return 14 }
+    return 5
+}
+
+fn intr_is_sys(id: i64) -> bool {
+    return id == 1 || (id >= 14 && id <= 22)
+}
+
+fn intr_is_arg(id: i64) -> bool {
+    return id >= 14 && id <= 16
+}
+
+// Overflow-free wrapping 64-bit add/sub using bitwise carry (safe under checked i64!)
+fn w64_add(a: i64, b: i64) -> i64 {
+    mut x = a
+    mut y = b
+    while y != 0 {
+        let carry = __bit_shl(__bit_and(x, y), 1)
+        x = __bit_xor(x, y)
+        y = carry
+    }
+    return x
+}
+
+fn w64_sub(a: i64, b: i64) -> i64 {
+    return w64_add(a, w64_add(__bit_xor(b, -1), 1))
+}
+
+fn w64_neg(a: i64) -> i64 {
+    return w64_add(__bit_xor(a, -1), 1)
+}
+
+// ============================================================================
+// Lexer (matches v0.0.5 tokens & error codes E002/E003/E004/E014/E024/E025)
+// ============================================================================
+// Token kinds:
+//  0=EOF 1=IDENT 2=FN 3=STRING 4=LPAREN 5=RPAREN 6=LBRACE 7=RBRACE 8=SEMI 9=NL
+// 10=LET 11=MUT 12=TRUE 13=FALSE 14=INT 15=CHAR 16=COLON 17=EQ
+// 18=MINUS 19=PLUS 20=STAR 21=SLASH 22=PERCENT 23=EQEQ 24=NEQ 25=LT 26=LE
+// 27=GT 28=GE 29=ANDAND 30=OROR 31=BANG 32=AS 33=IF 34=ELSE 35=WHILE 36=FOR
+// 37=IN 38=LOOP 39=BREAK 40=CONTINUE 41=DOTDOT 42=DOTDOTEQ 43=COMMA 44=ARROW
+// 45=RETURN
+
+fn is_alpha(ch: i64) -> bool {
+    return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
+}
+fn is_digit(ch: i64) -> bool { return ch >= 48 && ch <= 57 }
+fn is_alnum(ch: i64) -> bool { return is_alpha(ch) || is_digit(ch) }
+
+fn hex_val(ch: i64) -> i64 {
+    if ch >= 48 && ch <= 57 { return ch - 48 }
+    if ch >= 65 && ch <= 70 { return ch - 55 }
+    if ch >= 97 && ch <= 102 { return ch - 87 }
+    return -1
+}
+
+fn kw_lookup(p: i64, n: i64) -> i64 {
+    if str_eq_buf(p, n, "fn") { return 2 }
+    if str_eq_buf(p, n, "let") { return 10 }
+    if str_eq_buf(p, n, "mut") { return 11 }
+    if str_eq_buf(p, n, "true") { return 12 }
+    if str_eq_buf(p, n, "false") { return 13 }
+    if str_eq_buf(p, n, "as") { return 32 }
+    if str_eq_buf(p, n, "if") { return 33 }
+    if str_eq_buf(p, n, "else") { return 34 }
+    if str_eq_buf(p, n, "while") { return 35 }
+    if str_eq_buf(p, n, "for") { return 36 }
+    if str_eq_buf(p, n, "in") { return 37 }
+    if str_eq_buf(p, n, "loop") { return 38 }
+    if str_eq_buf(p, n, "break") { return 39 }
+    if str_eq_buf(p, n, "continue") { return 40 }
+    if str_eq_buf(p, n, "return") { return 45 }
+    return 1
+}
+
+fn tok_emit(s: i64, kind: i64, line: i64, col: i64, len: i64, val: i64) -> bool {
+    let cnt = gget(s, 32)
+    if cnt >= 131072 {
+        diag_err(s, "E013", "token buffer capacity exceeded")
+        return false
+    }
+    let p = gget(s, 24) + __bit_shl(cnt, 6)
+    i64_set(p, 0, kind)
+    i64_set(p, 8, line)
+    i64_set(p, 16, col)
+    i64_set(p, 24, len)
+    i64_set(p, 32, val)
+    gset(s, 32, cnt + 1)
+    return true
+}
+
+fn decode_escape(ch: i64) -> i64 {
+    if ch == 110 { return 10 }   // \n
+    if ch == 114 { return 13 }   // \r
+    if ch == 116 { return 9 }    // \t
+    if ch == 92 { return 92 }    // \\
+    if ch == 34 { return 34 }    // \"
+    if ch == 39 { return 39 }    // \'
+    if ch == 48 { return 0 }     // \0
+    return -1
+}
+
+fn lex_all(s: i64) -> bool {
+    let src = gget(s, 0)
+    let slen = gget(s, 8)
+    let sraw = gget(s, 40)
+    gset(s, 32, 0)
+    gset(s, 48, 0)
+    mut i: i64 = 0
+    mut line: i64 = 1
+    mut col: i64 = 1
+
+    while i < slen {
+        let ch = u8_get(src, i)
+        if ch == 32 || ch == 9 {
+            i = i + 1
+            col = col + 1
+        } else if ch == 13 {
+            if !tok_emit(s, 9, line, col, 1, 0) { return false }
+            i = i + 1
+            if i < slen && u8_get(src, i) == 10 { i = i + 1 }
+            line = line + 1
+            col = 1
+        } else if ch == 10 {
+            if !tok_emit(s, 9, line, col, 1, 0) { return false }
+            i = i + 1
+            line = line + 1
+            col = 1
+        } else if ch == 47 && i + 1 < slen && u8_get(src, i + 1) == 47 {
+            i = i + 2
+            while i < slen && u8_get(src, i) != 10 && u8_get(src, i) != 13 {
+                i = i + 1
+            }
+        } else if ch == 47 && i + 1 < slen && u8_get(src, i + 1) == 42 {
+            let sl = line
+            let sc = col
+            i = i + 2
+            col = col + 2
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 42 && i + 1 < slen && u8_get(src, i + 1) == 47 {
+                    i = i + 2
+                    col = col + 2
+                    closed = true
+                    break
+                } else if c2 == 13 {
+                    i = i + 1
+                    if i < slen && u8_get(src, i) == 10 { i = i + 1 }
+                    line = line + 1
+                    col = 1
+                } else if c2 == 10 {
+                    i = i + 1
+                    line = line + 1
+                    col = 1
+                } else {
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_at(s, "E014", "unterminated block comment", sl, sc)
+                return false
+            }
+        } else if ch == 34 {
+            let sl = line
+            let sc = col
+            let raw_start = gget(s, 48)
+            mut rpos = raw_start
+            i = i + 1
+            col = col + 1
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 34 {
+                    i = i + 1
+                    col = col + 1
+                    closed = true
+                    break
+                } else if c2 == 10 || c2 == 13 {
+                    break
+                } else if c2 == 92 {
+                    if i + 1 >= slen { break }
+                    let esc = decode_escape(u8_get(src, i + 1))
+                    if esc < 0 {
+                        diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                        return false
+                    }
+                    u8_set(sraw, rpos, esc)
+                    rpos = rpos + 1
+                    i = i + 2
+                    col = col + 2
+                } else {
+                    u8_set(sraw, rpos, c2)
+                    rpos = rpos + 1
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_at(s, "E002", "unterminated string literal", sl, sc)
+                return false
+            }
+            gset(s, 48, rpos)
+            if !tok_emit(s, 3, sl, sc, rpos - raw_start, raw_start) { return false }
+        } else if ch == 39 {
+            let sl = line
+            let sc = col
+            i = i + 1
+            col = col + 1
+            if i >= slen {
+                diag_at(s, "E002", "unterminated char literal", sl, sc)
+                return false
+            }
+            mut cv = u8_get(src, i)
+            if cv == 92 {
+                if i + 1 >= slen {
+                    diag_at(s, "E002", "unterminated char literal", sl, sc)
+                    return false
+                }
+                cv = decode_escape(u8_get(src, i + 1))
+                if cv < 0 {
+                    diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                    return false
+                }
+                i = i + 2
+                col = col + 2
+            } else {
+                i = i + 1
+                col = col + 1
+            }
+            if i >= slen || u8_get(src, i) != 39 {
+                diag_at(s, "E002", "unterminated char literal", sl, sc)
+                return false
+            }
+            i = i + 1
+            col = col + 1
+            if !tok_emit(s, 15, sl, sc, 1, cv) { return false }
+        } else if is_digit(ch) {
+            let sl = line
+            let sc = col
+            mut base: i64 = 10
+            mut val: i64 = 0
+            mut ndig: i64 = 0
+            if ch == 48 && i + 1 < slen && (u8_get(src, i + 1) == 120 || u8_get(src, i + 1) == 88) {
+                base = 16
+                i = i + 2
+                col = col + 2
+            } else if ch == 48 && i + 1 < slen && (u8_get(src, i + 1) == 98 || u8_get(src, i + 1) == 66) {
+                base = 2
+                i = i + 2
+                col = col + 2
+            }
+            // Exact unsigned u64::MAX / 10 = 1844674407370955161
+            let q10 = __bit_or(__bit_shl(429496729, 32), 2576980377)
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 95 {
+                    i = i + 1
+                    col = col + 1
+                } else {
+                    mut d: i64 = -1
+                    if base == 16 { d = hex_val(c2) }
+                    else if base == 2 {
+                        if c2 == 48 || c2 == 49 { d = c2 - 48 }
+                    } else if is_digit(c2) { d = c2 - 48 }
+                    if d < 0 { break }
+                    if base == 16 {
+                        if !u64_le(val, __bit_shr(-1, 4)) {
+                            diag_at(s, "E024", "integer literal exceeds maximum u64 range", sl, sc)
+                            return false
+                        }
+                        val = __bit_or(__bit_shl(val, 4), d)
+                    } else if base == 2 {
+                        if !u64_le(val, __bit_shr(-1, 1)) {
+                            diag_at(s, "E024", "integer literal exceeds maximum u64 range", sl, sc)
+                            return false
+                        }
+                        val = __bit_or(__bit_shl(val, 1), d)
+                    } else {
+                        if !u64_le(val, q10) || (val == q10 && d > 5) {
+                            diag_at(s, "E024", "integer literal exceeds maximum u64 range", sl, sc)
+                            return false
+                        }
+                        // Wrapping 64-bit val * 10 + d
+                        val = w64_add(w64_add(__bit_shl(val, 3), __bit_shl(val, 1)), d)
+                    }
+                    ndig = ndig + 1
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if ndig == 0 {
+                diag_at(s, "E004", "expected digits in integer literal", sl, sc)
+                return false
+            }
+            // Reject single '.' (float literal), allow '..' / '..='
+            if i < slen && u8_get(src, i) == 46 {
+                if !(i + 1 < slen && u8_get(src, i + 1) == 46) {
+                    diag_at(s, "E025", "floating-point literals are scheduled for v0.0.6", sl, sc)
+                    return false
+                }
+            }
+            if !tok_emit(s, 14, sl, sc, base, val) { return false }
+        } else if is_alpha(ch) {
+            let start = i
+            let sl = line
+            let sc = col
+            while i < slen && is_alnum(u8_get(src, i)) {
+                i = i + 1
+                col = col + 1
+            }
+            let n = i - start
+            let k = kw_lookup(src + start, n)
+            if !tok_emit(s, k, sl, sc, n, start) { return false }
+        } else {
+            let sl = line
+            let sc = col
+            mut nxt: i64 = 0
+            if i + 1 < slen { nxt = u8_get(src, i + 1) }
+            if ch == 40 { i = i + 1; col = col + 1; if !tok_emit(s, 4, sl, sc, 1, 0) { return false } }
+            else if ch == 41 { i = i + 1; col = col + 1; if !tok_emit(s, 5, sl, sc, 1, 0) { return false } }
+            else if ch == 123 { i = i + 1; col = col + 1; if !tok_emit(s, 6, sl, sc, 1, 0) { return false } }
+            else if ch == 125 { i = i + 1; col = col + 1; if !tok_emit(s, 7, sl, sc, 1, 0) { return false } }
+            else if ch == 59 { i = i + 1; col = col + 1; if !tok_emit(s, 8, sl, sc, 1, 0) { return false } }
+            else if ch == 58 { i = i + 1; col = col + 1; if !tok_emit(s, 16, sl, sc, 1, 0) { return false } }
+            else if ch == 44 { i = i + 1; col = col + 1; if !tok_emit(s, 43, sl, sc, 1, 0) { return false } }
+            else if ch == 43 { i = i + 1; col = col + 1; if !tok_emit(s, 19, sl, sc, 1, 0) { return false } }
+            else if ch == 42 { i = i + 1; col = col + 1; if !tok_emit(s, 20, sl, sc, 1, 0) { return false } }
+            else if ch == 47 { i = i + 1; col = col + 1; if !tok_emit(s, 21, sl, sc, 1, 0) { return false } }
+            else if ch == 37 { i = i + 1; col = col + 1; if !tok_emit(s, 22, sl, sc, 1, 0) { return false } }
+            else if ch == 45 {
+                if nxt == 62 { i = i + 2; col = col + 2; if !tok_emit(s, 44, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 18, sl, sc, 1, 0) { return false } }
+            } else if ch == 61 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 23, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 17, sl, sc, 1, 0) { return false } }
+            } else if ch == 33 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 24, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 31, sl, sc, 1, 0) { return false } }
+            } else if ch == 60 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 26, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 25, sl, sc, 1, 0) { return false } }
+            } else if ch == 62 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 28, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 27, sl, sc, 1, 0) { return false } }
+            } else if ch == 38 && nxt == 38 {
+                i = i + 2; col = col + 2; if !tok_emit(s, 29, sl, sc, 2, 0) { return false }
+            } else if ch == 124 && nxt == 124 {
+                i = i + 2; col = col + 2; if !tok_emit(s, 30, sl, sc, 2, 0) { return false }
+            } else if ch == 46 && nxt == 46 {
+                if i + 2 < slen && u8_get(src, i + 2) == 61 {
+                    i = i + 3; col = col + 3; if !tok_emit(s, 42, sl, sc, 3, 0) { return false }
+                } else {
+                    i = i + 2; col = col + 2; if !tok_emit(s, 41, sl, sc, 2, 0) { return false }
+                }
+            } else {
+                diag_at(s, "E004", "unexpected character in source file", sl, sc)
+                return false
+            }
+        }
+    }
+    return tok_emit(s, 0, line, col, 0, 0)
+}
+
+fn emit_tokens(s: i64) {
+    put_str(0, "=== TOKENS ===\n")
+    let cnt = gget(s, 32)
+    let tb = gget(s, 24)
+    let src = gget(s, 0)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = tb + __bit_shl(i, 6)
+        let k = i64_get(p, 0)
+        if k == 1 { put_str(0, "  IDENT   ") }
+        else {
+            put_str(0, "  TOK#")
+            put_u64(s, 0, k)
+            put_str(0, " ")
+        }
+        put_u64(s, 0, i64_get(p, 8))
+        put_str(0, ":")
+        put_u64(s, 0, i64_get(p, 16))
+        if k == 1 || k == 2 || k == 10 || k == 11 || k == 32 || k == 33 || k == 34 || k == 35 || k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 45 {
+            put_str(0, " ")
+            put_bytes(0, src + i64_get(p, 32), i64_get(p, 24))
+        }
+        put_nl(0)
+        i = i + 1
+    }
+}
+
+// ============================================================================
+// AST Helpers (64 bytes = 8 qwords per node)
+// ============================================================================
+//  1=FN_DECL    f0=name_len f1=name_off f2=fn_id f3=body_blk
+//  2=CALL_STMT  f0=callee_len f1=callee_off f2=arg_expr f3=arg_ty
+//  3=LET_DECL   f0=name_len f1=name_off f2=is_mut f3=annot_ty f4=init_expr (sym_id stored in f3 high? No: use ast_get/set off 56? Wait: 64B = 8 qwords: 0,8,16,24,32,40,48,56!)
+//    Let's pack cleanly:
+//    LET_DECL:  24=name_len, 32=name_off, 40=sym_id, 48=is_mut|(annot<<8)|(res<<16), 56=init_expr
+//  4=ASSIGN     24=name_len, 32=name_off, 40=sym_id, 48=rhs_expr
+//  5=LIT_STR    24=len, 32=raw_off
+//  6=LIT_INT    24=is_neg, 32=mag, 40=res_ty, 48=base
+//  7=LIT_BOOL   24=val(0/1), 40=TY_BOOL
+//  8=LIT_CHAR   24=val, 40=TY_CHAR
+//  9=VAR_REF    24=name_len, 32=name_off, 40=sym_id, 48=res_ty
+// 10=BINARY     24=op, 32=lhs, 40=rhs, 48=res_ty, 56=operand_ty
+// 11=UNARY      24=op(1=NEG,2=NOT), 32=expr, 40=res_ty
+// 12=CAST       24=dst_ty, 32=expr, 40=src_ty
+// 13=BLOCK      24=count, 32=start
+// 14=IF         24=cond, 32=then_blk, 40=else_node(-1 if none)
+// 15=WHILE      24=cond, 32=body_blk
+// 16=LOOP       32=body_blk
+// 17=FOR        24=name_len, 32=name_off, 40=body_blk, 48=meta_idx
+// 18=FOR_META   24=inclusive, 32=start_expr, 40=end_expr, 48=sym_id, 56=elem_ty
+// 19=BREAK
+// 20=CONTINUE
+// 21=CALL_EXPR  24=callee_len, 32=callee_off, 40=arg_start, 48=arg_count, 56=fn_id|(ret_ty<<16)
+// 22=RETURN     24=expr_idx(-1 if bare)
+// 23=CALL_EXPR_STMT 24=call_expr_idx
+
+fn ast_at(s: i64, idx: i64) -> i64 {
+    return gget(s, 56) + __bit_shl(idx, 6)
+}
+
+fn ast_alloc(s: i64, kind: i64, line: i64, col: i64) -> i64 {
+    let idx = gget(s, 64)
+    if idx >= 131072 {
+        diag_err(s, "E013", "AST buffer capacity exceeded")
+        return -1
+    }
+    let p = ast_at(s, idx)
+    i64_set(p, 0, kind)
+    i64_set(p, 8, line)
+    i64_set(p, 16, col)
+    i64_set(p, 24, 0)
+    i64_set(p, 32, 0)
+    i64_set(p, 40, 0)
+    i64_set(p, 48, 0)
+    i64_set(p, 56, 0)
+    gset(s, 64, idx + 1)
+    return idx
+}
+
+fn tok_at(s: i64, pos: i64) -> i64 {
+    return gget(s, 24) + __bit_shl(pos, 6)
+}
+fn cur_tok(s: i64) -> i64 { return tok_at(s, gget(s, 752)) }
+fn cur_kind(s: i64) -> i64 { return i64_get(cur_tok(s), 0) }
+fn tok_adv(s: i64) { gset(s, 752, gget(s, 752) + 1) }
+fn skip_nl(s: i64) {
+    while cur_kind(s) == 9 { tok_adv(s) }
+}
+
+fn parse_type_tok(s: i64) -> i64 {
+    let t = cur_tok(s)
+    if i64_get(t, 0) != 1 {
+        diag_at(s, "E021", "expected type name after ':' or 'as'", i64_get(t, 8), i64_get(t, 16))
+        return 0
+    }
+    let ty = ty_lookup(gget(s, 0) + i64_get(t, 32), i64_get(t, 24))
+    if ty == 0 {
+        diag_at(s, "E021", "unknown type name", i64_get(t, 8), i64_get(t, 16))
+        return 0
+    }
+    if ty == 15 || ty == 16 {
+        diag_at(s, "E025", "floating-point types are scheduled for v0.0.6", i64_get(t, 8), i64_get(t, 16))
+        return 0
+    }
+    tok_adv(s)
+    return ty
+}
+
+fn parse_call_rest(s: i64, cname_len: i64, cname_off: i64, cline: i64, ccol: i64) -> i64 {
+    let sp0 = gget(s, 160)
+    let tmp = gget(s, 152)
+    skip_nl(s)
+    if cur_kind(s) != 5 {
+        loop {
+            skip_nl(s)
+            let ex = parse_expr(s)
+            if ex < 0 { gset(s, 160, sp0); return -1 }
+            let sp = gget(s, 160)
+            if sp >= 2048 {
+                diag_err(s, "E013", "argument buffer capacity exceeded")
+                gset(s, 160, sp0)
+                return -1
+            }
+            i64_set(tmp, __bit_shl(sp, 3), ex)
+            gset(s, 160, sp + 1)
+            skip_nl(s)
+            if cur_kind(s) == 43 {
+                tok_adv(s)
+            } else if cur_kind(s) == 5 {
+                break
+            } else {
+                let t = cur_tok(s)
+                diag_at(s, "E006", "expected ')'", i64_get(t, 8), i64_get(t, 16))
+                gset(s, 160, sp0)
+                return -1
+            }
+        }
+    }
+    tok_adv(s)
+    let argc = gget(s, 160) - sp0
+    let astart = gget(s, 144)
+    if astart + argc > 131072 {
+        diag_err(s, "E013", "call arg buffer capacity exceeded")
+        gset(s, 160, sp0)
+        return -1
+    }
+    mut i: i64 = 0
+    while i < argc {
+        i64_set(gget(s, 136), __bit_shl(astart + i, 3), i64_get(tmp, __bit_shl(sp0 + i, 3)))
+        i = i + 1
+    }
+    gset(s, 144, astart + argc)
+    gset(s, 160, sp0)
+    let idx = ast_alloc(s, 21, cline, ccol)
+    if idx < 0 { return -1 }
+    let p = ast_at(s, idx)
+    i64_set(p, 24, cname_len)
+    i64_set(p, 32, cname_off)
+    i64_set(p, 40, astart)
+    i64_set(p, 48, argc)
+    return idx
+}
+
+fn parse_primary(s: i64) -> i64 {
+    let t = cur_tok(s)
+    let k = i64_get(t, 0)
+    let ln = i64_get(t, 8)
+    let cl = i64_get(t, 16)
+    if k == 4 {
+        tok_adv(s)
+        let e = parse_expr(s)
+        if e < 0 { return -1 }
+        if cur_kind(s) != 5 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected ')'", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        return e
+    }
+    if k == 3 {
+        let idx = ast_alloc(s, 5, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, i64_get(t, 24))
+        i64_set(p, 32, i64_get(t, 32))
+        tok_adv(s)
+        return idx
+    }
+    if k == 14 {
+        let idx = ast_alloc(s, 6, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, 0)
+        i64_set(p, 32, i64_get(t, 32))
+        i64_set(p, 40, 0)
+        i64_set(p, 48, i64_get(t, 24))
+        tok_adv(s)
+        return idx
+    }
+    if k == 12 || k == 13 {
+        let idx = ast_alloc(s, 7, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        if k == 12 { i64_set(p, 24, 1) } else { i64_set(p, 24, 0) }
+        i64_set(p, 40, 12)
+        tok_adv(s)
+        return idx
+    }
+    if k == 15 {
+        let idx = ast_alloc(s, 8, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, i64_get(t, 32))
+        i64_set(p, 40, 13)
+        tok_adv(s)
+        return idx
+    }
+    if k == 1 {
+        let nlen = i64_get(t, 24)
+        let noff = i64_get(t, 32)
+        tok_adv(s)
+        if cur_kind(s) == 4 {
+            tok_adv(s)
+            return parse_call_rest(s, nlen, noff, ln, cl)
+        }
+        let idx = ast_alloc(s, 9, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, nlen)
+        i64_set(p, 32, noff)
+        return idx
+    }
+    diag_at(s, "E008", "expected string, integer, bool, char literal, or variable", ln, cl)
+    return -1
+}
+
+fn parse_unary(s: i64) -> i64 {
+    let t = cur_tok(s)
+    let k = i64_get(t, 0)
+    let ln = i64_get(t, 8)
+    let cl = i64_get(t, 16)
+    if k == 18 {
+        tok_adv(s)
+        let t2 = cur_tok(s)
+        if i64_get(t2, 0) == 14 {
+            let idx = ast_alloc(s, 6, i64_get(t2, 8), i64_get(t2, 16))
+            if idx < 0 { return -1 }
+            let p = ast_at(s, idx)
+            i64_set(p, 24, 1)
+            i64_set(p, 32, i64_get(t2, 32))
+            i64_set(p, 40, 0)
+            i64_set(p, 48, i64_get(t2, 24))
+            tok_adv(s)
+            return idx
+        }
+        let ex = parse_unary(s)
+        if ex < 0 { return -1 }
+        let idx = ast_alloc(s, 11, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, 1)
+        i64_set(p, 32, ex)
+        return idx
+    }
+    if k == 31 {
+        tok_adv(s)
+        let ex = parse_unary(s)
+        if ex < 0 { return -1 }
+        let idx = ast_alloc(s, 11, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, 2)
+        i64_set(p, 32, ex)
+        return idx
+    }
+    return parse_primary(s)
+}
+
+fn parse_postfix_cast(s: i64) -> i64 {
+    mut lhs = parse_unary(s)
+    if lhs < 0 { return -1 }
+    while cur_kind(s) == 32 {
+        let t = cur_tok(s)
+        let ln = i64_get(t, 8)
+        let cl = i64_get(t, 16)
+        tok_adv(s)
+        let dty = parse_type_tok(s)
+        if dty == 0 { return -1 }
+        let idx = ast_alloc(s, 12, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, dty)
+        i64_set(p, 32, lhs)
+        lhs = idx
+    }
+    return lhs
+}
+
+fn bin_prec(k: i64) -> i64 {
+    if k == 30 { return 1 }   // ||
+    if k == 29 { return 2 }   // &&
+    if k == 23 || k == 24 { return 3 }  // == !=
+    if k == 25 || k == 26 || k == 27 || k == 28 { return 4 } // < <= > >=
+    if k == 19 || k == 18 { return 5 }  // + -
+    if k == 20 || k == 21 || k == 22 { return 6 } // * / %
+    return 0
+}
+
+fn bin_op_id(k: i64) -> i64 {
+    if k == 19 { return 1 }
+    if k == 18 { return 2 }
+    if k == 20 { return 3 }
+    if k == 21 { return 4 }
+    if k == 22 { return 5 }
+    if k == 23 { return 6 }
+    if k == 24 { return 7 }
+    if k == 25 { return 8 }
+    if k == 26 { return 9 }
+    if k == 27 { return 10 }
+    if k == 28 { return 11 }
+    if k == 29 { return 12 }
+    if k == 30 { return 13 }
+    return 0
+}
+
+fn parse_bin(s: i64, min_prec: i64) -> i64 {
+    mut lhs = parse_postfix_cast(s)
+    if lhs < 0 { return -1 }
+    loop {
+        let t = cur_tok(s)
+        let k = i64_get(t, 0)
+        let prec = bin_prec(k)
+        if prec == 0 || prec < min_prec { break }
+        let ln = i64_get(t, 8)
+        let cl = i64_get(t, 16)
+        let op = bin_op_id(k)
+        tok_adv(s)
+        let rhs = parse_bin(s, prec + 1)
+        if rhs < 0 { return -1 }
+        let idx = ast_alloc(s, 10, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, op)
+        i64_set(p, 32, lhs)
+        i64_set(p, 40, rhs)
+        lhs = idx
+    }
+    return lhs
+}
+
+fn parse_expr(s: i64) -> i64 { return parse_bin(s, 1) }
+
+fn parse_if(s: i64) -> i64 {
+    let t = cur_tok(s)
+    let ln = i64_get(t, 8)
+    let cl = i64_get(t, 16)
+    tok_adv(s)
+    let cond = parse_expr(s)
+    if cond < 0 { return -1 }
+    skip_nl(s)
+    let tblk = parse_block(s)
+    if tblk < 0 { return -1 }
+    mut enode: i64 = -1
+    let saved = gget(s, 752)
+    skip_nl(s)
+    if cur_kind(s) == 34 {
+        tok_adv(s)
+        skip_nl(s)
+        if cur_kind(s) == 33 { enode = parse_if(s) }
+        else { enode = parse_block(s) }
+        if enode < 0 { return -1 }
+    } else {
+        gset(s, 752, saved)
+    }
+    let idx = ast_alloc(s, 14, ln, cl)
+    if idx < 0 { return -1 }
+    let p = ast_at(s, idx)
+    i64_set(p, 24, cond)
+    i64_set(p, 32, tblk)
+    i64_set(p, 40, enode)
+    return idx
+}
+
+fn push_stmt_tmp(s: i64, st_idx: i64) -> bool {
+    let sp = gget(s, 96)
+    if sp >= 8192 {
+        diag_err(s, "E013", "statement temp buffer exceeded")
+        return false
+    }
+    i64_set(gget(s, 88), __bit_shl(sp, 3), st_idx)
+    gset(s, 96, sp + 1)
+    return true
+}
+
+fn need_stmt_sep(s: i64) -> bool {
+    let k = cur_kind(s)
+    if k == 9 || k == 8 || k == 7 { return true }
+    let t = cur_tok(s)
+    diag_at(s, "E007", "expected newline, ';', or '}' after statement", i64_get(t, 8), i64_get(t, 16))
+    return false
+}
+
+fn parse_block(s: i64) -> i64 {
+    let lb = cur_tok(s)
+    if i64_get(lb, 0) != 6 {
+        diag_at(s, "E006", "expected '{'", i64_get(lb, 8), i64_get(lb, 16))
+        return -1
+    }
+    let bln = i64_get(lb, 8)
+    let bcl = i64_get(lb, 16)
+    tok_adv(s)
+    let sp0 = gget(s, 96)
+
+    loop {
+        let t = cur_tok(s)
+        let k = i64_get(t, 0)
+        if k == 9 || k == 8 {
+            tok_adv(s)
+        } else if k == 7 {
+            break
+        } else if k == 0 {
+            diag_at(s, "E006", "expected '}' to close block", i64_get(t, 8), i64_get(t, 16))
+            return -1
+        } else if k == 10 || k == 11 {
+            mut is_mut: i64 = 0
+            if k == 11 { is_mut = 1 }
+            tok_adv(s)
+            let id = cur_tok(s)
+            if i64_get(id, 0) != 1 {
+                diag_at(s, "E006", "expected variable name identifier", i64_get(id, 8), i64_get(id, 16))
+                return -1
+            }
+            let nln = i64_get(id, 8)
+            let ncl = i64_get(id, 16)
+            let nlen = i64_get(id, 24)
+            let noff = i64_get(id, 32)
+            tok_adv(s)
+            mut annot: i64 = 0
+            if cur_kind(s) == 16 {
+                tok_adv(s)
+                annot = parse_type_tok(s)
+                if annot == 0 { return -1 }
+            }
+            if cur_kind(s) != 17 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected '=' in variable declaration", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+            tok_adv(s)
+            let init = parse_expr(s)
+            if init < 0 { return -1 }
+            let idx = ast_alloc(s, 3, nln, ncl)
+            if idx < 0 { return -1 }
+            let p = ast_at(s, idx)
+            i64_set(p, 24, nlen)
+            i64_set(p, 32, noff)
+            i64_set(p, 40, 0)
+            i64_set(p, 48, __bit_or(is_mut, __bit_shl(annot, 8)))
+            i64_set(p, 56, init)
+            if !push_stmt_tmp(s, idx) { return -1 }
+            if !need_stmt_sep(s) { return -1 }
+        } else if k == 1 {
+            let nln = i64_get(t, 8)
+            let ncl = i64_get(t, 16)
+            let nlen = i64_get(t, 24)
+            let noff = i64_get(t, 32)
+            tok_adv(s)
+            let k2 = cur_kind(s)
+            if k2 == 17 {
+                tok_adv(s)
+                let rhs = parse_expr(s)
+                if rhs < 0 { return -1 }
+                let idx = ast_alloc(s, 4, nln, ncl)
+                if idx < 0 { return -1 }
+                let p = ast_at(s, idx)
+                i64_set(p, 24, nlen)
+                i64_set(p, 32, noff)
+                i64_set(p, 48, rhs)
+                if !push_stmt_tmp(s, idx) { return -1 }
+                if !need_stmt_sep(s) { return -1 }
+            } else if k2 == 4 {
+                tok_adv(s)
+                if str_eq_buf(gget(s, 0) + noff, nlen, "print") {
+                    let arg = parse_expr(s)
+                    if arg < 0 { return -1 }
+                    if cur_kind(s) != 5 {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E006", "expected ')'", i64_get(t2, 8), i64_get(t2, 16))
+                        return -1
+                    }
+                    tok_adv(s)
+                    let idx = ast_alloc(s, 2, nln, ncl)
+                    if idx < 0 { return -1 }
+                    let p = ast_at(s, idx)
+                    i64_set(p, 24, nlen)
+                    i64_set(p, 32, noff)
+                    i64_set(p, 40, arg)
+                    if !push_stmt_tmp(s, idx) { return -1 }
+                    if !need_stmt_sep(s) { return -1 }
+                } else {
+                    let ce = parse_call_rest(s, nlen, noff, nln, ncl)
+                    if ce < 0 { return -1 }
+                    let idx = ast_alloc(s, 23, nln, ncl)
+                    if idx < 0 { return -1 }
+                    i64_set(ast_at(s, idx), 24, ce)
+                    if !push_stmt_tmp(s, idx) { return -1 }
+                    if !need_stmt_sep(s) { return -1 }
+                }
+            } else {
+                let t2 = cur_tok(s)
+                diag_at(s, "E007", "expected statement inside block", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+        } else if k == 45 {
+            let ln = i64_get(t, 8)
+            let cl = i64_get(t, 16)
+            tok_adv(s)
+            mut ex: i64 = -1
+            let k2 = cur_kind(s)
+            if k2 != 9 && k2 != 8 && k2 != 7 && k2 != 0 {
+                ex = parse_expr(s)
+                if ex < 0 { return -1 }
+            }
+            let idx = ast_alloc(s, 22, ln, cl)
+            if idx < 0 { return -1 }
+            i64_set(ast_at(s, idx), 24, ex)
+            if !push_stmt_tmp(s, idx) { return -1 }
+            if !need_stmt_sep(s) { return -1 }
+        } else if k == 33 {
+            let idx = parse_if(s)
+            if idx < 0 { return -1 }
+            if !push_stmt_tmp(s, idx) { return -1 }
+        } else if k == 35 {
+            let ln = i64_get(t, 8)
+            let cl = i64_get(t, 16)
+            tok_adv(s)
+            let cond = parse_expr(s)
+            if cond < 0 { return -1 }
+            skip_nl(s)
+            let body = parse_block(s)
+            if body < 0 { return -1 }
+            let idx = ast_alloc(s, 15, ln, cl)
+            if idx < 0 { return -1 }
+            let p = ast_at(s, idx)
+            i64_set(p, 24, cond)
+            i64_set(p, 32, body)
+            if !push_stmt_tmp(s, idx) { return -1 }
+        } else if k == 38 {
+            let ln = i64_get(t, 8)
+            let cl = i64_get(t, 16)
+            tok_adv(s)
+            skip_nl(s)
+            let body = parse_block(s)
+            if body < 0 { return -1 }
+            let idx = ast_alloc(s, 16, ln, cl)
+            if idx < 0 { return -1 }
+            i64_set(ast_at(s, idx), 32, body)
+            if !push_stmt_tmp(s, idx) { return -1 }
+        } else if k == 36 {
+            tok_adv(s)
+            let vt = cur_tok(s)
+            if i64_get(vt, 0) != 1 {
+                diag_at(s, "E006", "expected variable name identifier", i64_get(vt, 8), i64_get(vt, 16))
+                return -1
+            }
+            let vln = i64_get(vt, 8)
+            let vcl = i64_get(vt, 16)
+            let vlen = i64_get(vt, 24)
+            let voff = i64_get(vt, 32)
+            tok_adv(s)
+            if cur_kind(s) != 37 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected 'in' in 'for' loop", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+            tok_adv(s)
+            let st_ex = parse_expr(s)
+            if st_ex < 0 { return -1 }
+            mut incl: i64 = 0
+            if cur_kind(s) == 41 { incl = 0 }
+            else if cur_kind(s) == 42 { incl = 1 }
+            else {
+                let t2 = cur_tok(s)
+                diag_at(s, "E007", "expected '..' or '..=' range operator in 'for' loop", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+            tok_adv(s)
+            let en_ex = parse_expr(s)
+            if en_ex < 0 { return -1 }
+            skip_nl(s)
+            let body = parse_block(s)
+            if body < 0 { return -1 }
+            let midx = ast_alloc(s, 18, vln, vcl)
+            if midx < 0 { return -1 }
+            let mp = ast_at(s, midx)
+            i64_set(mp, 24, incl)
+            i64_set(mp, 32, st_ex)
+            i64_set(mp, 40, en_ex)
+            let idx = ast_alloc(s, 17, vln, vcl)
+            if idx < 0 { return -1 }
+            let p = ast_at(s, idx)
+            i64_set(p, 24, vlen)
+            i64_set(p, 32, voff)
+            i64_set(p, 40, body)
+            i64_set(p, 48, midx)
+            if !push_stmt_tmp(s, idx) { return -1 }
+        } else if k == 39 {
+            let idx = ast_alloc(s, 19, i64_get(t, 8), i64_get(t, 16))
+            if idx < 0 { return -1 }
+            tok_adv(s)
+            if !push_stmt_tmp(s, idx) { return -1 }
+            if !need_stmt_sep(s) { return -1 }
+        } else if k == 40 {
+            let idx = ast_alloc(s, 20, i64_get(t, 8), i64_get(t, 16))
+            if idx < 0 { return -1 }
+            tok_adv(s)
+            if !push_stmt_tmp(s, idx) { return -1 }
+            if !need_stmt_sep(s) { return -1 }
+        } else if k == 6 {
+            let idx = parse_block(s)
+            if idx < 0 { return -1 }
+            if !push_stmt_tmp(s, idx) { return -1 }
+        } else {
+            diag_at(s, "E007", "expected statement inside block", i64_get(t, 8), i64_get(t, 16))
+            return -1
+        }
+    }
+    tok_adv(s)
+    let cnt = gget(s, 96) - sp0
+    let start = gget(s, 80)
+    if start + cnt > 131072 {
+        diag_err(s, "E013", "stmt list buffer exceeded")
+        return -1
+    }
+    let tmp = gget(s, 88)
+    let dst = gget(s, 72)
+    mut i: i64 = 0
+    while i < cnt {
+        i64_set(dst, __bit_shl(start + i, 3), i64_get(tmp, __bit_shl(sp0 + i, 3)))
+        i = i + 1
+    }
+    gset(s, 80, start + cnt)
+    gset(s, 96, sp0)
+    let bidx = ast_alloc(s, 13, bln, bcl)
+    if bidx < 0 { return -1 }
+    let bp = ast_at(s, bidx)
+    i64_set(bp, 24, cnt)
+    i64_set(bp, 32, start)
+    return bidx
+}
+
+fn parse_program(s: i64) -> bool {
+    gset(s, 64, 0)
+    gset(s, 80, 0)
+    gset(s, 96, 0)
+    gset(s, 112, 0)
+    gset(s, 128, 0)
+    gset(s, 144, 0)
+    gset(s, 160, 0)
+    gset(s, 752, 0)
+    loop {
+        skip_nl(s)
+        let t = cur_tok(s)
+        if i64_get(t, 0) == 0 { return true }
+        if i64_get(t, 0) != 2 {
+            diag_at(s, "E005", "expected 'fn' declaration at top level", i64_get(t, 8), i64_get(t, 16))
+            return false
+        }
+        tok_adv(s)
+        let nt = cur_tok(s)
+        if i64_get(nt, 0) != 1 {
+            diag_at(s, "E006", "expected function name identifier", i64_get(nt, 8), i64_get(nt, 16))
+            return false
+        }
+        let fln = i64_get(nt, 8)
+        let fcl = i64_get(nt, 16)
+        let flen = i64_get(nt, 24)
+        let foff = i64_get(nt, 32)
+        tok_adv(s)
+        if cur_kind(s) != 4 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected '('", i64_get(t2, 8), i64_get(t2, 16))
+            return false
+        }
+        tok_adv(s)
+        let pstart = gget(s, 128)
+        mut pcnt: i64 = 0
+        skip_nl(s)
+        if cur_kind(s) != 5 {
+            loop {
+                skip_nl(s)
+                let pt = cur_tok(s)
+                if i64_get(pt, 0) != 1 {
+                    diag_at(s, "E006", "expected parameter name", i64_get(pt, 8), i64_get(pt, 16))
+                    return false
+                }
+                let pln = i64_get(pt, 8)
+                let pcl = i64_get(pt, 16)
+                let plen = i64_get(pt, 24)
+                let poff = i64_get(pt, 32)
+                tok_adv(s)
+                if cur_kind(s) != 16 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected ':' before parameter type", i64_get(t2, 8), i64_get(t2, 16))
+                    return false
+                }
+                tok_adv(s)
+                let pty = parse_type_tok(s)
+                if pty == 0 { return false }
+                let pidx = gget(s, 128)
+                if pidx >= 8192 {
+                    diag_err(s, "E013", "parameter buffer capacity exceeded")
+                    return false
+                }
+                let pp = gget(s, 120) + __bit_shl(pidx, 6)
+                i64_set(pp, 0, poff)
+                i64_set(pp, 8, plen)
+                i64_set(pp, 16, pty)
+                i64_set(pp, 24, pln)
+                i64_set(pp, 32, pcl)
+                i64_set(pp, 40, 0)
+                gset(s, 128, pidx + 1)
+                pcnt = pcnt + 1
+                skip_nl(s)
+                if cur_kind(s) == 43 { tok_adv(s) }
+                else if cur_kind(s) == 5 { break }
+                else {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected ')'", i64_get(t2, 8), i64_get(t2, 16))
+                    return false
+                }
+            }
+        }
+        tok_adv(s)
+        mut ret_ty: i64 = 1
+        if cur_kind(s) == 44 {
+            tok_adv(s)
+            ret_ty = parse_type_tok(s)
+            if ret_ty == 0 { return false }
+        }
+        skip_nl(s)
+        let body = parse_block(s)
+        if body < 0 { return false }
+        let fid = gget(s, 112)
+        if fid >= 1024 {
+            diag_err(s, "E013", "function table capacity exceeded")
+            return false
+        }
+        let aidx = ast_alloc(s, 1, fln, fcl)
+        if aidx < 0 { return false }
+        let ap = ast_at(s, aidx)
+        i64_set(ap, 24, flen)
+        i64_set(ap, 32, foff)
+        i64_set(ap, 40, fid)
+        i64_set(ap, 48, body)
+        let fp = gget(s, 104) + __bit_shl(fid, 7)
+        i64_set(fp, 0, foff)
+        i64_set(fp, 8, flen)
+        i64_set(fp, 16, pstart)
+        i64_set(fp, 24, pcnt)
+        i64_set(fp, 32, ret_ty)
+        i64_set(fp, 40, aidx)
+        i64_set(fp, 48, body)
+        i64_set(fp, 56, fln)
+        i64_set(fp, 64, fcl)
+        i64_set(fp, 72, 0)
+        i64_set(fp, 80, 0)
+        i64_set(fp, 88, 0)
+        gset(s, 112, fid + 1)
+    }
+    return true
+}
+
+fn emit_ast(s: i64) {
+    put_str(0, "=== AST ===\n")
+    let src = gget(s, 0)
+    let fcnt = gget(s, 112)
+    mut i: i64 = 0
+    while i < fcnt {
+        let fp = gget(s, 104) + __bit_shl(i, 7)
+        put_str(0, "FN ")
+        put_bytes(0, src + i64_get(fp, 0), i64_get(fp, 8))
+        put_str(0, " -> ")
+        put_str(0, ty_name(i64_get(fp, 32)))
+        put_nl(0)
+        i = i + 1
+    }
+}
+
+// ============================================================================
+// Semantic Analyzer & Type Checker
+// ============================================================================
+fn fn_at(s: i64, fid: i64) -> i64 { return gget(s, 104) + __bit_shl(fid, 7) }
+fn param_at(s: i64, pidx: i64) -> i64 { return gget(s, 120) + __bit_shl(pidx, 6) }
+fn sym_at(s: i64, sid: i64) -> i64 { return gget(s, 168) + __bit_shl(sid, 6) }
+
+fn fn_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 112)
+    mut i: i64 = 0
+    while i < cnt {
+        let fp = fn_at(s, i)
+        if i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn sym_lookup_active(s: i64, noff: i64, nlen: i64) -> i64 {
+    let src = gget(s, 0)
+    let sb = gget(s, 184)
+    mut i = gget(s, 192)
+    while i > 0 {
+        i = i - 1
+        let sid = i64_get(sb, __bit_shl(i, 3))
+        let sp = sym_at(s, sid)
+        if i64_get(sp, 8) == nlen && mem_eq(src + i64_get(sp, 0), src + noff, nlen) {
+            return sid
+        }
+    }
+    return -1
+}
+
+fn sym_lookup_cur_scope(s: i64, noff: i64, nlen: i64) -> i64 {
+    let src = gget(s, 0)
+    let sb = gget(s, 184)
+    let sd = gget(s, 200)
+    mut i = gget(s, 192)
+    while i > 0 {
+        i = i - 1
+        let sid = i64_get(sb, __bit_shl(i, 3))
+        let sp = sym_at(s, sid)
+        if i64_get(sp, 56) < sd { return -1 }
+        if i64_get(sp, 8) == nlen && mem_eq(src + i64_get(sp, 0), src + noff, nlen) {
+            return sid
+        }
+    }
+    return -1
+}
+
+fn sym_add(s: i64, noff: i64, nlen: i64, ty: i64, is_mut: i64, line: i64, col: i64) -> i64 {
+    let sid = gget(s, 176)
+    let act = gget(s, 192)
+    if sid >= 16384 || act >= 16384 {
+        diag_err(s, "E013", "symbol table capacity exceeded")
+        return -1
+    }
+    let sp = sym_at(s, sid)
+    let lid = gget(s, 488)
+    i64_set(sp, 0, noff)
+    i64_set(sp, 8, nlen)
+    i64_set(sp, 16, ty)
+    i64_set(sp, 24, is_mut)
+    i64_set(sp, 32, line)
+    i64_set(sp, 40, col)
+    i64_set(sp, 48, lid)
+    i64_set(sp, 56, gget(s, 200))
+    gset(s, 488, lid + 1)
+    i64_set(gget(s, 184), __bit_shl(act, 3), sid)
+    gset(s, 192, act + 1)
+    gset(s, 176, sid + 1)
+    return sid
+}
+
+fn unify_pair(s: i64, lhs: i64, rhs: i64, hint: i64, op_node: i64) -> i64 {
+    let lk = i64_get(ast_at(s, lhs), 0)
+    let rk = i64_get(ast_at(s, rhs), 0)
+    if lk == 6 && rk == 6 {
+        mut ty = hint
+        if ty == 0 { ty = 4 }
+        if check_expr(s, lhs, ty) == 0 { return 0 }
+        if check_expr(s, rhs, ty) == 0 { return 0 }
+        return ty
+    }
+    if lk == 6 {
+        let rt = check_expr(s, rhs, hint)
+        if rt == 0 { return 0 }
+        if ty_is_int(rt) {
+            if check_expr(s, lhs, rt) == 0 { return 0 }
+            return rt
+        }
+        if check_expr(s, lhs, 0) == 0 { return 0 }
+        let op = ast_at(s, op_node)
+        diag_at(s, "E021", "type mismatch", i64_get(op, 8), i64_get(op, 16))
+        return 0
+    }
+    if rk == 6 {
+        let lt = check_expr(s, lhs, hint)
+        if lt == 0 { return 0 }
+        if ty_is_int(lt) {
+            if check_expr(s, rhs, lt) == 0 { return 0 }
+            return lt
+        }
+        if check_expr(s, rhs, 0) == 0 { return 0 }
+        let op = ast_at(s, op_node)
+        diag_at(s, "E021", "type mismatch", i64_get(op, 8), i64_get(op, 16))
+        return 0
+    }
+    let lt = check_expr(s, lhs, 0)
+    if lt == 0 { return 0 }
+    let rt = check_expr(s, rhs, 0)
+    if rt == 0 { return 0 }
+    if ty_can_widen(lt, rt) { return rt }
+    if ty_can_widen(rt, lt) { return lt }
+    let op = ast_at(s, op_node)
+    diag_at(s, "E021", "type mismatch (only lossless same-signedness widening is implicit)", i64_get(op, 8), i64_get(op, 16))
+    return 0
+}
+
+fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
+    let p = ast_at(s, idx)
+    let clen = i64_get(p, 24)
+    let coff = i64_get(p, 32)
+    let astart = i64_get(p, 40)
+    let argc = i64_get(p, 48)
+    let ln = i64_get(p, 8)
+    let cl = i64_get(p, 16)
+    let fid = fn_lookup(s, coff, clen)
+    mut ret_ty: i64 = 0
+    mut tag: i64 = 0
+    if fid >= 0 {
+        let fp = fn_at(s, fid)
+        if argc != i64_get(fp, 24) {
+            diag_at(s, "E051", "wrong number of arguments in function call", ln, cl)
+            return 0
+        }
+        if argc > gget(s, 496) { gset(s, 496, argc) }
+        let ps = i64_get(fp, 16)
+        mut i: i64 = 0
+        while i < argc {
+            let pty = i64_get(param_at(s, ps + i), 16)
+            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+            if check_expr(s, aex, pty) == 0 { return 0 }
+            i = i + 1
+        }
+        ret_ty = i64_get(fp, 32)
+        tag = fid
+    } else {
+        let iid = intr_lookup(gget(s, 0) + coff, clen)
+        if iid == 0 {
+            diag_at(s, "E012", "unknown function call", ln, cl)
+            return 0
+        }
+        if argc != intr_argc(iid) {
+            diag_at(s, "E051", "wrong number of arguments in intrinsic call", ln, cl)
+            return 0
+        }
+        if argc > gget(s, 496) { gset(s, 496, argc) }
+        mut i: i64 = 0
+        while i < argc {
+            let pty = intr_param_ty(iid, i)
+            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+            if check_expr(s, aex, pty) == 0 { return 0 }
+            i = i + 1
+        }
+        ret_ty = intr_ret_ty(iid)
+        tag = __bit_or(iid, 32768)
+    }
+    i64_set(p, 56, __bit_or(tag, __bit_shl(ret_ty, 16)))
+    if ret_ty == 1 && !allow_void {
+        diag_at(s, "E055", "cannot use result of 'void' function as a value", ln, cl)
+        return 0
+    }
+    return ret_ty
+}
+
+fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    let ln = i64_get(p, 8)
+    let cl = i64_get(p, 16)
+    mut ty: i64 = 0
+    if k == 5 { ty = 14 }
+    else if k == 7 { ty = 12 }
+    else if k == 8 { ty = 13 }
+    else if k == 6 {
+        let is_neg = i64_get(p, 24)
+        let mag = i64_get(p, 32)
+        if ty_is_int(exp) {
+            if !int_fits(mag, is_neg, exp) {
+                diag_at(s, "E024", "integer literal is out of range for target type", ln, cl)
+                return 0
+            }
+            i64_set(p, 40, exp)
+            return exp
+        }
+        if exp != 0 {
+            diag_at(s, "E021", "type mismatch", ln, cl)
+            return 0
+        }
+        if !int_fits(mag, is_neg, 4) {
+            diag_at(s, "E024", "integer literal overflows default type 'i32'", ln, cl)
+            return 0
+        }
+        i64_set(p, 40, 4)
+        return 4
+    } else if k == 9 {
+        let sid = sym_lookup_active(s, i64_get(p, 32), i64_get(p, 24))
+        if sid < 0 {
+            diag_at(s, "E023", "undeclared variable", ln, cl)
+            return 0
+        }
+        ty = i64_get(sym_at(s, sid), 16)
+        i64_set(p, 40, sid)
+        i64_set(p, 48, ty)
+    } else if k == 11 {
+        if i64_get(p, 24) == 1 {
+            ty = check_expr(s, i64_get(p, 32), exp)
+            if ty == 0 { return 0 }
+            if !ty_is_signed(ty) {
+                diag_at(s, "E027", "invalid operand type for operator", ln, cl)
+                return 0
+            }
+            i64_set(p, 40, ty)
+        } else {
+            let t2 = check_expr(s, i64_get(p, 32), 0)
+            if t2 == 0 { return 0 }
+            if t2 != 12 {
+                diag_at(s, "E027", "invalid operand type for operator", ln, cl)
+                return 0
+            }
+            ty = 12
+            i64_set(p, 40, 12)
+        }
+    } else if k == 12 {
+        let dty = i64_get(p, 24)
+        if dty == 1 || dty == 14 {
+            diag_at(s, "E028", "invalid explicit 'as' cast", ln, cl)
+            return 0
+        }
+        let sty = check_expr(s, i64_get(p, 32), 0)
+        if sty == 0 { return 0 }
+        if sty == 1 || sty == 14 {
+            diag_at(s, "E028", "invalid explicit 'as' cast", ln, cl)
+            return 0
+        }
+        i64_set(p, 40, sty)
+        ty = dty
+    } else if k == 10 {
+        let op = i64_get(p, 24)
+        if op == 12 || op == 13 {
+            let lt = check_expr(s, i64_get(p, 32), 0)
+            if lt == 0 { return 0 }
+            if lt != 12 {
+                diag_at(s, "E027", "invalid operand type for operator", ln, cl)
+                return 0
+            }
+            let rt = check_expr(s, i64_get(p, 40), 0)
+            if rt == 0 { return 0 }
+            if rt != 12 {
+                diag_at(s, "E027", "invalid operand type for operator", ln, cl)
+                return 0
+            }
+            i64_set(p, 48, 12)
+            i64_set(p, 56, 12)
+            ty = 12
+        } else if op >= 6 {
+            let oty = unify_pair(s, i64_get(p, 32), i64_get(p, 40), 0, idx)
+            if oty == 0 { return 0 }
+            if oty == 14 || (oty == 12 && op >= 8) {
+                diag_at(s, "E027", "invalid operand type for operator", ln, cl)
+                return 0
+            }
+            i64_set(p, 48, 12)
+            i64_set(p, 56, oty)
+            ty = 12
+        } else {
+            mut hint: i64 = 0
+            if ty_is_int(exp) { hint = exp }
+            let oty = unify_pair(s, i64_get(p, 32), i64_get(p, 40), hint, idx)
+            if oty == 0 { return 0 }
+            if !ty_is_int(oty) {
+                diag_at(s, "E027", "invalid operand type for operator", ln, cl)
+                return 0
+            }
+            i64_set(p, 48, oty)
+            i64_set(p, 56, oty)
+            ty = oty
+        }
+    } else if k == 21 {
+        ty = check_call_expr(s, idx, false)
+        if ty == 0 { return 0 }
+    } else {
+        return 0
+    }
+    if exp != 0 {
+        if !ty_can_widen(ty, exp) {
+            diag_at(s, "E021", "type mismatch (only lossless same-signedness widening is implicit)", ln, cl)
+            return 0
+        }
+        return exp
+    }
+    return ty
+}
+
+fn node_always_returns(s: i64, idx: i64) -> bool {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 22 { return true }
+    if k == 14 {
+        let en = i64_get(p, 40)
+        if en < 0 { return false }
+        return node_always_returns(s, i64_get(p, 32)) && node_always_returns(s, en)
+    }
+    if k == 13 {
+        let cnt = i64_get(p, 24)
+        let st = i64_get(p, 32)
+        let sl = gget(s, 72)
+        mut i: i64 = 0
+        while i < cnt {
+            if node_always_returns(s, i64_get(sl, __bit_shl(st + i, 3))) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+fn sem_if(s: i64, idx: i64) -> bool {
+    let p = ast_at(s, idx)
+    let ct = check_expr(s, i64_get(p, 24), 0)
+    if ct == 0 { return false }
+    if ct != 12 {
+        diag_at(s, "E041", "condition must have type 'bool'", i64_get(p, 8), i64_get(p, 16))
+        return false
+    }
+    if !sem_block(s, i64_get(p, 32)) { return false }
+    let en = i64_get(p, 40)
+    if en >= 0 {
+        if i64_get(ast_at(s, en), 0) == 14 { return sem_if(s, en) }
+        return sem_block(s, en)
+    }
+    return true
+}
+
+fn sem_block(s: i64, blk: i64) -> bool {
+    let bp = ast_at(s, blk)
+    let cnt = i64_get(bp, 24)
+    let st = i64_get(bp, 32)
+    let sl = gget(s, 72)
+    let act0 = gget(s, 192)
+    gset(s, 200, gget(s, 200) + 1)
+    mut i: i64 = 0
+    mut ok = true
+    while i < cnt && ok {
+        let idx = i64_get(sl, __bit_shl(st + i, 3))
+        let p = ast_at(s, idx)
+        let k = i64_get(p, 0)
+        if k == 3 {
+            let nlen = i64_get(p, 24)
+            let noff = i64_get(p, 32)
+            let prev = sym_lookup_cur_scope(s, noff, nlen)
+            if prev >= 0 {
+                diag_at_note(s, "E022", "cannot re-declare variable in the same scope", i64_get(p, 8), i64_get(p, 16), "previously declared on line ", i64_get(sym_at(s, prev), 32))
+                ok = false
+            } else {
+                let flags = i64_get(p, 48)
+                let annot = __bit_and(__bit_shr(flags, 8), 255)
+                if annot == 1 {
+                    diag_at(s, "E026", "cannot declare a variable of type 'void'", i64_get(p, 8), i64_get(p, 16))
+                    ok = false
+                } else {
+                    let ty = check_expr(s, i64_get(p, 56), annot)
+                    if ty == 0 { ok = false }
+                    else {
+                        let sid = sym_add(s, noff, nlen, ty, __bit_and(flags, 1), i64_get(p, 8), i64_get(p, 16))
+                        if sid < 0 { ok = false }
+                        else {
+                            i64_set(p, 40, sid)
+                            i64_set(p, 48, __bit_or(flags, __bit_shl(ty, 16)))
+                        }
+                    }
+                }
+            }
+        } else if k == 4 {
+            let sid = sym_lookup_active(s, i64_get(p, 32), i64_get(p, 24))
+            if sid < 0 {
+                diag_at(s, "E023", "undeclared variable", i64_get(p, 8), i64_get(p, 16))
+                ok = false
+            } else {
+                let sp = sym_at(s, sid)
+                if i64_get(sp, 24) == 0 {
+                    diag_at_note(s, "E020", "cannot assign to immutable variable", i64_get(p, 8), i64_get(p, 16), "declared as immutable with 'let' on line ", i64_get(sp, 32))
+                    ok = false
+                } else {
+                    i64_set(p, 40, sid)
+                    if check_expr(s, i64_get(p, 48), i64_get(sp, 16)) == 0 { ok = false }
+                }
+            }
+        } else if k == 2 {
+            let ty = check_expr(s, i64_get(p, 40), 0)
+            if ty == 0 { ok = false } else { i64_set(p, 48, ty) }
+        } else if k == 23 {
+            if check_call_expr(s, i64_get(p, 24), true) == 0 { ok = false }
+        } else if k == 22 {
+            let ex = i64_get(p, 24)
+            let rty = gget(s, 480)
+            if rty == 1 {
+                if ex >= 0 {
+                    diag_at(s, "E052", "cannot return a value from a 'void' function", i64_get(p, 8), i64_get(p, 16))
+                    ok = false
+                }
+            } else if ex < 0 {
+                diag_at(s, "E053", "non-'void' function must return a value", i64_get(p, 8), i64_get(p, 16))
+                ok = false
+            } else if check_expr(s, ex, rty) == 0 {
+                ok = false
+            }
+        } else if k == 14 {
+            if !sem_if(s, idx) { ok = false }
+        } else if k == 15 {
+            let ct = check_expr(s, i64_get(p, 24), 0)
+            if ct == 0 { ok = false }
+            else if ct != 12 {
+                diag_at(s, "E041", "condition must have type 'bool'", i64_get(p, 8), i64_get(p, 16))
+                ok = false
+            } else {
+                gset(s, 208, gget(s, 208) + 1)
+                if !sem_block(s, i64_get(p, 32)) { ok = false }
+                gset(s, 208, gget(s, 208) - 1)
+            }
+        } else if k == 16 {
+            gset(s, 208, gget(s, 208) + 1)
+            if !sem_block(s, i64_get(p, 32)) { ok = false }
+            gset(s, 208, gget(s, 208) - 1)
+        } else if k == 17 {
+            let mp = ast_at(s, i64_get(p, 48))
+            let ety = unify_pair(s, i64_get(mp, 32), i64_get(mp, 40), 0, idx)
+            if ety == 0 { ok = false }
+            else if !ty_is_int(ety) {
+                diag_at(s, "E027", "'for' range bounds must be integer expressions", i64_get(p, 8), i64_get(p, 16))
+                ok = false
+            } else {
+                i64_set(mp, 56, ety)
+                let saved = gget(s, 192)
+                gset(s, 200, gget(s, 200) + 1)
+                let sid = sym_add(s, i64_get(p, 32), i64_get(p, 24), ety, 0, i64_get(p, 8), i64_get(p, 16))
+                if sid < 0 { ok = false }
+                else {
+                    i64_set(mp, 48, sid)
+                    gset(s, 208, gget(s, 208) + 1)
+                    if !sem_block(s, i64_get(p, 40)) { ok = false }
+                    gset(s, 208, gget(s, 208) - 1)
+                }
+                gset(s, 200, gget(s, 200) - 1)
+                gset(s, 192, saved)
+            }
+        } else if k == 19 || k == 20 {
+            if gget(s, 208) == 0 {
+                diag_at(s, "E040", "'break' / 'continue' can only be used inside a loop", i64_get(p, 8), i64_get(p, 16))
+                ok = false
+            }
+        } else if k == 13 {
+            if !sem_block(s, idx) { ok = false }
+        }
+        i = i + 1
+    }
+    gset(s, 200, gget(s, 200) - 1)
+    gset(s, 192, act0)
+    return ok
+}
+
+fn sem_check(s: i64) -> bool {
+    gset(s, 512, 0)
+    gset(s, 504, 0)
+    gset(s, 176, 0)
+    gset(s, 192, 0)
+    let fcnt = gget(s, 112)
+    let src = gget(s, 0)
+
+    mut i: i64 = 0
+    while i < fcnt {
+        let fp = fn_at(s, i)
+        let foff = i64_get(fp, 0)
+        let flen = i64_get(fp, 8)
+        let is_main = str_eq_buf(src + foff, flen, "main")
+        mut j: i64 = 0
+        while j < i {
+            let jp = fn_at(s, j)
+            if i64_get(jp, 8) == flen && mem_eq(src + i64_get(jp, 0), src + foff, flen) {
+                if is_main {
+                    diag_at(s, "E011", "duplicate 'fn main()' declaration", i64_get(fp, 56), i64_get(fp, 64))
+                } else {
+                    diag_at(s, "E050", "duplicate function declaration", i64_get(fp, 56), i64_get(fp, 64))
+                }
+                return false
+            }
+            j = j + 1
+        }
+        if is_main {
+            if i64_get(fp, 24) != 0 || i64_get(fp, 32) != 1 {
+                diag_at(s, "E011", "'fn main()' must take 0 parameters and return 'void'", i64_get(fp, 56), i64_get(fp, 64))
+                return false
+            }
+            gset(s, 504, i)
+            gset(s, 512, 1)
+        }
+        if i64_get(fp, 24) > 16 {
+            diag_at(s, "E051", "too many parameters (maximum 16)", i64_get(fp, 56), i64_get(fp, 64))
+            return false
+        }
+        let ps = i64_get(fp, 16)
+        mut p: i64 = 0
+        while p < i64_get(fp, 24) {
+            let pp = param_at(s, ps + p)
+            if i64_get(pp, 16) == 1 {
+                diag_at(s, "E026", "parameter cannot have type 'void'", i64_get(pp, 24), i64_get(pp, 32))
+                return false
+            }
+            p = p + 1
+        }
+        i = i + 1
+    }
+
+    if gget(s, 512) == 0 {
+        diag_err(s, "E010", "missing required 'fn main()' entry point")
+        return false
+    }
+
+    i = 0
+    while i < fcnt {
+        let fp = fn_at(s, i)
+        gset(s, 472, i)
+        gset(s, 480, i64_get(fp, 32))
+        gset(s, 488, 0)
+        gset(s, 496, 0)
+        gset(s, 192, 0)
+        gset(s, 200, 1)
+        gset(s, 208, 0)
+        let ps = i64_get(fp, 16)
+        mut p: i64 = 0
+        while p < i64_get(fp, 24) {
+            let pp = param_at(s, ps + p)
+            if sym_lookup_cur_scope(s, i64_get(pp, 0), i64_get(pp, 8)) >= 0 {
+                diag_at(s, "E022", "duplicate parameter name", i64_get(pp, 24), i64_get(pp, 32))
+                return false
+            }
+            let sid = sym_add(s, i64_get(pp, 0), i64_get(pp, 8), i64_get(pp, 16), 0, i64_get(pp, 24), i64_get(pp, 32))
+            if sid < 0 { return false }
+            i64_set(pp, 40, sid)
+            p = p + 1
+        }
+        if !sem_block(s, i64_get(fp, 48)) { return false }
+        if i64_get(fp, 32) != 1 && !node_always_returns(s, i64_get(fp, 48)) {
+            diag_at(s, "E054", "not all control-flow paths return a value", i64_get(fp, 56), i64_get(fp, 64))
+            return false
+        }
+        i64_set(fp, 72, gget(s, 488))
+        i64_set(fp, 88, gget(s, 496))
+        i = i + 1
+    }
+    return true
+}
+
+// ============================================================================
+// A-IR Generator (64 bytes = 8 qwords per instruction)
+//   0:op, 8:dst, 16:op0, 24:op1, 32:flag
+// Opcodes match Stage 1 exactly:
+//  1=FN_BEGIN 2=CONST_STR 3=CALL_PRINT 4=RET 5=FN_END 6=NOP 7=ALLOCA
+//  8=STORE_INT 9=STORE_STR 10=COPY_LOCAL 11=PRINT_LOCAL 12=PRINT_INT
+// 13=LOAD_CONST 14=LOAD_LOCAL 15=STORE_TMP 16=PRINT_TMP 17=BINOP 18=UNOP
+// 19=CAST 20=LABEL 21=JMP 22=JZ 23=JNZ 24=MOV_TMP 25=PARAM 26=CALL 27=RET_VAL
+// ============================================================================
+fn ir_emit(s: i64, op: i64, dst: i64, op0: i64, op1: i64) -> bool {
+    let cnt = gget(s, 240)
+    if cnt >= 262144 {
+        diag_err(s, "E013", "A-IR buffer capacity exceeded")
+        return false
+    }
+    let p = gget(s, 232) + __bit_shl(cnt, 6)
+    i64_set(p, 0, op)
+    i64_set(p, 8, dst)
+    i64_set(p, 16, op0)
+    i64_set(p, 24, op1)
+    i64_set(p, 32, 0)
+    gset(s, 240, cnt + 1)
+    return true
+}
+
+fn alloc_temp(s: i64) -> i64 {
+    let t = gget(s, 528)
+    gset(s, 528, t + 1)
+    return gget(s, 520) + t
+}
+
+fn alloc_label(s: i64) -> i64 {
+    let l = gget(s, 360)
+    gset(s, 360, l + 1)
+    return l
+}
+
+fn lower_expr(s: i64, idx: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 6 {
+        mut val = i64_get(p, 32)
+        if i64_get(p, 24) != 0 { val = w64_neg(val) }
+        let t = alloc_temp(s)
+        if !ir_emit(s, 13, t, i64_get(p, 40), val) { return -1 }
+        return t
+    }
+    if k == 7 || k == 8 {
+        let t = alloc_temp(s)
+        if !ir_emit(s, 13, t, i64_get(p, 40), i64_get(p, 24)) { return -1 }
+        return t
+    }
+    if k == 5 {
+        let slot = gget(s, 272)
+        gset(s, 272, slot + 1)
+        if !ir_emit(s, 2, slot, i64_get(p, 32), i64_get(p, 24)) { return -1 }
+        let t = alloc_temp(s)
+        if !ir_emit(s, 9, t, slot, 0) { return -1 }
+        return t
+    }
+    if k == 9 {
+        let sp = sym_at(s, i64_get(p, 40))
+        let t = alloc_temp(s)
+        if !ir_emit(s, 14, t, i64_get(sp, 48), i64_get(sp, 16)) { return -1 }
+        return t
+    }
+    if k == 11 {
+        let src = lower_expr(s, i64_get(p, 32))
+        if src < 0 { return -1 }
+        let t = alloc_temp(s)
+        let meta = __bit_or(__bit_shl(i64_get(p, 24), 32), i64_get(p, 40))
+        if !ir_emit(s, 18, t, meta, src) { return -1 }
+        return t
+    }
+    if k == 12 {
+        let src = lower_expr(s, i64_get(p, 32))
+        if src < 0 { return -1 }
+        let t = alloc_temp(s)
+        let meta = __bit_or(__bit_shl(i64_get(p, 24), 32), i64_get(p, 40))
+        if !ir_emit(s, 19, t, meta, src) { return -1 }
+        return t
+    }
+    if k == 10 {
+        let op = i64_get(p, 24)
+        if op == 12 {
+            let t = alloc_temp(s)
+            let lf = alloc_label(s)
+            let le = alloc_label(s)
+            let lt = lower_expr(s, i64_get(p, 32))
+            if lt < 0 { return -1 }
+            if !ir_emit(s, 22, lf, lt, 0) { return -1 }
+            let rt = lower_expr(s, i64_get(p, 40))
+            if rt < 0 { return -1 }
+            if !ir_emit(s, 24, t, rt, 0) { return -1 }
+            if !ir_emit(s, 21, le, 0, 0) { return -1 }
+            if !ir_emit(s, 20, lf, 0, 0) { return -1 }
+            if !ir_emit(s, 13, t, 12, 0) { return -1 }
+            if !ir_emit(s, 20, le, 0, 0) { return -1 }
+            return t
+        }
+        if op == 13 {
+            let t = alloc_temp(s)
+            let ltrue = alloc_label(s)
+            let le = alloc_label(s)
+            let lt = lower_expr(s, i64_get(p, 32))
+            if lt < 0 { return -1 }
+            if !ir_emit(s, 23, ltrue, lt, 0) { return -1 }
+            let rt = lower_expr(s, i64_get(p, 40))
+            if rt < 0 { return -1 }
+            if !ir_emit(s, 24, t, rt, 0) { return -1 }
+            if !ir_emit(s, 21, le, 0, 0) { return -1 }
+            if !ir_emit(s, 20, ltrue, 0, 0) { return -1 }
+            if !ir_emit(s, 13, t, 12, 1) { return -1 }
+            if !ir_emit(s, 20, le, 0, 0) { return -1 }
+            return t
+        }
+        let lt = lower_expr(s, i64_get(p, 32))
+        if lt < 0 { return -1 }
+        let rt = lower_expr(s, i64_get(p, 40))
+        if rt < 0 { return -1 }
+        let t = alloc_temp(s)
+        let meta = __bit_or(__bit_shl(op, 32), i64_get(p, 56))
+        let ops = __bit_or(__bit_shl(lt, 32), rt)
+        if !ir_emit(s, 17, t, meta, ops) { return -1 }
+        return t
+    }
+    if k == 21 {
+        let astart = i64_get(p, 40)
+        let argc = i64_get(p, 48)
+        let packed = i64_get(p, 56)
+        let fid = __bit_and(packed, 65535)
+        let rty = __bit_and(__bit_shr(packed, 16), 65535)
+        let local_args = __mem_alloc(128)
+        mut i: i64 = 0
+        while i < argc {
+            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+            let at = lower_expr(s, aex)
+            if at < 0 { return -1 }
+            i64_set(local_args, __bit_shl(i, 3), at)
+            i = i + 1
+        }
+        let ir_as = gget(s, 256)
+        if ir_as + argc > 131072 {
+            diag_err(s, "E013", "IR arg buffer exceeded")
+            return -1
+        }
+        i = 0
+        while i < argc {
+            i64_set(gget(s, 248), __bit_shl(ir_as + i, 3), i64_get(local_args, __bit_shl(i, 3)))
+            i = i + 1
+        }
+        gset(s, 256, ir_as + argc)
+        mut rt_tmp: i64 = -1
+        if rty != 1 { rt_tmp = alloc_temp(s) }
+        let meta = __bit_or(__bit_shl(fid, 32), argc)
+        let meta2 = __bit_or(__bit_shl(rty, 32), ir_as)
+        if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+        return rt_tmp
+    }
+    return -1
+}
+
+fn lower_store_expr(s: i64, lid: i64, ty: i64, ex: i64) -> bool {
+    let p = ast_at(s, ex)
+    let k = i64_get(p, 0)
+    if k == 5 {
+        let slot = gget(s, 272)
+        gset(s, 272, slot + 1)
+        if !ir_emit(s, 2, slot, i64_get(p, 32), i64_get(p, 24)) { return false }
+        return ir_emit(s, 9, lid, slot, 0)
+    }
+    if k == 6 {
+        mut val = i64_get(p, 32)
+        if i64_get(p, 24) != 0 { val = w64_neg(val) }
+        return ir_emit(s, 8, ty, lid, val)
+    }
+    if k == 7 || k == 8 {
+        return ir_emit(s, 8, ty, lid, i64_get(p, 24))
+    }
+    if k == 9 {
+        let sp = sym_at(s, i64_get(p, 40))
+        return ir_emit(s, 10, __bit_or(__bit_shl(ty, 8), i64_get(sp, 16)), lid, i64_get(sp, 48))
+    }
+    let t = lower_expr(s, ex)
+    if t < 0 { return false }
+    return ir_emit(s, 15, ty, lid, t)
+}
+
+fn lower_if(s: i64, idx: i64) -> bool {
+    let p = ast_at(s, idx)
+    let ct = lower_expr(s, i64_get(p, 24))
+    if ct < 0 { return false }
+    let en = i64_get(p, 40)
+    if en >= 0 {
+        let le = alloc_label(s)
+        let lend = alloc_label(s)
+        if !ir_emit(s, 22, le, ct, 0) { return false }
+        if !lower_block(s, i64_get(p, 32)) { return false }
+        if !ir_emit(s, 21, lend, 0, 0) { return false }
+        if !ir_emit(s, 20, le, 0, 0) { return false }
+        if i64_get(ast_at(s, en), 0) == 14 {
+            if !lower_if(s, en) { return false }
+        } else if !lower_block(s, en) {
+            return false
+        }
+        return ir_emit(s, 20, lend, 0, 0)
+    }
+    let lend = alloc_label(s)
+    if !ir_emit(s, 22, lend, ct, 0) { return false }
+    if !lower_block(s, i64_get(p, 32)) { return false }
+    return ir_emit(s, 20, lend, 0, 0)
+}
+
+fn lower_block(s: i64, blk: i64) -> bool {
+    let bp = ast_at(s, blk)
+    let cnt = i64_get(bp, 24)
+    let st = i64_get(bp, 32)
+    let sl = gget(s, 72)
+    mut i: i64 = 0
+    while i < cnt {
+        let idx = i64_get(sl, __bit_shl(st + i, 3))
+        let p = ast_at(s, idx)
+        let k = i64_get(p, 0)
+        if k == 3 {
+            let sp = sym_at(s, i64_get(p, 40))
+            let lid = i64_get(sp, 48)
+            let ty = i64_get(sp, 16)
+            if !ir_emit(s, 7, lid, ty, 0) { return false }
+            if !lower_store_expr(s, lid, ty, i64_get(p, 56)) { return false }
+        } else if k == 4 {
+            let sp = sym_at(s, i64_get(p, 40))
+            if !lower_store_expr(s, i64_get(sp, 48), i64_get(sp, 16), i64_get(p, 48)) { return false }
+        } else if k == 2 {
+            let ty = i64_get(p, 48)
+            let aex = i64_get(p, 40)
+            let ap = ast_at(s, aex)
+            let ak = i64_get(ap, 0)
+            if ak == 5 {
+                let slot = gget(s, 272)
+                gset(s, 272, slot + 1)
+                if !ir_emit(s, 2, slot, i64_get(ap, 32), i64_get(ap, 24)) { return false }
+                if !ir_emit(s, 3, 0, slot, 0) { return false }
+            } else if ak == 6 {
+                mut val = i64_get(ap, 32)
+                if i64_get(ap, 24) != 0 { val = w64_neg(val) }
+                if !ir_emit(s, 12, ty, val, 0) { return false }
+            } else if ak == 7 || ak == 8 {
+                if !ir_emit(s, 12, ty, i64_get(ap, 24), 0) { return false }
+            } else if ak == 9 {
+                let sp = sym_at(s, i64_get(ap, 40))
+                if !ir_emit(s, 11, ty, i64_get(sp, 48), 0) { return false }
+            } else {
+                let t = lower_expr(s, aex)
+                if t < 0 { return false }
+                if !ir_emit(s, 16, ty, t, 0) { return false }
+            }
+        } else if k == 23 {
+            lower_expr(s, i64_get(p, 24))
+            if gget(s, 464) != 0 { return false }
+        } else if k == 22 {
+            let ex = i64_get(p, 24)
+            if ex < 0 {
+                if !ir_emit(s, 4, 0, 0, 0) { return false }
+            } else {
+                let t = lower_expr(s, ex)
+                if t < 0 { return false }
+                if !ir_emit(s, 27, gget(s, 480), t, 0) { return false }
+            }
+        } else if k == 14 {
+            if !lower_if(s, idx) { return false }
+        } else if k == 15 {
+            let lc = alloc_label(s)
+            let le = alloc_label(s)
+            if !ir_emit(s, 20, lc, 0, 0) { return false }
+            let ct = lower_expr(s, i64_get(p, 24))
+            if ct < 0 { return false }
+            if !ir_emit(s, 22, le, ct, 0) { return false }
+            let ld = gget(s, 208)
+            i64_set(gget(s, 216), __bit_shl(ld, 3), le)
+            i64_set(gget(s, 224), __bit_shl(ld, 3), lc)
+            gset(s, 208, ld + 1)
+            let ok = lower_block(s, i64_get(p, 32))
+            gset(s, 208, ld)
+            if !ok { return false }
+            if !ir_emit(s, 21, lc, 0, 0) { return false }
+            if !ir_emit(s, 20, le, 0, 0) { return false }
+        } else if k == 16 {
+            let lt = alloc_label(s)
+            let le = alloc_label(s)
+            if !ir_emit(s, 20, lt, 0, 0) { return false }
+            let ld = gget(s, 208)
+            i64_set(gget(s, 216), __bit_shl(ld, 3), le)
+            i64_set(gget(s, 224), __bit_shl(ld, 3), lt)
+            gset(s, 208, ld + 1)
+            let ok = lower_block(s, i64_get(p, 32))
+            gset(s, 208, ld)
+            if !ok { return false }
+            if !ir_emit(s, 21, lt, 0, 0) { return false }
+            if !ir_emit(s, 20, le, 0, 0) { return false }
+        } else if k == 17 {
+            let mp = ast_at(s, i64_get(p, 48))
+            let lid = i64_get(sym_at(s, i64_get(mp, 48)), 48)
+            let ety = i64_get(mp, 56)
+            let incl = i64_get(mp, 24)
+            if !ir_emit(s, 7, lid, ety, 0) { return false }
+            if !lower_store_expr(s, lid, ety, i64_get(mp, 32)) { return false }
+            let end_t = lower_expr(s, i64_get(mp, 40))
+            if end_t < 0 { return false }
+            let lcond = alloc_label(s)
+            let lcont = alloc_label(s)
+            let lend = alloc_label(s)
+            if !ir_emit(s, 20, lcond, 0, 0) { return false }
+            let tc = alloc_temp(s)
+            if !ir_emit(s, 14, tc, lid, ety) { return false }
+            let tcmp = alloc_temp(s)
+            mut cop: i64 = 8
+            if incl != 0 { cop = 9 }
+            if !ir_emit(s, 17, tcmp, __bit_or(__bit_shl(cop, 32), ety), __bit_or(__bit_shl(tc, 32), end_t)) { return false }
+            if !ir_emit(s, 22, lend, tcmp, 0) { return false }
+            let ld = gget(s, 208)
+            i64_set(gget(s, 216), __bit_shl(ld, 3), lend)
+            i64_set(gget(s, 224), __bit_shl(ld, 3), lcont)
+            gset(s, 208, ld + 1)
+            let ok = lower_block(s, i64_get(p, 40))
+            gset(s, 208, ld)
+            if !ok { return false }
+            if !ir_emit(s, 20, lcont, 0, 0) { return false }
+            let tc2 = alloc_temp(s)
+            if !ir_emit(s, 14, tc2, lid, ety) { return false }
+            if incl != 0 {
+                let teq = alloc_temp(s)
+                if !ir_emit(s, 17, teq, __bit_or(__bit_shl(6, 32), ety), __bit_or(__bit_shl(tc2, 32), end_t)) { return false }
+                if !ir_emit(s, 23, lend, teq, 0) { return false }
+            }
+            let t1 = alloc_temp(s)
+            if !ir_emit(s, 13, t1, ety, 1) { return false }
+            let tn = alloc_temp(s)
+            if !ir_emit(s, 17, tn, __bit_or(__bit_shl(1, 32), ety), __bit_or(__bit_shl(tc2, 32), t1)) { return false }
+            if !ir_emit(s, 15, ety, lid, tn) { return false }
+            if !ir_emit(s, 21, lcond, 0, 0) { return false }
+            if !ir_emit(s, 20, lend, 0, 0) { return false }
+        } else if k == 19 {
+            let ld = gget(s, 208) - 1
+            if !ir_emit(s, 21, i64_get(gget(s, 216), __bit_shl(ld, 3)), 0, 0) { return false }
+        } else if k == 20 {
+            let ld = gget(s, 208) - 1
+            if !ir_emit(s, 21, i64_get(gget(s, 224), __bit_shl(ld, 3)), 0, 0) { return false }
+        } else if k == 13 {
+            if !lower_block(s, idx) { return false }
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn ir_lower(s: i64) -> bool {
+    gset(s, 240, 0)
+    gset(s, 272, 0)
+    gset(s, 256, 0)
+    gset(s, 360, 0)
+    let fcnt = gget(s, 112)
+    mut i: i64 = 0
+    while i < fcnt {
+        let fp = fn_at(s, i)
+        gset(s, 472, i)
+        gset(s, 480, i64_get(fp, 32))
+        gset(s, 520, i64_get(fp, 72))
+        gset(s, 528, 0)
+        gset(s, 208, 0)
+        if !ir_emit(s, 1, i, i64_get(fp, 24), i64_get(fp, 32)) { return false }
+        let ps = i64_get(fp, 16)
+        let pc = i64_get(fp, 24)
+        mut p: i64 = 0
+        while p < pc {
+            let pp = param_at(s, ps + p)
+            let lid = i64_get(sym_at(s, i64_get(pp, 40)), 48)
+            if !ir_emit(s, 25, lid, p, i64_get(pp, 16)) { return false }
+            p = p + 1
+        }
+        if !lower_block(s, i64_get(fp, 48)) { return false }
+        if i64_get(fp, 32) == 1 {
+            if !ir_emit(s, 4, 0, 0, 0) { return false }
+        }
+        if !ir_emit(s, 5, i, 0, 0) { return false }
+        i64_set(fp, 80, gget(s, 528))
+        i = i + 1
+    }
+    return true
+}
+
+// ============================================================================
+// Optimizer (Pass 1: string pool dedup, Pass 2: safe constant folding)
+// ============================================================================
+fn opt_try_fold(op: i64, ty: i64, a: i64, b: i64, out_ptr: i64) -> bool {
+    if op == 6 {
+        if a == b { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 7 {
+        if a != b { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    let uns = ty_is_unsigned(ty) || ty == 13
+    if op == 8 {
+        mut r = false
+        if uns { r = u64_le(a, b) && a != b } else { r = a < b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 9 {
+        mut r = false
+        if uns { r = u64_le(a, b) } else { r = a <= b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 10 {
+        mut r = false
+        if uns { r = !u64_le(a, b) } else { r = a > b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 11 {
+        mut r = false
+        if uns { r = !u64_le(a, b) || a == b } else { r = a >= b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    // Fold +, -, * only when provably safe inside [-1000000000, 1000000000] & fits in target ty
+    if op == 1 || op == 2 || op == 3 {
+        if a < -1000000 || a > 1000000 || b < -1000000 || b > 1000000 { return false }
+        mut res: i64 = 0
+        if op == 1 { res = a + b }
+        else if op == 2 { res = a - b }
+        else { res = a * b }
+        if res < 0 {
+            if !int_fits(-res, 1, ty) { return false }
+        } else {
+            if !int_fits(res, 0, ty) { return false }
+        }
+        i64_set(out_ptr, 0, res)
+        return true
+    }
+    if (op == 4 || op == 5) && b != 0 {
+        if uns { return false }
+        if b == -1 && a == -9223372036854775808 { return false }
+        if b == -1 && (ty == 2 && a == -128 || ty == 3 && a == -32768 || ty == 4 && a == -2147483648) { return false }
+        if op == 4 { i64_set(out_ptr, 0, a / b) } else { i64_set(out_ptr, 0, a % b) }
+        return true
+    }
+    return false
+}
+
+fn opt_run(s: i64) -> bool {
+    gset(s, 288, 0)
+    gset(s, 304, 0)
+    gset(s, 312, 0)
+    gset(s, 320, 0)
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    let sraw = gget(s, 40)
+    let pool = gget(s, 280)
+    let pm = gget(s, 296)
+    let s2p = gget(s, 264)
+
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        if i64_get(p, 0) == 2 {
+            let slot = i64_get(p, 8)
+            let roff = i64_get(p, 16)
+            let rlen = i64_get(p, 24)
+            let pcnt = gget(s, 304)
+            mut found: i64 = -1
+            mut j: i64 = 0
+            while j < pcnt {
+                let mp = pm + __bit_shl(j, 5)
+                if i64_get(mp, 16) == rlen && mem_eq(pool + i64_get(mp, 0), sraw + roff, rlen) {
+                    found = j
+                    break
+                }
+                j = j + 1
+            }
+            if found >= 0 {
+                i64_set(s2p, __bit_shl(slot, 3), found)
+                i64_set(p, 0, 6)
+                i64_set(p, 32, 1)
+                gset(s, 312, gget(s, 312) + 1)
+            } else {
+                if pcnt >= 16384 {
+                    diag_err(s, "E013", "string pool metadata exceeded")
+                    return false
+                }
+                let plen = gget(s, 288)
+                if plen + rlen + 1 > 2097152 {
+                    diag_err(s, "E013", "string pool exceeded")
+                    return false
+                }
+                __mem_copy(pool + plen, sraw + roff, rlen)
+                u8_set(pool, plen + rlen, 10)
+                let mp = pm + __bit_shl(pcnt, 5)
+                i64_set(mp, 0, plen)
+                i64_set(mp, 8, rlen + 1)
+                i64_set(mp, 16, rlen)
+                i64_set(mp, 24, 0)
+                i64_set(s2p, __bit_shl(slot, 3), pcnt)
+                gset(s, 288, plen + rlen + 1)
+                gset(s, 304, pcnt + 1)
+            }
+        }
+        i = i + 1
+    }
+
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 3 || op == 9 {
+            let pid = i64_get(s2p, __bit_shl(i64_get(p, 16), 3))
+            i64_set(p, 16, pid)
+        }
+        i = i + 1
+    }
+
+    // Pass 2: Safe straight-line constant folding (track max cleared index for speed!)
+    let isc = gget(s, 328)
+    let cval = gget(s, 336)
+    let out_slot = gget(s, 408)
+    mem_zero(isc, 65536)
+    mut max_c: i64 = 0
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 20 || op == 1 || op == 26 || op == 25 {
+            if max_c > 0 { mem_zero(isc, max_c) }
+            max_c = 0
+        } else if op == 13 {
+            let d = i64_get(p, 8)
+            u8_set(isc, d, 1)
+            i64_set(cval, __bit_shl(d, 3), i64_get(p, 24))
+            if d + 1 > max_c { max_c = d + 1 }
+        } else if op == 17 {
+            let meta = i64_get(p, 16)
+            let bop = __bit_shr(meta, 32)
+            let oty = __bit_and(meta, 65535)
+            let ops = i64_get(p, 24)
+            let lt = __bit_shr(ops, 32)
+            let rt = __bit_and(ops, 4294967295)
+            if u8_get(isc, lt) != 0 && u8_get(isc, rt) != 0 {
+                let lv = i64_get(cval, __bit_shl(lt, 3))
+                let rv = i64_get(cval, __bit_shl(rt, 3))
+                if opt_try_fold(bop, oty, lv, rv, out_slot) {
+                    let fval = i64_get(out_slot, 0)
+                    mut rty = oty
+                    if bop >= 6 { rty = 12 }
+                    i64_set(p, 0, 13)
+                    i64_set(p, 16, rty)
+                    i64_set(p, 24, fval)
+                    i64_set(p, 32, 2)
+                    let d = i64_get(p, 8)
+                    u8_set(isc, d, 1)
+                    i64_set(cval, __bit_shl(d, 3), fval)
+                    if d + 1 > max_c { max_c = d + 1 }
+                    gset(s, 320, gget(s, 320) + 1)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn emit_ir(s: i64) {
+    put_str(0, "=== A-IR (post-opt) ===\n")
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 1 {
+            let fp = fn_at(s, i64_get(p, 8))
+            put_str(0, "  FN_BEGIN ")
+            put_bytes(0, gget(s, 0) + i64_get(fp, 0), i64_get(fp, 8))
+            put_nl(0)
+        } else if op == 26 {
+            put_str(0, "  CALL ")
+            if i64_get(p, 8) >= 0 {
+                put_str(0, "t")
+                put_u64(s, 0, i64_get(p, 8))
+                put_str(0, " = ")
+            }
+            let tag = __bit_shr(i64_get(p, 16), 32)
+            if __bit_and(tag, 32768) != 0 {
+                put_str(0, "__intr#")
+                put_u64(s, 0, __bit_and(tag, 32767))
+            } else {
+                let fp = fn_at(s, tag)
+                put_bytes(0, gget(s, 0) + i64_get(fp, 0), i64_get(fp, 8))
+            }
+            put_str(0, "(argc=")
+            put_u64(s, 0, __bit_and(i64_get(p, 16), 65535))
+            put_str(0, ")\n")
+        } else if op == 27 {
+            put_str(0, "  RET_VAL t")
+            put_u64(s, 0, i64_get(p, 16))
+            put_str(0, ": ")
+            put_str(0, ty_name(i64_get(p, 8)))
+            put_nl(0)
+        } else if op == 6 {
+            put_str(0, "  NOP (deduped)\n")
+        } else if op == 5 {
+            put_str(0, "  FN_END\n")
+        } else {
+            put_str(0, "  OP#")
+            put_u64(s, 0, op)
+            put_nl(0)
+        }
+        i = i + 1
+    }
+    put_str(0, "  [pool unique=")
+    put_u64(s, 0, gget(s, 304))
+    put_str(0, " deduped=")
+    put_u64(s, 0, gget(s, 312))
+    put_str(0, " folded=")
+    put_u64(s, 0, gget(s, 320))
+    put_str(0, "]\n")
+}
+
+// ============================================================================
+// Direct x86-64 Machine-Code Generator (Win64 RBP-framed ABI)
+// Zero LLVM. Zero CRT. Zero external assembler.
+// ============================================================================
+fn eb(s: i64, b: i64) {
+    let clen = gget(s, 400)
+    if clen >= 4194304 {
+        diag_err(s, "E013", "code buffer exceeded")
+        return
+    }
+    u8_set(gget(s, 392), clen, b)
+    gset(s, 400, clen + 1)
+}
+
+fn ed(s: i64, v: i64) {
+    let clen = gget(s, 400)
+    if clen + 4 > 4194304 {
+        diag_err(s, "E013", "code buffer exceeded")
+        return
+    }
+    u32_set(gget(s, 392), clen, v)
+    gset(s, 400, clen + 4)
+}
+
+fn eq(s: i64, v: i64) {
+    let clen = gget(s, 400)
+    if clen + 8 > 4194304 {
+        diag_err(s, "E013", "code buffer exceeded")
+        return
+    }
+    i64_set(gget(s, 392), clen, v)
+    gset(s, 400, clen + 8)
+}
+
+fn ebytes(s: i64, p: i64, n: i64) {
+    let clen = gget(s, 400)
+    if clen + n > 4194304 {
+        diag_err(s, "E013", "code buffer exceeded")
+        return
+    }
+    __mem_copy(gget(s, 392) + clen, p, n)
+    gset(s, 400, clen + n)
+}
+
+fn ehex(s: i64, hx: str) -> i64 {
+    let base = gget(s, 400)
+    let p = __str_ptr(hx)
+    let n = __str_len(hx)
+    mut i: i64 = 0
+    while i + 1 < n {
+        let hi = hex_val(u8_get(p, i))
+        let lo = hex_val(u8_get(p, i + 1))
+        eb(s, __bit_or(__bit_shl(hi, 4), lo))
+        i = i + 2
+    }
+    return base
+}
+
+fn add_fix(s: i64, off: i64, nxt: i64, kind: i64, idx: i64) {
+    let cnt = gget(s, 384)
+    if cnt >= 131072 {
+        diag_err(s, "E013", "fixup buffer exceeded")
+        return
+    }
+    let p = gget(s, 376) + __bit_shl(cnt, 5)
+    i64_set(p, 0, off)
+    i64_set(p, 8, nxt)
+    i64_set(p, 16, kind)
+    i64_set(p, 24, idx)
+    gset(s, 384, cnt + 1)
+}
+
+fn erip(s: i64, kind: i64, idx: i64) {
+    let off = gget(s, 400)
+    ed(s, 0)
+    add_fix(s, off, off + 4, kind, idx)
+}
+
+fn ejcc(s: i64, cc: i64, kind: i64, idx: i64) {
+    eb(s, 15)
+    eb(s, cc)
+    erip(s, kind, idx)
+}
+
+fn ejmp(s: i64, kind: i64, idx: i64) {
+    eb(s, 233)
+    erip(s, kind, idx)
+}
+
+fn ecall(s: i64, kind: i64, idx: i64) {
+    eb(s, 232)
+    erip(s, kind, idx)
+}
+
+fn erbp(s: i64, rex: i64, opc: i64, reg: i64, d: i64) {
+    eb(s, rex)
+    eb(s, opc)
+    if d <= 128 {
+        eb(s, __bit_or(__bit_or(64, __bit_shl(reg, 3)), 5))
+        eb(s, w64_neg(d))
+    } else {
+        eb(s, __bit_or(__bit_or(128, __bit_shl(reg, 3)), 5))
+        ed(s, w64_neg(d))
+    }
+}
+
+fn load_rax(s: i64, d: i64) { erbp(s, 72, 139, 0, d) }
+fn load_rcx(s: i64, d: i64) { erbp(s, 72, 139, 1, d) }
+fn load_rdx(s: i64, d: i64) { erbp(s, 72, 139, 2, d) }
+fn load_r8(s: i64, d: i64)  { erbp(s, 76, 139, 0, d) }
+fn load_r9(s: i64, d: i64)  { erbp(s, 76, 139, 1, d) }
+fn lea_rax(s: i64, d: i64)  { erbp(s, 72, 141, 0, d) }
+fn lea_rcx(s: i64, d: i64)  { erbp(s, 72, 141, 1, d) }
+fn lea_rdx(s: i64, d: i64)  { erbp(s, 72, 141, 2, d) }
+fn lea_r8(s: i64, d: i64)   { erbp(s, 76, 141, 0, d) }
+fn lea_r9(s: i64, d: i64)   { erbp(s, 76, 141, 1, d) }
+fn store_rax(s: i64, d: i64) { erbp(s, 72, 137, 0, d) }
+fn store_rdx(s: i64, d: i64) { erbp(s, 72, 137, 2, d) }
+fn store_r10(s: i64, d: i64) { erbp(s, 76, 137, 2, d) }
+fn store_r11(s: i64, d: i64) { erbp(s, 76, 137, 3, d) }
+
+fn load_rax_rbp_pos(s: i64, d: i64) {
+    eb(s, 72)
+    eb(s, 139)
+    if d <= 127 { eb(s, 69); eb(s, d) }
+    else { eb(s, 133); ed(s, d) }
+}
+
+fn store_rsp_pos_rax(s: i64, d: i64) {
+    eb(s, 72)
+    eb(s, 137)
+    if d <= 127 { eb(s, 68); eb(s, 36); eb(s, d) }
+    else { eb(s, 132); eb(s, 36); ed(s, d) }
+}
+
+fn loc_off(s: i64, id: i64) -> i64 {
+    return i64_get(gget(s, 344) + __bit_shl(id, 4), 0)
+}
+
+fn load_stdout_rcx(s: i64) {
+    ehex(s, "488B0D")
+    erip(s, 15, 0)
+}
+
+fn emit_print_tail_rbp(s: i64) {
+    ehex(s, "4C8D4DF848C744242000000000FF15")
+    erip(s, 2, 0)
+}
+
+fn emit_epilogue(s: i64) {
+    ehex(s, "4889EC5DC3")
+}
+
+fn emit_ext_rax(s: i64, ty: i64) {
+    if ty == 2 { ehex(s, "480FBEC0") }
+    else if ty == 3 { ehex(s, "480FBFC0") }
+    else if ty == 4 { ehex(s, "4863C0") }
+    else if ty == 7 { ehex(s, "480FB6C0") }
+    else if ty == 8 { ehex(s, "480FB7C0") }
+    else if ty == 9 { ehex(s, "89C0") }
+    else if ty == 12 { ehex(s, "4885C00F95C00FB6C0") }
+}
+
+fn emit_int_min_chk(s: i64, ty: i64) {
+    eb(s, 72)
+    eb(s, 186)
+    if ty == 2 { eq(s, -128) }
+    else if ty == 3 { eq(s, -32768) }
+    else if ty == 4 { eq(s, -2147483648) }
+    else { eq(s, -9223372036854775808) }
+    ehex(s, "4839D0")
+    ejcc(s, 132, 9, 0)
+}
+
+fn mark_rt(s: i64, ty: i64) {
+    if ty == 14 { return }
+    if ty == 12 { gset(s, 552, 1) }
+    else if ty == 13 { gset(s, 560, 1) }
+    else if ty_is_unsigned(ty) { gset(s, 536, 1) }
+    else { gset(s, 544, 1) }
+}
+
+fn call_rt_ty(s: i64, ty: i64) {
+    if ty == 12 { ecall(s, 7, 0) }
+    else if ty == 13 { ecall(s, 8, 0) }
+    else if ty_is_unsigned(ty) { ecall(s, 5, 0) }
+    else { ecall(s, 6, 0) }
+}
+
+fn append_pool_raw(s: i64, msg: str) -> i64 {
+    let plen = gget(s, 288)
+    let len = __str_len(msg)
+    __mem_copy(gget(s, 280) + plen, __str_ptr(msg), len)
+    u8_set(gget(s, 280), plen + len, 10)
+    gset(s, 288, plen + len + 1)
+    return plen
+}
+
+fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
+    let fp = fn_at(s, fid)
+    let total = i64_get(fp, 72) + i64_get(fp, 80)
+    let lm = gget(s, 344)
+    mem_zero(lm, __bit_shl(total, 4))
+
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    mut i = ir_start
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 5 { break }
+        if op == 7 && i64_get(p, 16) == 14 {
+            i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
+        } else if op == 25 && i64_get(p, 24) == 14 {
+            i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
+        } else if op == 9 {
+            i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
+        } else if op == 14 && i64_get(p, 24) == 14 {
+            i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
+        } else if op == 26 && i64_get(p, 8) >= 0 && __bit_shr(i64_get(p, 24), 32) == 14 {
+            i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
+        }
+        i = i + 1
+    }
+
+    mut cur: i64 = 16
+    i = 0
+    while i < total {
+        let mp = lm + __bit_shl(i, 4)
+        if i64_get(mp, 8) == 14 {
+            i64_set(mp, 0, cur + 8)
+            cur = cur + 16
+        } else {
+            i64_set(mp, 0, cur)
+            cur = cur + 8
+        }
+        i = i + 1
+    }
+
+    let loc_bytes = cur - 8
+    mut out_bytes: i64 = 40
+    let maxa = i64_get(fp, 88)
+    if maxa > 4 {
+        let need = 32 + (maxa - 4) * 8
+        if need > out_bytes { out_bytes = need }
+    }
+    mut fsz = align_up(loc_bytes + out_bytes, 16)
+    if fsz < 48 { fsz = 48 }
+    return fsz
+}
+
+fn emit_trap_stub(s: i64, fix_kind: i64) {
+    ehex(s, "4883EC30B9F4FFFFFFFF15")
+    erip(s, 1, 0)
+    ehex(s, "4889C1488D15")
+    erip(s, fix_kind, 0)
+    ehex(s, "41B8")
+    ed(s, 32)
+    ehex(s, "4C8D4C242848C744242000000000FF15")
+    erip(s, 2, 0)
+    ehex(s, "B965000000FF15")
+    erip(s, 3, 0)
+    eb(s, 204)
+}
+
+fn emit_intr_stubs(s: i64) {
+    let need = gget(s, 672)
+    let offs = gget(s, 680)
+    let code = gget(s, 392)
+    if gget(s, 592) != 0 {
+        let b = ehex(s, "5356574154415541564883EC28488D1D0000000048837B08000F85C300000048C7430801000000FF15000000004889C6488DBBA00000004D31E44D31ED0FB60680F8200F848D00000080F8090F848400000084C00F84840000004983FC100F837A0000004D89EE46896CA31831C90FB60684C00F844A00000080F8220F843600000085C90F851200000080F8200F843000000080F8090F84270000004981FDFF0F00000F831A0000004288042F49FFC548FFC6E9B6FFFFFF83F10148FFC6E9ABFFFFFF4C89E84C29F0428944A35849FFC4E967FFFFFF48FFC6E95FFFFFFF4C8963104883C428415E415D415C5F5E5BC3")
+        gset(s, 648, b)
+        add_fix(s, b + 16, b + 20, 17, 0)
+        add_fix(s, b + 41, b + 45, 19, 0)
+    }
+    mut id: i64 = 1
+    while id <= 22 {
+        if i64_get(need, __bit_shl(id, 3)) != 0 {
+            mut b: i64 = 0
+            if id == 1 {
+                b = ehex(s, "4883EC284889CA4831C941B80030000041B904000000FF15000000004883C428C3")
+                add_fix(s, b + 24, b + 28, 18, 0)
+            } else if id == 2 { b = ehex(s, "480FB60411C3") }
+            else if id == 3 { b = ehex(s, "44880411C3") }
+            else if id == 4 { b = ehex(s, "488B0411C3") }
+            else if id == 5 { b = ehex(s, "4C890411C3") }
+            else if id == 6 { b = ehex(s, "56574889CF4889D64C89C1F3A45F5EC3") }
+            else if id == 7 { b = ehex(s, "488B01C3") }
+            else if id == 8 { b = ehex(s, "488B4108C3") }
+            else if id == 9 { b = ehex(s, "4889C84821D0C3") }
+            else if id == 10 { b = ehex(s, "4889C84809D0C3") }
+            else if id == 11 { b = ehex(s, "4889C84831D0C3") }
+            else if id == 12 { b = ehex(s, "4889C84889D148D3E0C3") }
+            else if id == 13 { b = ehex(s, "4889C84889D148D3E8C3") }
+            else if id == 14 {
+                b = ehex(s, "4883EC28E800000000488D0500000000488B40104883C428C3")
+                u32_set(code, b + 5, gget(s, 648) - (b + 9))
+                add_fix(s, b + 12, b + 16, 17, 0)
+            } else if id == 15 {
+                b = ehex(s, "534883EC204889CBE800000000488D05000000004883FB000F8C13000000483B58100F83090000008B449858E90200000031C04883C4205BC3")
+                u32_set(code, b + 9, gget(s, 648) - (b + 13))
+                add_fix(s, b + 16, b + 20, 17, 0)
+            } else if id == 16 {
+                b = ehex(s, "535657415441554883EC204889CB4989D44D89C5E800000000488D05000000004883FB000F8C35000000483B58100F832B0000008B4C98584C39E90F86030000004C89E98B549818488DB0A00000004801D64C89E74889C8F3A4E90200000031C04883C420415D415C5F5E5BC3")
+                u32_set(code, b + 21, gget(s, 648) - (b + 25))
+                add_fix(s, b + 28, b + 32, 17, 0)
+            } else if id == 17 {
+                b = ehex(s, "5356574154415541564881EC580200004D89C44D89CD4881FAFF0100000F87C7000000488D7C24484889CE4889D1F3A4C60700488D4C2448BA0000008041B8010000004D31C948C74424200300000048C74424288000000048C744243000000000FF15000000004883F8FF0F84790000004889C34889D94831D2FF150000000083F8FF0F84580000004189C64D39EE0F874C0000004585F60F8432000000C7442438000000004889D94C89E24589F04C8D4C243848C744242000000000FF150000000085C00F8416000000448B7424384889D9FF15000000004489F0E9130000004889D9FF150000000048B8FFFFFFFFFFFFFFFF4881C458020000415E415D415C5F5E5BC3")
+                add_fix(s, b + 99, b + 103, 20, 0)
+                add_fix(s, b + 124, b + 128, 27, 0)
+                add_fix(s, b + 191, b + 195, 21, 0)
+                add_fix(s, b + 213, b + 217, 22, 0)
+                add_fix(s, b + 230, b + 234, 22, 0)
+            } else if id == 18 {
+                b = ehex(s, "5356574154415541564881EC580200004D89C44D89CD4881FAFF0100000F87B0000000488D7C24484889CE4889D1F3A4C60700488D4C2448BA000000404531C04D31C948C74424200200000048C74424288000000048C744243000000000FF15000000004883F8FF0F84650000004889C341BE000000004585ED0F8442000000C7442438000000004889D94C89E24589E84C8D4C243848C744242000000000FF150000000085C00F840B00000044396C24380F840A00000049BEFFFFFFFFFFFFFFFF4889D9FF15000000004C89F0E90A00000048B8FFFFFFFFFFFFFFFF4881C458020000415E415D415C5F5E5BC3")
+                add_fix(s, b + 96, b + 100, 20, 0)
+                add_fix(s, b + 161, b + 165, 2, 0)
+                add_fix(s, b + 199, b + 203, 22, 0)
+            } else if id == 19 {
+                b = ehex(s, "56574881EC380200004881FAFF0100000F872A000000488D7C24284889CE4889D1F3A4C60700488D4C2428FF150000000085C00F840700000031C0E90A00000048B8FFFFFFFFFFFFFFFF4881C4380200005F5EC3")
+                add_fix(s, b + 45, b + 49, 23, 0)
+            } else if id == 20 {
+                b = ehex(s, "5341544883EC384889D34D89C4B8F5FFFFFF4885C90F8405000000B8F4FFFFFF89C1FF15000000004889C14889DA4D89E04C8D4C242848C744242000000000FF15000000004883C438415C5BC3")
+                add_fix(s, b + 36, b + 40, 1, 0)
+                add_fix(s, b + 65, b + 69, 2, 0)
+            } else if id == 21 {
+                b = ehex(s, "5657534881ECE00200004881FAFF0100000F87DF000000488DBC24D80000004889CE4889D1F3A4C60700488D7C245031C0B980000000F3AAC7442450680000004831C9488D9424D80000004D31C04D31C948C74424200100000048C74424280000000048C74424300000000048C744243800000000488D4424504889442440488D8424B80000004889442448FF150000000085C00F845C000000488B8C24B8000000BAFFFFFFFFFF1500000000C78424D000000001000000488B8C24B8000000488D9424D0000000FF1500000000488B8C24C0000000FF1500000000488B8C24B8000000FF15000000008B8424D0000000E90A00000048B8FFFFFFFFFFFFFFFF4881C4E00200005B5F5EC3")
+                add_fix(s, b + 142, b + 146, 24, 0)
+                add_fix(s, b + 169, b + 173, 25, 0)
+                add_fix(s, b + 202, b + 206, 26, 0)
+                add_fix(s, b + 216, b + 220, 22, 0)
+                add_fix(s, b + 230, b + 234, 22, 0)
+            } else if id == 22 {
+                b = ehex(s, "4883EC28FF1500000000CC")
+                add_fix(s, b + 6, b + 10, 3, 0)
+            }
+            i64_set(offs, __bit_shl(id, 3), b)
+        }
+        id = id + 1
+    }
+}
+
+fn codegen_x64(s: i64) -> bool {
+    gset(s, 400, 0)
+    gset(s, 384, 0)
+    gset(s, 536, 0)
+    gset(s, 544, 0)
+    gset(s, 552, 0)
+    gset(s, 560, 0)
+    gset(s, 568, 0)
+    gset(s, 576, 0)
+    gset(s, 584, 0)
+    gset(s, 592, 0)
+    mem_zero(gget(s, 672), 256)
+
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    mut has_print = false
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 3 { has_print = true }
+        else if op == 11 || op == 12 || op == 16 {
+            has_print = true
+            mark_rt(s, i64_get(p, 8))
+        } else if op == 17 {
+            let bop = __bit_shr(i64_get(p, 16), 32)
+            let oty = __bit_and(i64_get(p, 16), 65535)
+            if bop == 1 || bop == 2 || bop == 3 { gset(s, 568, 1) }
+            else if bop == 4 || bop == 5 {
+                gset(s, 576, 1)
+                if !ty_is_unsigned(oty) { gset(s, 568, 1) }
+            }
+        } else if op == 18 && __bit_shr(i64_get(p, 16), 32) == 1 {
+            gset(s, 568, 1)
+        } else if op == 26 {
+            let fid = __bit_shr(i64_get(p, 16), 32)
+            if __bit_and(fid, 32768) != 0 {
+                let iid = __bit_and(fid, 32767)
+                i64_set(gget(s, 672), __bit_shl(iid, 3), 1)
+                if intr_is_sys(iid) { gset(s, 584, 1) }
+                if intr_is_arg(iid) { gset(s, 592, 1) }
+            }
+        }
+        i = i + 1
+    }
+
+    // _start stub at PE_TEXT_RVA + 0
+    ehex(s, "4883EC28")
+    if has_print {
+        ehex(s, "B9F5FFFFFFFF15")
+        erip(s, 1, 0)
+        ehex(s, "488905")
+        erip(s, 15, 0)
+    }
+    ecall(s, 14, gget(s, 504))
+    ehex(s, "31C9FF15")
+    erip(s, 3, 0)
+    eb(s, 204)
+
+    // Emit each function
+    let ir_args = gget(s, 248)
+    let pm = gget(s, 296)
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 1 {
+            let fid = i64_get(p, 8)
+            i64_set(gget(s, 368), __bit_shl(fid, 3), gget(s, 400))
+            let fsz = setup_fn_frame(s, fid, i)
+            ehex(s, "554889E5")
+            if fsz <= 127 {
+                eb(s, 72); eb(s, 131); eb(s, 236); eb(s, fsz)
+            } else {
+                eb(s, 72); eb(s, 129); eb(s, 236); ed(s, fsz)
+            }
+        } else if op == 25 {
+            let pidx = i64_get(p, 16)
+            let pty = i64_get(p, 24)
+            let doff = loc_off(s, i64_get(p, 8))
+            if pidx == 0 { ehex(s, "4889C8") }
+            else if pidx == 1 { ehex(s, "4889D0") }
+            else if pidx == 2 { ehex(s, "4C89C0") }
+            else if pidx == 3 { ehex(s, "4C89C8") }
+            else { load_rax_rbp_pos(s, 48 + (pidx - 4) * 8) }
+            if pty == 14 {
+                ehex(s, "4C8B104C8B5808")
+                store_r10(s, doff)
+                store_r11(s, doff - 8)
+            } else {
+                store_rax(s, doff)
+            }
+        } else if op == 26 {
+            let dst = i64_get(p, 8)
+            let meta = i64_get(p, 16)
+            let tag = __bit_shr(meta, 32)
+            let argc = __bit_and(meta, 65535)
+            let meta2 = i64_get(p, 24)
+            let rty = __bit_shr(meta2, 32)
+            let ir_as = __bit_and(meta2, 4294967295)
+            let is_intr = __bit_and(tag, 32768) != 0
+            let fid = __bit_and(tag, 32767)
+
+            if !is_intr {
+                let fp = fn_at(s, fid)
+                let ps = i64_get(fp, 16)
+                mut a: i64 = 4
+                while a < argc {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as + a, 3)))
+                    let pty = i64_get(param_at(s, ps + a), 16)
+                    if pty == 14 { lea_rax(s, aoff) } else { load_rax(s, aoff) }
+                    store_rsp_pos_rax(s, 32 + (a - 4) * 8)
+                    a = a + 1
+                }
+                a = 0
+                while a < argc && a < 4 {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as + a, 3)))
+                    let pty = i64_get(param_at(s, ps + a), 16)
+                    if pty == 14 {
+                        if a == 0 { lea_rcx(s, aoff) }
+                        else if a == 1 { lea_rdx(s, aoff) }
+                        else if a == 2 { lea_r8(s, aoff) }
+                        else { lea_r9(s, aoff) }
+                    } else {
+                        if a == 0 { load_rcx(s, aoff) }
+                        else if a == 1 { load_rdx(s, aoff) }
+                        else if a == 2 { load_r8(s, aoff) }
+                        else { load_r9(s, aoff) }
+                    }
+                    a = a + 1
+                }
+                ecall(s, 14, fid)
+            } else {
+                mut a: i64 = 0
+                while a < argc {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as + a, 3)))
+                    let pty = intr_param_ty(fid, a)
+                    if pty == 14 {
+                        if a == 0 { lea_rcx(s, aoff) }
+                        else if a == 1 { lea_rdx(s, aoff) }
+                        else if a == 2 { lea_r8(s, aoff) }
+                        else { lea_r9(s, aoff) }
+                    } else {
+                        if a == 0 { load_rcx(s, aoff) }
+                        else if a == 1 { load_rdx(s, aoff) }
+                        else if a == 2 { load_r8(s, aoff) }
+                        else { load_r9(s, aoff) }
+                    }
+                    a = a + 1
+                }
+                ecall(s, 16, fid)
+            }
+            if dst >= 0 {
+                let doff = loc_off(s, dst)
+                store_rax(s, doff)
+                if rty == 14 { store_rdx(s, doff - 8) }
+            }
+        } else if op == 27 {
+            let ty = i64_get(p, 8)
+            let soff = loc_off(s, i64_get(p, 16))
+            load_rax(s, soff)
+            if ty == 14 { load_rdx(s, soff - 8) }
+            emit_epilogue(s)
+        } else if op == 4 {
+            emit_epilogue(s)
+        } else if op == 3 {
+            let pid = i64_get(p, 16)
+            load_stdout_rcx(s)
+            ehex(s, "488D15")
+            erip(s, 4, pid)
+            ehex(s, "41B8")
+            ed(s, i64_get(pm + __bit_shl(pid, 5), 8))
+            emit_print_tail_rbp(s)
+        } else if op == 8 {
+            eb(s, 72); eb(s, 184); eq(s, i64_get(p, 24))
+            store_rax(s, loc_off(s, i64_get(p, 16)))
+        } else if op == 9 {
+            let pid = i64_get(p, 16)
+            let doff = loc_off(s, i64_get(p, 8))
+            ehex(s, "488D05")
+            erip(s, 4, pid)
+            store_rax(s, doff)
+            eb(s, 72); eb(s, 184); eq(s, i64_get(pm + __bit_shl(pid, 5), 16))
+            store_rax(s, doff - 8)
+        } else if op == 10 {
+            let ty = __bit_and(__bit_shr(i64_get(p, 8), 8), 255)
+            let soff = loc_off(s, i64_get(p, 24))
+            let doff = loc_off(s, i64_get(p, 16))
+            load_rax(s, soff)
+            store_rax(s, doff)
+            if ty == 14 {
+                load_rax(s, soff - 8)
+                store_rax(s, doff - 8)
+            }
+        } else if op == 11 || op == 16 {
+            let ty = i64_get(p, 8)
+            let loff = loc_off(s, i64_get(p, 16))
+            if ty == 14 {
+                load_stdout_rcx(s)
+                load_rdx(s, loff)
+                load_r8(s, loff - 8)
+                emit_print_tail_rbp(s)
+                load_stdout_rcx(s)
+                ehex(s, "C645FC0A488D55FC41B801000000")
+                emit_print_tail_rbp(s)
+            } else {
+                load_stdout_rcx(s)
+                load_rdx(s, loff)
+                call_rt_ty(s, ty)
+            }
+        } else if op == 12 {
+            load_stdout_rcx(s)
+            eb(s, 72); eb(s, 186); eq(s, i64_get(p, 16))
+            call_rt_ty(s, i64_get(p, 8))
+        } else if op == 13 {
+            eb(s, 72); eb(s, 184); eq(s, i64_get(p, 24))
+            store_rax(s, loc_off(s, i64_get(p, 8)))
+        } else if op == 14 {
+            let ty = i64_get(p, 24)
+            let soff = loc_off(s, i64_get(p, 16))
+            let doff = loc_off(s, i64_get(p, 8))
+            load_rax(s, soff)
+            store_rax(s, doff)
+            if ty == 14 {
+                load_rax(s, soff - 8)
+                store_rax(s, doff - 8)
+            }
+        } else if op == 15 {
+            let ty = i64_get(p, 8)
+            let soff = loc_off(s, i64_get(p, 24))
+            let doff = loc_off(s, i64_get(p, 16))
+            load_rax(s, soff)
+            store_rax(s, doff)
+            if ty == 14 {
+                load_rax(s, soff - 8)
+                store_rax(s, doff - 8)
+            }
+        } else if op == 24 {
+            load_rax(s, loc_off(s, i64_get(p, 16)))
+            store_rax(s, loc_off(s, i64_get(p, 8)))
+        } else if op == 17 {
+            let meta = i64_get(p, 16)
+            let bop = __bit_shr(meta, 32)
+            let ty = __bit_and(meta, 65535)
+            let ops = i64_get(p, 24)
+            load_rax(s, loc_off(s, __bit_shr(ops, 32)))
+            load_rcx(s, loc_off(s, __bit_and(ops, 4294967295)))
+            let uns = ty_is_unsigned(ty)
+            if bop == 1 {
+                if ty == 2 || ty == 7 { ehex(s, "00C8") }
+                else if ty == 3 || ty == 8 { ehex(s, "6601C8") }
+                else if ty == 4 || ty == 9 { ehex(s, "01C8") }
+                else { ehex(s, "4801C8") }
+                if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) }
+                emit_ext_rax(s, ty)
+            } else if bop == 2 {
+                if ty == 2 || ty == 7 { ehex(s, "28C8") }
+                else if ty == 3 || ty == 8 { ehex(s, "6629C8") }
+                else if ty == 4 || ty == 9 { ehex(s, "29C8") }
+                else { ehex(s, "4829C8") }
+                if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) }
+                emit_ext_rax(s, ty)
+            } else if bop == 3 {
+                if ty == 2 { ehex(s, "F6E9") }
+                else if ty == 3 { ehex(s, "660FAFC1") }
+                else if ty == 4 { ehex(s, "0FAFC1") }
+                else if ty == 7 { ehex(s, "F6E1") }
+                else if ty == 8 { ehex(s, "66F7E1") }
+                else if ty == 9 { ehex(s, "F7E1") }
+                else if uns { ehex(s, "48F7E1") }
+                else { ehex(s, "480FAFC1") }
+                ejcc(s, 128, 9, 0)
+                emit_ext_rax(s, ty)
+            } else if bop == 4 || bop == 5 {
+                ehex(s, "4885C9")
+                ejcc(s, 132, 10, 0)
+                if uns {
+                    ehex(s, "4831D248F7F1")
+                } else {
+                    ehex(s, "4883F9FF7513")
+                    emit_int_min_chk(s, ty)
+                    ehex(s, "489948F7F9")
+                }
+                if bop == 5 { ehex(s, "4889D0") }
+                emit_ext_rax(s, ty)
+            } else {
+                ehex(s, "4839C8")
+                eb(s, 15)
+                mut sc: i64 = 148
+                if bop == 7 { sc = 149 }
+                else if bop == 8 { if uns || ty == 13 { sc = 146 } else { sc = 156 } }
+                else if bop == 9 { if uns || ty == 13 { sc = 150 } else { sc = 158 } }
+                else if bop == 10 { if uns || ty == 13 { sc = 151 } else { sc = 159 } }
+                else if bop == 11 { if uns || ty == 13 { sc = 147 } else { sc = 157 } }
+                eb(s, sc)
+                ehex(s, "C00FB6C0")
+            }
+            store_rax(s, loc_off(s, i64_get(p, 8)))
+        } else if op == 18 {
+            let uop = __bit_shr(i64_get(p, 16), 32)
+            let ty = __bit_and(i64_get(p, 16), 65535)
+            load_rax(s, loc_off(s, i64_get(p, 24)))
+            if uop == 1 {
+                emit_int_min_chk(s, ty)
+                ehex(s, "48F7D8")
+                emit_ext_rax(s, ty)
+            } else {
+                ehex(s, "3401")
+            }
+            store_rax(s, loc_off(s, i64_get(p, 8)))
+        } else if op == 19 {
+            let dty = __bit_shr(i64_get(p, 16), 32)
+            load_rax(s, loc_off(s, i64_get(p, 24)))
+            emit_ext_rax(s, dty)
+            store_rax(s, loc_off(s, i64_get(p, 8)))
+        } else if op == 20 {
+            i64_set(gget(s, 352), __bit_shl(i64_get(p, 8), 3), gget(s, 400))
+        } else if op == 21 {
+            ejmp(s, 11, i64_get(p, 8))
+        } else if op == 22 {
+            load_rax(s, loc_off(s, i64_get(p, 16)))
+            ehex(s, "4885C0")
+            ejcc(s, 132, 11, i64_get(p, 8))
+        } else if op == 23 {
+            load_rax(s, loc_off(s, i64_get(p, 16)))
+            ehex(s, "4885C0")
+            ejcc(s, 133, 11, i64_get(p, 8))
+        }
+        i = i + 1
+    }
+
+    // On-demand runtime printers (exact verified byte sequences from Stage 1)
+    if gget(s, 536) != 0 {
+        let b = ehex(s, "4883EC5848894C24504C8D4C244E41C641010A4889D041BA0A0000004885C0750941C6013049FFC9EB144831D249F7F280C23041881149FFC94885C075EC498D51014C8D4424504929D0488B4C24504C8D4C242848C744242000000000FF15000000004883C458C3")
+        gset(s, 600, b)
+        add_fix(s, b + 95, b + 99, 2, 0)
+    }
+    if gget(s, 544) != 0 {
+        let b = ehex(s, "4883EC5848894C24504C8D4C244E41C641010A4531DB4889D04885C0790641B30148F7D841BA0A0000004885C0750941C6013049FFC9EB144831D249F7F280C23041881149FFC94885C075EC4584DB740741C6012D49FFC9498D51014C8D4424504929D0488B4C24504C8D4C242848C744242000000000FF15000000004883C458C3")
+        gset(s, 608, b)
+        add_fix(s, b + 121, b + 125, 2, 0)
+    }
+    if gget(s, 552) != 0 {
+        let b = ehex(s, "4883EC4885D27415C744243074727565C64424340A41B805000000EB15C744243066616C7366C7442434650A41B806000000488D5424304C8D4C242848C744242000000000FF15000000004883C448C3")
+        gset(s, 616, b)
+        add_fix(s, b + 71, b + 75, 2, 0)
+    }
+    if gget(s, 560) != 0 {
+        let b = ehex(s, "4883EC3888542430C64424310A488D54243041B8020000004C8D4C242848C744242000000000FF15000000004883C438C3")
+        gset(s, 624, b)
+        add_fix(s, b + 40, b + 44, 2, 0)
+    }
+    if gget(s, 568) != 0 {
+        gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow"))
+        gset(s, 632, gget(s, 400))
+        emit_trap_stub(s, 12)
+    }
+    if gget(s, 576) != 0 {
+        gset(s, 664, append_pool_raw(s, "runtime panic: division by zero"))
+        gset(s, 640, gget(s, 400))
+        emit_trap_stub(s, 13)
+    }
+    emit_intr_stubs(s)
+    return gget(s, 464) == 0
+}
+
+fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
+    let pm = gget(s, 296)
+    let pcnt = gget(s, 304)
+    mut i: i64 = 0
+    while i < pcnt {
+        let mp = pm + __bit_shl(i, 5)
+        i64_set(mp, 24, rdata_rva + i64_get(mp, 0))
+        i = i + 1
+    }
+    let iat_base = gget(s, 688)
+    let fb = gget(s, 376)
+    let fcnt = gget(s, 384)
+    let code = gget(s, 392)
+    i = 0
+    while i < fcnt {
+        let p = fb + __bit_shl(i, 5)
+        let off = i64_get(p, 0)
+        let nxt = i64_get(p, 8)
+        let kind = i64_get(p, 16)
+        let idx = i64_get(p, 24)
+        mut tgt: i64 = 0
+        if kind == 1 { tgt = idata_rva + iat_base }
+        else if kind == 2 { tgt = idata_rva + iat_base + 8 }
+        else if kind == 3 { tgt = idata_rva + iat_base + 16 }
+        else if kind == 18 { tgt = idata_rva + 152 + 24 }
+        else if kind == 19 { tgt = idata_rva + 152 + 32 }
+        else if kind == 20 { tgt = idata_rva + 152 + 40 }
+        else if kind == 21 { tgt = idata_rva + 152 + 48 }
+        else if kind == 22 { tgt = idata_rva + 152 + 56 }
+        else if kind == 23 { tgt = idata_rva + 152 + 64 }
+        else if kind == 24 { tgt = idata_rva + 152 + 72 }
+        else if kind == 25 { tgt = idata_rva + 152 + 80 }
+        else if kind == 26 { tgt = idata_rva + 152 + 88 }
+        else if kind == 27 { tgt = idata_rva + 152 + 96 }
+        else if kind == 4 { tgt = i64_get(pm + __bit_shl(idx, 5), 24) }
+        else if kind == 5 { tgt = 4096 + gget(s, 600) }
+        else if kind == 6 { tgt = 4096 + gget(s, 608) }
+        else if kind == 7 { tgt = 4096 + gget(s, 616) }
+        else if kind == 8 { tgt = 4096 + gget(s, 624) }
+        else if kind == 9 { tgt = 4096 + gget(s, 632) }
+        else if kind == 10 { tgt = 4096 + gget(s, 640) }
+        else if kind == 11 { tgt = 4096 + i64_get(gget(s, 352), __bit_shl(idx, 3)) }
+        else if kind == 12 { tgt = rdata_rva + gget(s, 656) }
+        else if kind == 13 { tgt = rdata_rva + gget(s, 664) }
+        else if kind == 14 { tgt = 4096 + i64_get(gget(s, 368), __bit_shl(idx, 3)) }
+        else if kind == 15 || kind == 17 { tgt = bss_rva }
+        else if kind == 16 { tgt = 4096 + i64_get(gget(s, 680), __bit_shl(idx, 3)) }
+        u32_set(code, off, w64_sub(tgt, 4096 + nxt))
+        i = i + 1
+    }
+}
+
+// ============================================================================
+// 4-Section Windows PE32+ Emitter (.text, .rdata, .idata, .bss)
+// ============================================================================
+fn idata_add_imp(buf: i64, idata_rva: i64, iat_off: i64, idx: i64, cursor: i64, name: str) -> i64 {
+    let rva = idata_rva + cursor
+    i64_set(buf, 40 + idx * 8, rva)
+    i64_set(buf, iat_off + idx * 8, rva)
+    u16_set(buf, cursor, 0)
+    let len = __str_len(name)
+    __mem_copy(buf + cursor + 2, __str_ptr(name), len)
+    u8_set(buf, cursor + 2 + len, 0)
+    mut nxt = cursor + 3 + len
+    if __bit_and(nxt, 1) != 0 { nxt = nxt + 1 }
+    return nxt
+}
+
+fn pe_build(s: i64) -> bool {
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 1 }
+    let t_raw = align_up(clen, 512)
+    let rdata_rva = align_up(4096 + clen, 4096)
+
+    mut plen = gget(s, 288)
+    if plen == 0 { plen = 1 }
+    let r_raw = align_up(plen, 512)
+    let idata_rva = align_up(rdata_rva + plen, 4096)
+    let bss_rva = idata_rva + 4096
+
+    let is_sys = gget(s, 584) != 0
+    mut iat_off: i64 = 72
+    mut iat_sz: i64 = 32
+    if is_sys {
+        iat_off = 152
+        iat_sz = 112
+    }
+    mut bss_vs: i64 = 16
+    mut bss_aligned: i64 = 4096
+    if gget(s, 592) != 0 {
+        bss_vs = 4352
+        bss_aligned = 8192
+    }
+    gset(s, 688, iat_off)
+
+    let pe_sz = 1024 + t_raw + r_raw + 512
+    if pe_sz > 4194304 {
+        diag_err(s, "E013", "PE32+ buffer exceeded")
+        return false
+    }
+    gset(s, 424, pe_sz)
+    apply_fixups(s, rdata_rva, idata_rva, bss_rva)
+
+    let pe = gget(s, 416)
+    mem_zero(pe, pe_sz)
+
+    // DOS header + stub
+    u8_set(pe, 0, 77)
+    u8_set(pe, 1, 90)
+    u16_set(pe, 4, 1)
+    u16_set(pe, 8, 4)
+    u16_set(pe, 12, 65535)
+    u16_set(pe, 16, 184)
+    u16_set(pe, 24, 64)
+    u32_set(pe, 60, 128)
+    let stub_msg = "This program cannot be run in DOS mode.\r\n$"
+    __mem_copy(pe + 64 + 14, __str_ptr(stub_msg), __str_len(stub_msg))
+
+    // COFF header
+    u32_set(pe, 128, 17744)
+    u16_set(pe, 132, 34404)
+    u16_set(pe, 134, 4)
+    u16_set(pe, 148, 240)
+    u16_set(pe, 150, 34)
+
+    // Optional header PE32+
+    let opt = 152
+    u16_set(pe, opt + 0, 523)
+    u8_set(pe, opt + 3, 5)
+    u32_set(pe, opt + 4, t_raw)
+    u32_set(pe, opt + 8, r_raw + 512)
+    u32_set(pe, opt + 12, bss_aligned)
+    u32_set(pe, opt + 16, 4096)
+    u32_set(pe, opt + 20, 4096)
+    i64_set(pe, opt + 24, __bit_shl(1, 32) + 1073741824)
+    u32_set(pe, opt + 32, 4096)
+    u32_set(pe, opt + 36, 512)
+    u16_set(pe, opt + 40, 6)
+    u16_set(pe, opt + 46, 5)
+    u16_set(pe, opt + 48, 6)
+    u32_set(pe, opt + 56, bss_rva + bss_aligned)
+    u32_set(pe, opt + 60, 1024)
+    u16_set(pe, opt + 68, 3)
+    u16_set(pe, opt + 70, 256)
+    u32_set(pe, opt + 72, 1048576)
+    u32_set(pe, opt + 80, 65536)
+    u32_set(pe, opt + 88, 1048576)
+    u32_set(pe, opt + 96, 4096)
+    u32_set(pe, opt + 108, 16)
+    u32_set(pe, opt + 120, idata_rva)
+    u32_set(pe, opt + 124, 40)
+    u32_set(pe, opt + 208, idata_rva + iat_off)
+    u32_set(pe, opt + 212, iat_sz)
+
+    // .text
+    let s0 = 392
+    __mem_copy(pe + s0, __str_ptr(".text"), 5)
+    u32_set(pe, s0 + 8, clen)
+    u32_set(pe, s0 + 12, 4096)
+    u32_set(pe, s0 + 16, t_raw)
+    u32_set(pe, s0 + 20, 1024)
+    u32_set(pe, s0 + 36, 1610612768)
+
+    // .rdata
+    let s1 = 432
+    __mem_copy(pe + s1, __str_ptr(".rdata"), 6)
+    u32_set(pe, s1 + 8, plen)
+    u32_set(pe, s1 + 12, rdata_rva)
+    u32_set(pe, s1 + 16, r_raw)
+    u32_set(pe, s1 + 20, 1024 + t_raw)
+    u32_set(pe, s1 + 36, 1073741888)
+
+    // .idata
+    let id_file = 1024 + t_raw + r_raw
+    let idp = pe + id_file
+    u32_set(idp, 0, idata_rva + 40)
+    u32_set(idp, 16, idata_rva + iat_off)
+    mut cur: i64 = 104
+    if is_sys { cur = 264 }
+    cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
+    cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
+    cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
+    if is_sys {
+        cur = idata_add_imp(idp, idata_rva, iat_off, 3, cur, "VirtualAlloc")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 4, cur, "GetCommandLineA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 5, cur, "CreateFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 6, cur, "ReadFile")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 7, cur, "CloseHandle")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 8, cur, "DeleteFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 9, cur, "CreateProcessA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 10, cur, "WaitForSingleObject")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 11, cur, "GetExitCodeProcess")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 12, cur, "GetFileSize")
+    }
+    u32_set(idp, 12, idata_rva + cur)
+    let dll = "kernel32.dll"
+    __mem_copy(idp + cur, __str_ptr(dll), __str_len(dll))
+    cur = cur + __str_len(dll) + 1
+
+    let s2 = 472
+    __mem_copy(pe + s2, __str_ptr(".idata"), 6)
+    u32_set(pe, s2 + 8, cur)
+    u32_set(pe, s2 + 12, idata_rva)
+    u32_set(pe, s2 + 16, 512)
+    u32_set(pe, s2 + 20, id_file)
+    u32_set(pe, s2 + 36, 3221225536)
+
+    // .bss
+    let s3 = 512
+    __mem_copy(pe + s3, __str_ptr(".bss"), 4)
+    u32_set(pe, s3 + 8, bss_vs)
+    u32_set(pe, s3 + 12, bss_rva)
+    u32_set(pe, s3 + 36, 3221225600)
+
+    if gget(s, 400) > 0 { __mem_copy(pe + 1024, gget(s, 392), gget(s, 400)) }
+    if gget(s, 288) > 0 { __mem_copy(pe + 1024 + t_raw, gget(s, 280), gget(s, 288)) }
+    return true
+}
+
+// ============================================================================
+// CLI Driver (build, run, check, --version, --help)
+// ============================================================================
+fn has_av_ext(p: i64, n: i64) -> bool {
+    if n < 3 { return false }
+    if u8_get(p, n - 3) != 46 { return false }
+    let c1 = __bit_or(u8_get(p, n - 2), 32)
+    let c2 = __bit_or(u8_get(p, n - 1), 32)
+    return c1 == 97 && c2 == 118
+}
+
+fn make_default_out(s: i64) {
+    let inp = gget(s, 432)
+    let inl = gget(s, 440)
+    mut start: i64 = 0
+    mut i = inl
+    while i > 0 {
+        i = i - 1
+        let ch = u8_get(inp, i)
+        if ch == 92 || ch == 47 {
+            start = i + 1
+            break
+        }
+    }
+    let stem = inl - start - 3
+    let outp = gget(s, 448)
+    __mem_copy(outp, inp + start, stem)
+    __mem_copy(outp + stem, __str_ptr(".exe"), 4)
+    gset(s, 456, stem + 4)
+}
+
+fn main() {
+    let s = state_init()
+    let argc = __arg_count()
+    if argc < 2 {
+        put_str(1, "AVON Stage 2 Compiler v0.0.5 (self-hosted in AVON)\nUsage: av2 build|run|check <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        __exit(1)
+    }
+    let tmp = gget(s, 768)
+    let c1len = __arg_copy(1, tmp, 1020)
+    if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
+        put_str(0, "avon 0.0.5 (x86_64-windows-pe32+, stage2-self-hosted)\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
+        put_str(0, "AVON Compiler v0.0.5 (self-hosted Stage 2)\nUsage:\n  av build <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   <file.av>\n  av check <file.av>\n  av --version | version\n  av --help    | help\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "check") { gset(s, 728, 1) }
+    else if str_eq_buf(tmp, c1len, "run") { gset(s, 736, 1) }
+    else if !str_eq_buf(tmp, c1len, "build") {
+        diag_err(s, "E001", "unknown command (use 'build', 'run', 'check', or '--help')")
+        __exit(1)
+    }
+
+    mut has_out = false
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if gget(s, 728) == 0 && gget(s, 736) == 0 {
+            if str_eq_buf(tmp, alen, "-o") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing output path after '-o'")
+                    __exit(1)
+                }
+                let olen = __arg_copy(i, gget(s, 448), 1020)
+                gset(s, 456, olen)
+                has_out = true
+                i = i + 1
+                continue
+            }
+            if str_eq_buf(tmp, alen, "--emit-tokens") { gset(s, 704, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-ast") { gset(s, 712, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-ir") { gset(s, 720, 1); i = i + 1; continue }
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            diag_err(s, "E001", "unknown flag passed to compiler command")
+            __exit(1)
+        }
+        if gget(s, 440) != 0 {
+            diag_err(s, "E001", "only one input .av file is accepted")
+            __exit(1)
+        }
+        __mem_copy(gget(s, 432), tmp, alen)
+        gset(s, 440, alen)
+        i = i + 1
+    }
+
+    if gget(s, 440) == 0 {
+        diag_err(s, "E001", "missing input .av source file")
+        __exit(1)
+    }
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "input file must have the '.av' extension")
+        __exit(1)
+    }
+    if gget(s, 736) != 0 {
+        let rt = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    } else if gget(s, 728) == 0 && !has_out {
+        make_default_out(s)
+    }
+
+    let rlen = __file_read(gget(s, 432), gget(s, 440), gget(s, 0), gget(s, 16))
+    if rlen < 0 {
+        diag_err(s, "E009", "unable to read input source file")
+        __exit(1)
+    }
+    gset(s, 8, rlen)
+
+    if !lex_all(s) { __exit(1) }
+    if gget(s, 704) != 0 { emit_tokens(s) }
+    if !parse_program(s) { __exit(1) }
+    if gget(s, 712) != 0 { emit_ast(s) }
+    if !sem_check(s) { __exit(1) }
+
+    if gget(s, 728) != 0 {
+        put_str(0, "Checked ")
+        put_bytes(0, gget(s, 432), gget(s, 440))
+        put_str(0, " (OK)\n")
+        return
+    }
+
+    if !ir_lower(s) { __exit(1) }
+    if !opt_run(s) { __exit(1) }
+    if gget(s, 720) != 0 { emit_ir(s) }
+    if !codegen_x64(s) { __exit(1) }
+    if !pe_build(s) { __exit(1) }
+
+    if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+        diag_err(s, "E009", "unable to write output executable")
+        __exit(1)
+    }
+
+    if gget(s, 736) != 0 {
+        let rc = __run_exe(gget(s, 448), gget(s, 456))
+        __file_delete(gget(s, 448), gget(s, 456))
+        if rc < 0 {
+            diag_err(s, "E009", "failed to launch compiled executable")
+            __exit(1)
+        }
+        __exit(rc)
+    }
+
+    put_str(0, "Compiled ")
+    put_bytes(0, gget(s, 432), gget(s, 440))
+    put_str(0, " -> ")
+    put_bytes(0, gget(s, 448), gget(s, 456))
+    put_str(0, " (")
+    put_u64(s, 0, gget(s, 424))
+    put_str(0, " bytes)\n")
+}

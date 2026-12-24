@@ -1,0 +1,48 @@
+// Exercises every Stage 1.5 bootstrap intrinsic end-to-end.
+fn main() {
+    let mem = __mem_alloc(4096)
+    __mem_store_u8(mem, 0, 65)
+    __mem_store_u8(mem, 1, 66)
+    __mem_store_u8(mem, 2, 10)
+    __print_buf(0, mem, 3)
+
+    __mem_store_i64(mem, 16, 1234567890123)
+    __mem_store_i64(mem, 24, -99)
+    print(__mem_load_i64(mem, 16))
+    print(__mem_load_i64(mem, 24))
+
+    let s = "hello"
+    __mem_copy(mem + 64, __str_ptr(s), __str_len(s))
+    __mem_store_u8(mem, 69, 10)
+    __print_buf(0, mem + 64, 6)
+
+    print(__bit_and(0xF0, 0x3C))
+    print(__bit_or(0x10, 0x05))
+    print(__bit_xor(0xFF, 0x0F))
+    print(__bit_shl(1, 10))
+    print(__bit_shr(-1, 60))
+
+    let argc = __arg_count()
+    print(argc)
+    let a1_len = __arg_len(1)
+    let n = __arg_copy(1, mem + 128, 256)
+    print(a1_len)
+    __mem_store_u8(mem, 128 + n, 10)
+    __print_buf(0, mem + 128, n + 1)
+
+    let path = "D:\\AVON\\build\\binaries\\intr_tmp.txt"
+    let wres = __file_write(__str_ptr(path), __str_len(path), __str_ptr(s), __str_len(s))
+    print(wres)
+    let rlen = __file_read(__str_ptr(path), __str_len(path), mem + 256, 100)
+    print(rlen)
+    __mem_store_u8(mem, 256 + rlen, 10)
+    __print_buf(0, mem + 256, rlen + 1)
+    let dres = __file_delete(__str_ptr(path), __str_len(path))
+    print(dres)
+
+    let h = "D:\\AVON\\build\\binaries\\hello.exe"
+    let rc = __run_exe(__str_ptr(h), __str_len(h))
+    print(rc)
+
+    __exit(42)
+}
