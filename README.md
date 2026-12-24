@@ -1,6 +1,28 @@
-# AVON
+<p align="center">
+  <img src="assets/avon-banner.jpg" alt="AVON — A Modern Systems Programming Language" width="100%">
+</p>
 
-> **Simple to write. Fast to run. Powerful when needed.**
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/avon-logo-light.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/avon-logo.svg">
+    <img src="assets/avon-logo-auto.svg" alt="AVON logo" width="64">
+  </picture>
+</p>
+
+<h1 align="center">AVON</h1>
+
+<p align="center">
+  <strong>Simple to write. Fast to run. Powerful when needed.</strong>
+</p>
+
+<p align="center">
+  <img alt="Stage" src="https://img.shields.io/badge/stage-2%20self--hosted-0D0E12">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-113%2F113%20passing-2EA043">
+  <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
+  <img alt="Target" src="https://img.shields.io/badge/target-Windows%20x86--64-0D0E12">
+</p>
 
 AVON is an independent, open-source, statically typed, ahead-of-time (AOT) native compiled programming language designed for clean syntax, minimal boilerplate, native performance, and eventual complete self-hosting with **zero LLVM** and **zero permanent dependency on any other programming language**.
 
@@ -73,6 +95,7 @@ See [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) for the exact temporary role of `boot
 
 | Directory | Purpose |
 | --- | --- |
+| `assets/` | Official AVON logo SVGs, badge icons, and hero banner ([assets/README.md](assets/README.md)) |
 | `docs/` | Formal language specification, syntax, architecture, compiler, memory, bootstrap, cross-platform, versioning |
 | `bootstrap/` | Stage 0 temporary x86-64 assembler (`stage0/`), Stage 1 compiler in x86-64 assembly (`assembly/`), Stage 1 handoff notes (`stage1/`) |
 | `compiler/` | Design contracts & future Stage 3 self-hosted compiler modules (`lexer` through `linker`) |
