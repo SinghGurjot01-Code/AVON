@@ -1,0 +1,26 @@
+// AVON v0.0.3 — Precedence, arithmetic, comparisons, logical short-circuit, casts
+fn main() {
+    let total = 10 + 20 * 3
+    let valid = total >= 50 && total <= 100
+    let grouped = (10 + 20) * 3
+
+    let a: i32 = 17
+    let b: i32 = 5
+    let quot = a / b
+    let rem = a % b
+
+    let small = 257 as u8
+    let ch = 65 as char
+    let safe_and = false && (1 / 0 == 0)
+    let safe_or = true || (1 / 0 == 0)
+
+    print(total)
+    print(valid)
+    print(grouped)
+    print(quot)
+    print(rem)
+    print(small)
+    print(ch)
+    print(safe_and)
+    print(safe_or)
+}

@@ -1,5 +1,5 @@
 ; ============================================================================
-; AVON Stage 1 Compiler — Shared Constants & Structure Layouts (v0.0.2)
+; AVON Stage 1 Compiler — Shared Constants & Structure Layouts (v0.0.3)
 ; Target: Windows x86-64 PE32+ (Microsoft x64 ABI)
 ; ============================================================================
 
@@ -17,48 +17,51 @@ INVALID_HANDLE_VALUE    equ -1
 MEM_COMMIT_RESERVE      equ 0x3000
 PAGE_READWRITE          equ 0x04
 
-; Dynamic VirtualAlloc arena capacities (demand-paged lazily by Windows)
-SRC_BUF_CAP             equ 1048576     ; 1 MiB source file max (grows if file > 1 MiB)
-TOK_CAP                 equ 131072      ; 131,072 tokens
+; Dynamic VirtualAlloc arena capacities
+SRC_BUF_CAP             equ 1048576
+TOK_CAP                 equ 131072
 TOK_SIZE                equ 32
-TOK_BUF_CAP             equ 4194304     ; 4 MiB
+TOK_BUF_CAP             equ 4194304
 
-STR_RAW_CAP             equ 1048576     ; 1 MiB unescaped strings
-AST_CAP                 equ 65536       ; 65,536 AST nodes
+STR_RAW_CAP             equ 1048576
+AST_CAP                 equ 65536
 AST_SIZE                equ 32
-AST_BUF_CAP             equ 2097152     ; 2 MiB
+AST_BUF_CAP             equ 2097152
 
-SYM_CAP                 equ 16384       ; 16,384 local symbols
+SYM_CAP                 equ 16384
 SYM_SIZE                equ 48
-SYM_BUF_CAP             equ 786432      ; 768 KiB
+SYM_BUF_CAP             equ 786432
 
-IR_CAP                  equ 65536       ; 65,536 A-IR ops
+IR_CAP                  equ 65536
 IR_SIZE                 equ 32
-IR_BUF_CAP              equ 2097152     ; 2 MiB
+IR_BUF_CAP              equ 2097152
 
-POOL_BUF_CAP            equ 1048576     ; 1 MiB deduplicated .rdata pool
-POOL_META_CAP           equ 16384       ; 16,384 unique pool entries
+POOL_BUF_CAP            equ 1048576
+POOL_META_CAP           equ 16384
 POOL_META_SIZE          equ 32
-POOL_META_BUF_CAP       equ 524288      ; 512 KiB
+POOL_META_BUF_CAP       equ 524288
 
-FIXUP_CAP               equ 65536       ; 65,536 fixups
+FIXUP_CAP               equ 65536
 FIXUP_SIZE              equ 16
-FIXUP_BUF_CAP           equ 1048576     ; 1 MiB
+FIXUP_BUF_CAP           equ 1048576
 
-CODE_BUF_CAP            equ 2097152     ; 2 MiB generated x86-64 machine code
-PE_BUF_CAP              equ 4194304     ; 4 MiB generated PE32+ executable
-SLOT_MAP_CAP            equ 65536       ; 65,536 slot_to_pool dwords (256 KiB)
+LABEL_CAP               equ 16384
+LABEL_BUF_CAP           equ 65536       ; 16384 * 4 bytes
+
+CODE_BUF_CAP            equ 2097152
+PE_BUF_CAP              equ 4194304
+SLOT_MAP_CAP            equ 65536
 SLOT_MAP_BUF_CAP        equ 262144
-LOCAL_META_CAP          equ 16384       ; 16,384 local frame slots (16B each = 256 KiB)
+LOCAL_META_CAP          equ 65536       ; locals + expression temps
 LOCAL_META_SIZE         equ 16
-LOCAL_META_BUF_CAP      equ 262144
+LOCAL_META_BUF_CAP      equ 1048576
 
 PATH_BUF_CAP            equ 512
 ARGV_MAX                equ 16
 ARGV_BUF_CAP            equ 4096
 
 ; ---------------------------------------------------------------------------
-; Token kinds (v0.0.1 preserved + v0.0.2 additions)
+; Token kinds (v0.0.1 + v0.0.2 preserved + v0.0.3 operators)
 ; ---------------------------------------------------------------------------
 TOK_EOF                 equ 0
 TOK_IDENT               equ 1
@@ -79,17 +82,23 @@ TOK_CHAR                equ 15
 TOK_COLON               equ 16
 TOK_EQ                  equ 17
 TOK_MINUS               equ 18
-
-; Token struct (32 bytes):
-;   0x00 u32 kind
-;   0x04 u32 line (1-based)
-;   0x08 u32 col  (1-based)
-;   0x0C u32 len  (lexeme length, or unescaped str len)
-;   0x10 u64 val  (src_buf off for IDENT, str_raw_buf off for STRING, u64 mag for INT, scalar for CHAR)
-;   0x18 u64 extra (0)
+TOK_PLUS                equ 19
+TOK_STAR                equ 20
+TOK_SLASH               equ 21
+TOK_PERCENT             equ 22
+TOK_EQEQ                equ 23
+TOK_NEQ                 equ 24
+TOK_LT                  equ 25
+TOK_LE                  equ 26
+TOK_GT                  equ 27
+TOK_GE                  equ 28
+TOK_ANDAND              equ 29
+TOK_OROR                equ 30
+TOK_BANG                equ 31
+TOK_KW_AS               equ 32
 
 ; ---------------------------------------------------------------------------
-; Primitive Type IDs (v0.0.2)
+; Primitive Type IDs
 ; ---------------------------------------------------------------------------
 TY_UNKNOWN              equ 0
 TY_VOID                 equ 1
@@ -110,6 +119,26 @@ TY_F32_UNIMPL           equ 15
 TY_F64_UNIMPL           equ 16
 
 ; ---------------------------------------------------------------------------
+; Operators
+; ---------------------------------------------------------------------------
+BIN_ADD                 equ 1
+BIN_SUB                 equ 2
+BIN_MUL                 equ 3
+BIN_DIV                 equ 4
+BIN_MOD                 equ 5
+BIN_EQ                  equ 6
+BIN_NEQ                 equ 7
+BIN_LT                  equ 8
+BIN_LE                  equ 9
+BIN_GT                  equ 10
+BIN_GE                  equ 11
+BIN_AND                 equ 12
+BIN_OR                  equ 13
+
+UN_NEG                  equ 1
+UN_NOT                  equ 2
+
+; ---------------------------------------------------------------------------
 ; AST Node Kinds (32 bytes each)
 ; ---------------------------------------------------------------------------
 AST_FN_DECL             equ 1
@@ -121,41 +150,16 @@ AST_LIT_INT             equ 6
 AST_LIT_BOOL            equ 7
 AST_LIT_CHAR            equ 8
 AST_VAR_REF             equ 9
+AST_BINARY              equ 10
+AST_UNARY               equ 11
+AST_CAST                equ 12
 
-; AST_FN_DECL (32 bytes):
-;   0x00 kind=1, 0x04 line, 0x08 col, 0x0C name_len, 0x10 name_off, 0x18 first_stmt_idx, 0x1C stmt_count
-; AST_CALL_STMT (32 bytes):
-;   0x00 kind=2, 0x04 line, 0x08 col, 0x0C arg_str_len (if str lit, kept for compat) OR arg_ast_idx
-;   Wait — cleanly store:
-;   0x00 kind=2, 0x04 line, 0x08 col, 0x0C callee_len, 0x10 callee_off, 0x18 arg_node_idx, 0x1C arg_flags
-; AST_LET_DECL (32 bytes):
-;   0x00 kind=3, 0x04 line, 0x08 col, 0x0C name_len, 0x10 name_off, 0x18 packed(is_mut:1 | annot_ty:8 | resolved_ty:8<<16), 0x1C init_node_idx
-; AST_ASSIGN (32 bytes):
-;   0x00 kind=4, 0x04 line, 0x08 col, 0x0C name_len, 0x10 name_off, 0x18 sym_id, 0x1C rhs_node_idx
-; AST_LIT_STR (32 bytes):
-;   0x00 kind=5, 0x04 line, 0x08 col, 0x0C raw_len, 0x10 raw_off, 0x18 0, 0x1C 0
-; AST_LIT_INT (32 bytes):
-;   0x00 kind=6, 0x04 line, 0x08 col, 0x0C is_neg (0/1), 0x10 u64 magnitude, 0x18 resolved_ty, 0x1C lex_len
-; AST_LIT_BOOL (32 bytes):
-;   0x00 kind=7, 0x04 line, 0x08 col, 0x0C val (0/1), 0x10 0, 0x18 TY_BOOL, 0x1C 0
-; AST_LIT_CHAR (32 bytes):
-;   0x00 kind=8, 0x04 line, 0x08 col, 0x0C scalar, 0x10 0, 0x18 TY_CHAR, 0x1C 0
-; AST_VAR_REF (32 bytes):
-;   0x00 kind=9, 0x04 line, 0x08 col, 0x0C name_len, 0x10 name_off, 0x18 sym_id, 0x1C resolved_ty
-
-; ---------------------------------------------------------------------------
-; Symbol Entry (48 bytes)
-;   0x00 u64 name_off
-;   0x08 u32 name_len
-;   0x0C u32 type_id
-;   0x10 u32 is_mut (0/1)
-;   0x14 u32 decl_line
-;   0x18 u32 decl_col
-;   0x1C u32 local_id
-;   0x20 u32 scope_depth
-;   0x24 u32 reserved0
-;   0x28 u64 reserved1
-; ---------------------------------------------------------------------------
+; AST_BINARY (32 bytes):
+;   0x00 kind=10, 0x04 line, 0x08 col, 0x0C op (BIN_*), 0x10 lhs_idx (u32), 0x14 rhs_idx (u32), 0x18 resolved_ty, 0x1C operand_ty
+; AST_UNARY (32 bytes):
+;   0x00 kind=11, 0x04 line, 0x08 col, 0x0C op (UN_*),  0x10 child_idx (u32), 0x14 0, 0x18 resolved_ty, 0x1C 0
+; AST_CAST (32 bytes):
+;   0x00 kind=12, 0x04 line, 0x08 col, 0x0C target_ty,  0x10 child_idx (u32), 0x14 src_ty, 0x18 resolved_ty (=target_ty), 0x1C 0
 
 ; ---------------------------------------------------------------------------
 ; A-IR Opcodes (target-independent, 32 bytes each)
@@ -166,18 +170,26 @@ IR_CALL_PRINT           equ 3
 IR_RET                  equ 4
 IR_FN_END               equ 5
 IR_NOP                  equ 6
-IR_ALLOCA               equ 7   ; dst = local_id, op0 = type_id
-IR_STORE_INT            equ 8   ; dst = type_id, op0 = local_id, op1 = u64 bit pattern
-IR_STORE_STR            equ 9   ; dst = local_id, op0 = str_slot (rewritten to pool_id)
-IR_COPY_LOCAL           equ 10  ; dst = (dst_ty << 8) | src_ty, op0 = dst_local, op1 = src_local
-IR_PRINT_LOCAL          equ 11  ; dst = type_id, op0 = local_id
-IR_PRINT_INT            equ 12  ; dst = type_id, op0 = u64 bit pattern
+IR_ALLOCA               equ 7
+IR_STORE_INT            equ 8
+IR_STORE_STR            equ 9
+IR_COPY_LOCAL           equ 10
+IR_PRINT_LOCAL          equ 11
+IR_PRINT_INT            equ 12
+IR_LOAD_CONST           equ 13  ; dst = tmp, op0 = type_id, op1 = u64 bit pattern
+IR_LOAD_LOCAL           equ 14  ; dst = tmp, op0 = local_id, op1 = type_id
+IR_STORE_TMP            equ 15  ; dst = type_id, op0 = local_id, op1 = tmp
+IR_PRINT_TMP            equ 16  ; dst = type_id, op0 = tmp
+IR_BINOP                equ 17  ; dst = tmp, op0 = (op<<32)|operand_ty, op1 = (lhs_tmp<<32)|rhs_tmp
+IR_UNOP                 equ 18  ; dst = tmp, op0 = (op<<32)|type_id, op1 = src_tmp
+IR_CAST                 equ 19  ; dst = tmp, op0 = (dst_ty<<32)|src_ty, op1 = src_tmp
+IR_LABEL                equ 20  ; dst = label_id
+IR_JMP                  equ 21  ; dst = label_id
+IR_JZ                   equ 22  ; dst = label_id, op0 = cond_tmp
+IR_JNZ                  equ 23  ; dst = label_id, op0 = cond_tmp
+IR_MOV_TMP              equ 24  ; dst = dst_tmp, op0 = src_tmp
 
-; Pool meta entry (32 bytes):
-;   0x00 u32 pool_off, 0x04 u32 total_len (with '\n'), 0x08 u32 raw_len, 0x0C u32 rva
-
-; Fixup entry (16 bytes):
-;   0x00 u32 patch_off, 0x04 u32 next_off, 0x08 u32 target_kind, 0x0C u32 target_idx
+; Fixup target kinds
 FIX_IAT_GETSTDHANDLE    equ 1
 FIX_IAT_WRITEFILE       equ 2
 FIX_IAT_EXITPROCESS     equ 3
@@ -186,6 +198,11 @@ FIX_CODE_RT_U64         equ 5
 FIX_CODE_RT_I64         equ 6
 FIX_CODE_RT_BOOL        equ 7
 FIX_CODE_RT_CHAR        equ 8
+FIX_CODE_TRAP_OVF       equ 9
+FIX_CODE_TRAP_DIV0      equ 10
+FIX_CODE_LABEL          equ 11
+FIX_POOL_RAW_OVF        equ 12
+FIX_POOL_RAW_DIV0       equ 13
 
 ; Emitted PE32+ layout constants
 PE_IMAGE_BASE_LO        equ 0x40000000
@@ -208,3 +225,5 @@ EMIT_HN0_OFF            equ 0x68
 EMIT_HN1_OFF            equ 0x78
 EMIT_HN2_OFF            equ 0x84
 EMIT_DLL_OFF            equ 0x92
+
+SYM_SIZE                equ 48

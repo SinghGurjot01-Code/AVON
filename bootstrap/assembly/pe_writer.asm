@@ -1,5 +1,5 @@
 ; ============================================================================
-; pe_writer.asm — Direct Windows PE32+ Native Executable Emitter (v0.0.2)
+; pe_writer.asm — Direct Windows PE32+ Native Executable Emitter (v0.0.3)
 ; Uses VirtualAlloc ptr_pe_buf / ptr_code_buf / ptr_pool_buf.
 ; Zero external linker. Deterministic output (TimeDateStamp = 0).
 ; ============================================================================
@@ -105,7 +105,7 @@ pe_build:
 
     mov word [rbx + 0x98 + 0x00], 0x020B
     mov byte [rbx + 0x98 + 0x02], 0
-    mov byte [rbx + 0x98 + 0x03], 2
+    mov byte [rbx + 0x98 + 0x03], 3
     mov dword [rbx + 0x98 + 0x04], r12d
     mov eax, r13d
     add eax, PE_FILE_ALIGN
@@ -120,7 +120,7 @@ pe_build:
     mov word [rbx + 0x98 + 0x28], 6
     mov word [rbx + 0x98 + 0x2A], 0
     mov word [rbx + 0x98 + 0x2C], 0
-    mov word [rbx + 0x98 + 0x2E], 2
+    mov word [rbx + 0x98 + 0x2E], 3
     mov word [rbx + 0x98 + 0x30], 6
     mov word [rbx + 0x98 + 0x32], 0
     mov eax, r15d

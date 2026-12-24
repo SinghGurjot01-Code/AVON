@@ -1,5 +1,5 @@
 ; ============================================================================
-; AVON Stage 1 Compiler (v0.0.2) — Intel x86-64 Assembly Source
+; AVON Stage 1 Compiler (v0.0.3) — Intel x86-64 Assembly Source
 ; Entry module linking all compiler stages via %include.
 ; Produces native Windows x86-64 PE32+ av.exe importing ONLY kernel32.dll.
 ; Zero LLVM. Zero CRT. Zero external assembler/linker at .av compile time.
@@ -46,6 +46,7 @@ section .bss
     ptr_pool_buf:       resq 1
     ptr_pool_meta_buf:  resq 1
     ptr_local_meta_buf: resq 1
+    ptr_label_offs:     resq 1
     ptr_fixup_buf:      resq 1
     ptr_code_buf:       resq 1
     ptr_pe_buf:         resq 1
@@ -57,11 +58,14 @@ section .bss
     ast_count:          resq 1
     sym_count:          resq 1
     local_count:        resq 1
+    temp_count:         resq 1
+    label_count:        resq 1
     ir_count:           resq 1
     slot_count:         resq 1
     pool_len:           resq 1
     pool_count:         resq 1
     opt_dedup_count:    resq 1
+    opt_fold_count:     resq 1
     code_len:           resq 1
     fixup_count:        resq 1
     pe_len:             resq 1
@@ -73,10 +77,18 @@ section .bss
     rt_need_i64:        resd 1
     rt_need_bool:       resd 1
     rt_need_char:       resd 1
+    rt_need_trap_ovf:   resd 1
+    rt_need_trap_div0:  resd 1
     rt_off_u64:         resd 1
     rt_off_i64:         resd 1
     rt_off_bool:        resd 1
     rt_off_char:        resd 1
+    rt_off_trap_ovf:    resd 1
+    rt_off_trap_div0:   resd 1
+    trap_ovf_pool_off:  resd 1
+    trap_div0_pool_off: resd 1
+    ptr_opt_is_const:   resq 1
+    ptr_opt_const_val:  resq 1
     align 8
     argv_ptrs:          resq ARGV_MAX
     argv_buf:           resb ARGV_BUF_CAP

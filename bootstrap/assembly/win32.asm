@@ -92,6 +92,24 @@ arenas_init:
     jz .fail
     mov [rel ptr_local_meta_buf], rax
 
+    mov ecx, LABEL_BUF_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_label_offs], rax
+
+    mov ecx, LOCAL_META_CAP
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_opt_is_const], rax
+
+    mov ecx, 524288                     ; 65536 * 8 bytes
+    call arena_alloc
+    test rax, rax
+    jz .fail
+    mov [rel ptr_opt_const_val], rax
+
     mov ecx, FIXUP_BUF_CAP
     call arena_alloc
     test rax, rax

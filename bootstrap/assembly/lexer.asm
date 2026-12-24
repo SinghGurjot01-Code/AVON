@@ -90,9 +90,25 @@ lex_all:
     cmp al, ':'
     je .tok_colon
     cmp al, '='
-    je .tok_eq
+    je .handle_eq
     cmp al, '-'
     je .tok_minus
+    cmp al, '+'
+    je .tok_plus
+    cmp al, '*'
+    je .tok_star
+    cmp al, '%'
+    je .tok_percent
+    cmp al, '!'
+    je .handle_bang
+    cmp al, '<'
+    je .handle_lt
+    cmp al, '>'
+    je .handle_gt
+    cmp al, '&'
+    je .handle_amp
+    cmp al, '|'
+    je .handle_pipe
 
     cmp al, '"'
     je .handle_string
@@ -154,13 +170,13 @@ lex_all:
 .handle_slash:
     lea rax, [rsi + 1]
     cmp rax, rdi
-    jae .bad_char
+    jae .tok_slash
     movzx ebx, byte [r12 + rax]
     cmp bl, '/'
     je .line_comment
     cmp bl, '*'
     je .block_comment
-    jmp .bad_char
+    jmp .tok_slash
 
 .line_comment:
     add rsi, 2
@@ -244,9 +260,15 @@ lex_all:
     jmp .emit_single
 .tok_colon:   mov ecx, TOK_COLON
     jmp .emit_single
-.tok_eq:      mov ecx, TOK_EQ
-    jmp .emit_single
 .tok_minus:   mov ecx, TOK_MINUS
+    jmp .emit_single
+.tok_plus:    mov ecx, TOK_PLUS
+    jmp .emit_single
+.tok_star:    mov ecx, TOK_STAR
+    jmp .emit_single
+.tok_slash:   mov ecx, TOK_SLASH
+    jmp .emit_single
+.tok_percent: mov ecx, TOK_PERCENT
 .emit_single:
     mov edx, r13d
     mov r8d, r14d
@@ -258,6 +280,84 @@ lex_all:
     inc rsi
     inc r14d
     jmp .loop
+
+.emit_double:
+    mov edx, r13d
+    mov r8d, r14d
+    mov r9d, 2
+    mov qword [rsp + 0x20], rsi
+    call lex_push_tok
+    test eax, eax
+    jz .fail
+    add rsi, 2
+    add r14d, 2
+    jmp .loop
+
+.handle_eq:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .eq_one
+    cmp byte [r12 + rax], '='
+    jne .eq_one
+    mov ecx, TOK_EQEQ
+    jmp .emit_double
+.eq_one:
+    mov ecx, TOK_EQ
+    jmp .emit_single
+
+.handle_bang:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .bang_one
+    cmp byte [r12 + rax], '='
+    jne .bang_one
+    mov ecx, TOK_NEQ
+    jmp .emit_double
+.bang_one:
+    mov ecx, TOK_BANG
+    jmp .emit_single
+
+.handle_lt:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .lt_one
+    cmp byte [r12 + rax], '='
+    jne .lt_one
+    mov ecx, TOK_LE
+    jmp .emit_double
+.lt_one:
+    mov ecx, TOK_LT
+    jmp .emit_single
+
+.handle_gt:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .gt_one
+    cmp byte [r12 + rax], '='
+    jne .gt_one
+    mov ecx, TOK_GE
+    jmp .emit_double
+.gt_one:
+    mov ecx, TOK_GT
+    jmp .emit_single
+
+.handle_amp:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .bad_char
+    cmp byte [r12 + rax], '&'
+    jne .bad_char
+    mov ecx, TOK_ANDAND
+    jmp .emit_double
+
+.handle_pipe:
+    lea rax, [rsi + 1]
+    cmp rax, rdi
+    jae .bad_char
+    cmp byte [r12 + rax], '|'
+    jne .bad_char
+    mov ecx, TOK_OROR
+    jmp .emit_double
 
 ; ---- Integer literal (dec, 0x hex, 0b bin, '_' separators) ----
 .handle_int:
@@ -430,8 +530,15 @@ lex_all:
 
 .kw_len2:
     cmp word [r12 + r15], 0x6E66        ; "fn"
-    jne .id_push
+    je .kw_fn
+    cmp word [r12 + r15], 0x7361        ; "as"
+    je .kw_as
+    jmp .id_push
+.kw_fn:
     mov ecx, TOK_KW_FN
+    jmp .id_push
+.kw_as:
+    mov ecx, TOK_KW_AS
     jmp .id_push
 
 .kw_len3:
@@ -819,7 +926,63 @@ emit_tokens:
     je .k_col
     cmp eax, TOK_EQ
     je .k_eq
-    lea rcx, [rel tk_minus]
+    cmp eax, TOK_MINUS
+    je .k_minus
+    cmp eax, TOK_PLUS
+    je .k_plus
+    cmp eax, TOK_STAR
+    je .k_star
+    cmp eax, TOK_SLASH
+    je .k_slash
+    cmp eax, TOK_PERCENT
+    je .k_pct
+    cmp eax, TOK_EQEQ
+    je .k_eqeq
+    cmp eax, TOK_NEQ
+    je .k_neq
+    cmp eax, TOK_LT
+    je .k_lt
+    cmp eax, TOK_LE
+    je .k_le
+    cmp eax, TOK_GT
+    je .k_gt
+    cmp eax, TOK_GE
+    je .k_ge
+    cmp eax, TOK_ANDAND
+    je .k_and
+    cmp eax, TOK_OROR
+    je .k_or
+    cmp eax, TOK_BANG
+    je .k_bang
+    lea rcx, [rel tk_as]
+    jmp .print_kind
+.k_minus: lea rcx, [rel tk_minus]
+    jmp .print_kind
+.k_plus:  lea rcx, [rel tk_plus]
+    jmp .print_kind
+.k_star:  lea rcx, [rel tk_star]
+    jmp .print_kind
+.k_slash: lea rcx, [rel tk_slash]
+    jmp .print_kind
+.k_pct:   lea rcx, [rel tk_pct]
+    jmp .print_kind
+.k_eqeq:  lea rcx, [rel tk_eqeq]
+    jmp .print_kind
+.k_neq:   lea rcx, [rel tk_neq]
+    jmp .print_kind
+.k_lt:    lea rcx, [rel tk_lt]
+    jmp .print_kind
+.k_le:    lea rcx, [rel tk_le]
+    jmp .print_kind
+.k_gt:    lea rcx, [rel tk_gt]
+    jmp .print_kind
+.k_ge:    lea rcx, [rel tk_ge]
+    jmp .print_kind
+.k_and:   lea rcx, [rel tk_and]
+    jmp .print_kind
+.k_or:    lea rcx, [rel tk_or]
+    jmp .print_kind
+.k_bang:  lea rcx, [rel tk_bang]
     jmp .print_kind
 .k_eof:   lea rcx, [rel tk_eof]
     jmp .print_kind
@@ -962,6 +1125,20 @@ section .rdata
     tk_col:          db "COLON   ", 0
     tk_eq:           db "EQ      ", 0
     tk_minus:        db "MINUS   ", 0
+    tk_plus:         db "PLUS    ", 0
+    tk_star:         db "STAR    ", 0
+    tk_slash:        db "SLASH   ", 0
+    tk_pct:          db "PERCENT ", 0
+    tk_eqeq:         db "EQEQ    ", 0
+    tk_neq:          db "NEQ     ", 0
+    tk_lt:           db "LT      ", 0
+    tk_le:           db "LE      ", 0
+    tk_gt:           db "GT      ", 0
+    tk_ge:           db "GE      ", 0
+    tk_and:          db "ANDAND  ", 0
+    tk_or:           db "OROR    ", 0
+    tk_bang:         db "BANG    ", 0
+    tk_as:           db "KW_AS   ", 0
     tk_nl:           db "NEWLINE ", 0
     s_colon:         db ":", 0
     s_space:         db " ", 0

@@ -1,19 +1,9 @@
 ; ============================================================================
-; semantic.asm — AVON v0.0.2 Semantic Analyzer & Type Checker
-; Enforces:
-;   - Exactly one fn main() (E010 missing, E011 duplicate/other)
-;   - Only built-in print(...) calls (E012)
-;   - Variable declarations (let/mut), no same-block redeclaration (E022)
-;   - Immutable reassignment rejected with '= note:' (E020)
-;   - Undeclared variable reference rejected (E023)
-;   - Cannot bind type void to a variable (E026)
-;   - Bidirectional integer literal range check (E024)
-;   - Safe lossless same-signedness widening ONLY (E021 otherwise)
+; semantic.asm — AVON v0.0.3 Semantic Analyzer & Expression Type Checker
 ; ============================================================================
 
 section .text
 
-; sym_lookup(rcx = name_off, edx = name_len) -> eax = sym_id (or -1 if not found)
 sym_lookup:
     push rbx
     push rsi
@@ -21,8 +11,8 @@ sym_lookup:
     push r12
     push r13
     sub rsp, 0x20
-    mov r12, rcx                        ; name_off
-    mov r13d, edx                       ; name_len
+    mov r12, rcx
+    mov r13d, edx
     mov rsi, [rel sym_count]
     mov rdi, [rel ptr_sym_buf]
 .loop:
@@ -55,16 +45,167 @@ sym_lookup:
     pop rbx
     ret
 
-; sym_ptr(ecx = sym_id) -> rax = pointer to symbol struct (48B)
 sym_ptr:
     mov eax, ecx
     imul rax, SYM_SIZE
     add rax, [rel ptr_sym_buf]
     ret
 
-; check_expr_against_expected(ecx = atom_idx, edx = expected_ty) -> eax = resolved_ty (0 on err)
-; If expected_ty == TY_UNKNOWN, infers default type (i32 for ints).
-check_expr_against_expected:
+; unify_pair(ecx = lhs_idx, edx = rhs_idx, r8d = expected_int_ty, r9 = bin_node_ptr) -> eax = unified_ty (0 on err)
+; Handles literal bidirectional inference + lossless same-signedness widening.
+unify_pair:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov r12d, ecx                       ; lhs_idx
+    mov r13d, edx                       ; rhs_idx
+    mov r14d, r8d                       ; expected_int_ty (0 or int type)
+    mov r15, r9                         ; bin_node ptr
+
+    ; Check if lhs / rhs are unconstrained integer literals
+    call ast_at
+    mov ebx, [rax + 0x00]
+    mov [rsp + 0x20], ebx               ; lhs kind
+    mov ecx, r13d
+    call ast_at
+    mov ebx, [rax + 0x00]
+    mov [rsp + 0x24], ebx               ; rhs kind
+
+    cmp dword [rsp + 0x20], AST_LIT_INT
+    jne .lhs_concrete
+    cmp dword [rsp + 0x24], AST_LIT_INT
+    jne .lhs_lit_rhs_conc
+
+    ; Both are integer literals -> use expected_int_ty (or TY_I32 default)
+    mov ebx, r14d
+    test ebx, ebx
+    jnz .both_lit_ty
+    mov ebx, TY_I32
+.both_lit_ty:
+    mov ecx, r12d
+    mov edx, ebx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov ecx, r13d
+    mov edx, ebx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov eax, ebx
+    jmp .ret
+
+.lhs_lit_rhs_conc:
+    ; Typecheck rhs first to get its concrete type
+    mov ecx, r13d
+    mov edx, r14d
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov ebx, eax                        ; rhs concrete ty
+    ; Now infer lhs literal against rhs concrete ty (if rhs is int)
+    mov ecx, ebx
+    call type_is_int
+    test eax, eax
+    jz .lhs_lit_def
+    mov ecx, r12d
+    mov edx, ebx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov eax, ebx
+    jmp .ret
+.lhs_lit_def:
+    mov ecx, r12d
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    jmp .err_mismatch
+
+.lhs_concrete:
+    cmp dword [rsp + 0x24], AST_LIT_INT
+    jne .both_concrete
+    ; lhs concrete, rhs int literal
+    mov ecx, r12d
+    mov edx, r14d
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov ebx, eax                        ; lhs concrete ty
+    mov ecx, ebx
+    call type_is_int
+    test eax, eax
+    jz .rhs_lit_def
+    mov ecx, r13d
+    mov edx, ebx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov eax, ebx
+    jmp .ret
+.rhs_lit_def:
+    mov ecx, r13d
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    jmp .err_mismatch
+
+.both_concrete:
+    mov ecx, r12d
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov ebx, eax                        ; lhs ty
+    mov ecx, r13d
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov r14d, eax                       ; rhs ty
+    ; Check widening either direction
+    mov ecx, ebx
+    mov edx, r14d
+    call type_can_widen
+    test eax, eax
+    jnz .ret_rhs
+    mov ecx, r14d
+    mov edx, ebx
+    call type_can_widen
+    test eax, eax
+    jnz .ret_lhs
+    jmp .err_mismatch
+.ret_rhs:
+    mov eax, r14d
+    jmp .ret
+.ret_lhs:
+    mov eax, ebx
+    jmp .ret
+
+.err_mismatch:
+    lea rcx, [rel e021_code]
+    lea rdx, [rel msg_type_mismatch]
+    mov r8d, [r15 + 0x04]
+    mov r9d, [r15 + 0x08]
+    call diag_err_at
+.fail:
+    xor eax, eax
+.ret:
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; check_expr(ecx = node_idx, edx = expected_ty) -> eax = resolved_ty (0 on err)
+check_expr:
     push rbx
     push r12
     push r13
@@ -73,7 +214,7 @@ check_expr_against_expected:
 
     mov r12d, edx                       ; expected_ty
     call ast_at
-    mov rbx, rax                        ; atom node ptr
+    mov rbx, rax
     mov eax, [rbx + 0x00]
 
     cmp eax, AST_LIT_STR
@@ -86,6 +227,12 @@ check_expr_against_expected:
     je .chk_int
     cmp eax, AST_VAR_REF
     je .chk_var
+    cmp eax, AST_UNARY
+    je .chk_unary
+    cmp eax, AST_CAST
+    je .chk_cast
+    cmp eax, AST_BINARY
+    je .chk_binary
     xor eax, eax
     jmp .ret
 
@@ -100,59 +247,181 @@ check_expr_against_expected:
     jmp .check_compat
 
 .chk_int:
-    ; If expected_ty is an integer type, check literal fits directly in expected_ty!
     mov ecx, r12d
     call type_is_int
     test eax, eax
-    jz .int_no_expect_int
-    ; expected_ty IS an integer type — bidirectional literal inference!
-    mov rcx, [rbx + 0x10]               ; mag_u64
-    mov edx, [rbx + 0x0C]               ; is_neg
-    mov r8d, r12d                       ; target ty
+    jz .int_no_exp
+    mov rcx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
+    mov r8d, r12d
     call int_fits_in_type
     test eax, eax
     jz .err_int_range
-    mov [rbx + 0x18], r12d              ; resolved_ty = expected_ty
+    mov [rbx + 0x18], r12d
     mov eax, r12d
     jmp .ret
-
-.int_no_expect_int:
-    test r12d, r12d                     ; expected_ty == TY_UNKNOWN?
+.int_no_exp:
+    test r12d, r12d
     jnz .err_type_mismatch
-    ; Default unconstrained integer literal -> i32 (must fit in i32!)
     mov rcx, [rbx + 0x10]
     mov edx, [rbx + 0x0C]
     mov r8d, TY_I32
     call int_fits_in_type
     test eax, eax
-    jz .err_int_default_range
+    jz .err_int_def_range
     mov dword [rbx + 0x18], TY_I32
     mov eax, TY_I32
     jmp .ret
 
 .chk_var:
-    mov rcx, [rbx + 0x10]               ; name_off
-    mov edx, [rbx + 0x0C]               ; name_len
+    mov rcx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
     call sym_lookup
     cmp eax, -1
     je .err_undecl
-    mov [rbx + 0x18], eax               ; sym_id
+    mov [rbx + 0x18], eax
     mov ecx, eax
     call sym_ptr
-    mov r13d, [rax + 0x0C]              ; variable's type_id
-    mov [rbx + 0x1C], r13d              ; resolved_ty = variable's type_id
+    mov r13d, [rax + 0x0C]
+    mov [rbx + 0x1C], r13d
+    jmp .check_compat
+
+.chk_unary:
+    cmp dword [rbx + 0x0C], UN_NEG
+    je .un_neg
+    ; UN_NOT: operand must be bool (pass TY_UNKNOWN so non-bool yields E027!)
+    mov ecx, [rbx + 0x10]
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    cmp eax, TY_BOOL
+    jne .err_bad_op
+    mov dword [rbx + 0x18], TY_BOOL
+    mov r13d, TY_BOOL
+    jmp .check_compat
+.un_neg:
+    mov ecx, [rbx + 0x10]
+    mov edx, r12d
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov r13d, eax
+    mov ecx, r13d
+    call type_is_signed_int
+    test eax, eax
+    jz .err_bad_op
+    mov [rbx + 0x18], r13d
+    jmp .check_compat
+
+.chk_cast:
+    ; Target type cannot be void or str
+    mov r13d, [rbx + 0x0C]              ; target_ty
+    cmp r13d, TY_VOID
+    je .err_bad_cast
+    cmp r13d, TY_STR
+    je .err_bad_cast
+    ; Typecheck source expression unconstrained
+    mov ecx, [rbx + 0x10]
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    mov r14d, eax                       ; src_ty
+    cmp r14d, TY_VOID
+    je .err_bad_cast
+    cmp r14d, TY_STR
+    je .err_bad_cast
+    mov [rbx + 0x14], r14d              ; src_ty
+    mov [rbx + 0x18], r13d              ; resolved_ty = target_ty
+    jmp .check_compat
+
+.chk_binary:
+    mov r14d, [rbx + 0x0C]              ; op (BIN_*)
+    cmp r14d, BIN_AND
+    je .bin_logic
+    cmp r14d, BIN_OR
+    je .bin_logic
+    cmp r14d, BIN_EQ
+    jge .bin_cmp
+
+    ; Arithmetic: + - * / %
+    mov ecx, r12d
+    call type_is_int
+    mov r8d, 0
+    test eax, eax
+    jz .arith_go
+    mov r8d, r12d                       ; propagate expected integer type into literal exprs!
+.arith_go:
+    mov ecx, [rbx + 0x10]
+    mov edx, [rbx + 0x14]
+    mov r9, rbx
+    call unify_pair
+    test eax, eax
+    jz .fail
+    mov r13d, eax                       ; unified operand type
+    mov ecx, r13d
+    call type_is_int
+    test eax, eax
+    jz .err_bad_op
+    mov [rbx + 0x18], r13d              ; result type
+    mov [rbx + 0x1C], r13d              ; operand type
+    jmp .check_compat
+
+.bin_cmp:
+    ; Comparison: == != < <= > >=
+    mov ecx, [rbx + 0x10]
+    mov edx, [rbx + 0x14]
+    xor r8d, r8d
+    mov r9, rbx
+    call unify_pair
+    test eax, eax
+    jz .fail
+    mov r13d, eax                       ; unified operand type
+    ; Reject str comparisons in v0.0.3 (scheduled for v0.0.6)
+    cmp r13d, TY_STR
+    je .err_bad_op
+    ; Reject bool with < <= > >= (only == != allowed on bool)
+    cmp r13d, TY_BOOL
+    jne .cmp_ok
+    cmp r14d, BIN_LT
+    jae .err_bad_op
+.cmp_ok:
+    mov [rbx + 0x1C], r13d              ; operand type
+    mov dword [rbx + 0x18], TY_BOOL     ; result type = bool
+    mov r13d, TY_BOOL
+    jmp .check_compat
+
+.bin_logic:
+    ; Logical && || — strictly bool operands, NO truthy/falsy (E027)!
+    mov ecx, [rbx + 0x10]
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    cmp eax, TY_BOOL
+    jne .err_bad_op
+    mov ecx, [rbx + 0x14]
+    xor edx, edx
+    call check_expr
+    test eax, eax
+    jz .fail
+    cmp eax, TY_BOOL
+    jne .err_bad_op
+    mov dword [rbx + 0x18], TY_BOOL
+    mov dword [rbx + 0x1C], TY_BOOL
+    mov r13d, TY_BOOL
 
 .check_compat:
-    test r12d, r12d                     ; TY_UNKNOWN -> accept inferred type r13d
+    test r12d, r12d
     jz .ret_ok
     mov ecx, r13d
     mov edx, r12d
     call type_can_widen
     test eax, eax
     jz .err_type_mismatch
-    mov eax, r12d                       ; converted/target type
+    mov eax, r12d
     jmp .ret
-
 .ret_ok:
     mov eax, r13d
     jmp .ret
@@ -160,38 +429,32 @@ check_expr_against_expected:
 .err_undecl:
     lea rcx, [rel e023_code]
     lea rdx, [rel msg_undecl_var]
-    mov r8d, [rbx + 0x04]
-    mov r9d, [rbx + 0x08]
-    call diag_err_at
-    xor eax, eax
-    jmp .ret
-
+    jmp .diag
 .err_int_range:
     lea rcx, [rel e024_code]
     lea rdx, [rel msg_int_range]
-    mov r8d, [rbx + 0x04]
-    mov r9d, [rbx + 0x08]
-    call diag_err_at
-    xor eax, eax
-    jmp .ret
-
-.err_int_default_range:
+    jmp .diag
+.err_int_def_range:
     lea rcx, [rel e024_code]
     lea rdx, [rel msg_int_i32_range]
-    mov r8d, [rbx + 0x04]
-    mov r9d, [rbx + 0x08]
-    call diag_err_at
-    xor eax, eax
-    jmp .ret
-
+    jmp .diag
 .err_type_mismatch:
     lea rcx, [rel e021_code]
     lea rdx, [rel msg_type_mismatch]
+    jmp .diag
+.err_bad_op:
+    lea rcx, [rel e027_code]
+    lea rdx, [rel msg_bad_op]
+    jmp .diag
+.err_bad_cast:
+    lea rcx, [rel e028_code]
+    lea rdx, [rel msg_bad_cast]
+.diag:
     mov r8d, [rbx + 0x04]
     mov r9d, [rbx + 0x08]
     call diag_err_at
+.fail:
     xor eax, eax
-
 .ret:
     add rsp, 0x28
     pop r14
@@ -252,34 +515,28 @@ sem_check:
     jmp .next
 
 .check_let:
-    ; Check same-block redeclaration (E022)
-    mov rcx, [rbx + 0x10]               ; name_off
-    mov edx, [rbx + 0x0C]               ; name_len
+    mov rcx, [rbx + 0x10]
+    mov edx, [rbx + 0x0C]
     call sym_lookup
     cmp eax, -1
     jne .err_redecl
 
-    ; Extract annotated type (bits 8..15 of rbx+0x18)
     mov eax, [rbx + 0x18]
     shr eax, 8
-    and eax, 0xFF                       ; annot_ty (TY_UNKNOWN=0 if omitted)
+    and eax, 0xFF
     cmp eax, TY_VOID
     je .err_void_var
 
-    ; Type check initializer against annot_ty
-    mov ecx, [rbx + 0x1C]               ; init_node_idx
-    mov edx, eax                        ; expected_ty
-    call check_expr_against_expected
+    mov ecx, [rbx + 0x1C]
+    mov edx, eax
+    call check_expr
     test eax, eax
     jz .fail
-    mov r13d, eax                       ; resolved_ty
-
-    ; Store resolved_ty in bits 16..23 of AST_LET_DECL.0x18
+    mov r13d, eax
     mov ecx, r13d
     shl ecx, 16
     or dword [rbx + 0x18], ecx
 
-    ; Allocate symbol entry
     mov rdi, [rel sym_count]
     cmp rdi, SYM_CAP
     jae .err_sym_ovf
@@ -287,22 +544,22 @@ sem_check:
     imul r14, SYM_SIZE
     add r14, [rel ptr_sym_buf]
     mov rcx, [rbx + 0x10]
-    mov [r14 + 0x00], rcx               ; name_off
+    mov [r14 + 0x00], rcx
     mov ecx, [rbx + 0x0C]
-    mov [r14 + 0x08], ecx               ; name_len
-    mov [r14 + 0x0C], r13d              ; type_id
+    mov [r14 + 0x08], ecx
+    mov [r14 + 0x0C], r13d
     mov ecx, [rbx + 0x18]
     and ecx, 1
-    mov [r14 + 0x10], ecx               ; is_mut
+    mov [r14 + 0x10], ecx
     mov ecx, [rbx + 0x04]
-    mov [r14 + 0x14], ecx               ; decl_line
+    mov [r14 + 0x14], ecx
     mov ecx, [rbx + 0x08]
-    mov [r14 + 0x18], ecx               ; decl_col
+    mov [r14 + 0x18], ecx
     mov rcx, [rel local_count]
-    mov [r14 + 0x1C], ecx               ; local_id
+    mov [r14 + 0x1C], ecx
     inc rcx
     mov [rel local_count], rcx
-    mov dword [r14 + 0x20], 0           ; scope_depth
+    mov dword [r14 + 0x20], 0
     inc rdi
     mov [rel sym_count], rdi
     jmp .next
@@ -313,17 +570,15 @@ sem_check:
     call sym_lookup
     cmp eax, -1
     je .err_undecl_asgn
-    mov [rbx + 0x18], eax               ; store sym_id
+    mov [rbx + 0x18], eax
     mov ecx, eax
     call sym_ptr
-    mov r14, rax                        ; symbol entry
-    ; Check mutability
+    mov r14, rax
     cmp dword [r14 + 0x10], 0
     je .err_immut
-    ; Type check RHS against variable's type
-    mov ecx, [rbx + 0x1C]               ; rhs_node_idx
-    mov edx, [r14 + 0x0C]               ; var type_id
-    call check_expr_against_expected
+    mov ecx, [rbx + 0x1C]
+    mov edx, [r14 + 0x0C]
+    call check_expr
     test eax, eax
     jz .fail
     jmp .next
@@ -338,13 +593,12 @@ sem_check:
     call mem_eq
     test eax, eax
     jz .err_bad_call
-    ; Type check print argument (accepts any v0.0.2 printable type)
-    mov ecx, [rbx + 0x18]               ; arg_node_idx
-    xor edx, edx                        ; TY_UNKNOWN
-    call check_expr_against_expected
+    mov ecx, [rbx + 0x18]
+    xor edx, edx
+    call check_expr
     test eax, eax
     jz .fail
-    mov [rbx + 0x1C], eax               ; resolved arg type
+    mov [rbx + 0x1C], eax
     jmp .next
 
 .next:
@@ -386,7 +640,7 @@ sem_check:
 .err_redecl:
     mov ecx, eax
     call sym_ptr
-    mov r14d, [rax + 0x14]              ; prior decl_line
+    mov r14d, [rax + 0x14]
     lea rcx, [rel e022_code]
     lea rdx, [rel msg_redecl]
     mov r8d, [rbx + 0x04]
@@ -411,7 +665,7 @@ sem_check:
     call diag_err_at
     jmp .fail
 .err_immut:
-    mov r13d, [r14 + 0x14]              ; decl_line
+    mov r13d, [r14 + 0x14]
     lea rcx, [rel e020_code]
     lea rdx, [rel msg_immut]
     mov r8d, [rbx + 0x04]
@@ -439,19 +693,21 @@ sem_check:
     ret
 
 section .rdata
-    s_main_name:      db "main", 0
-    s_print_name:     db "print", 0
-    msg_no_main:      db "missing required 'fn main()' entry point", 0
-    msg_dup_main:     db "duplicate 'fn main()' declaration", 0
-    msg_only_main:    db "only 'fn main()' is supported in v0.0.2 (user functions arrive in v0.0.5)", 0
-    msg_only_print:   db "unknown function call (only 'print' built-in exists in v0.0.2)", 0
-    msg_undecl_var:   db "undeclared variable", 0
-    msg_redecl:       db "cannot re-declare variable in the same scope", 0
-    msg_void_var:     db "cannot declare a variable of type 'void'", 0
-    msg_immut:        db "cannot assign to immutable variable", 0
+    s_main_name:       db "main", 0
+    s_print_name:      db "print", 0
+    msg_no_main:       db "missing required 'fn main()' entry point", 0
+    msg_dup_main:      db "duplicate 'fn main()' declaration", 0
+    msg_only_main:     db "only 'fn main()' is supported in v0.0.3 (user functions arrive in v0.0.5)", 0
+    msg_only_print:    db "unknown function call (only 'print' built-in exists in v0.0.3)", 0
+    msg_undecl_var:    db "undeclared variable", 0
+    msg_redecl:        db "cannot re-declare variable in the same scope", 0
+    msg_void_var:      db "cannot declare a variable of type 'void'", 0
+    msg_immut:         db "cannot assign to immutable variable", 0
     msg_type_mismatch: db "type mismatch (only lossless same-signedness widening is implicit)", 0
-    msg_int_range:    db "integer literal is out of range for target type", 0
+    msg_int_range:     db "integer literal is out of range for target type", 0
     msg_int_i32_range: db "integer literal overflows default type 'i32' (add an explicit annotation like ': i64' or ': u64')", 0
-    msg_sym_ovf:      db "symbol table capacity exceeded", 0
-    note_prev_decl:   db "variable was previously declared on line ", 0
-    note_immut_decl:  db "declared as immutable with 'let' on line ", 0
+    msg_bad_op:        db "invalid operand type for operator", 0
+    msg_bad_cast:      db "invalid explicit 'as' cast (cannot cast to/from 'void' or 'str')", 0
+    msg_sym_ovf:       db "symbol table capacity exceeded", 0
+    note_prev_decl:    db "variable was previously declared on line ", 0
+    note_immut_decl:   db "declared as immutable with 'let' on line ", 0

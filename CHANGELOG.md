@@ -3,6 +3,27 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.3] — 2026-12-24 (Expressions, Casts, Constant Folding & Checked Overflow)
+
+### Added
+- Applied dual **`MIT OR Apache-2.0`** open-source licensing (`LICENSE`, `LICENSE-MIT`, verbatim official `LICENSE-APACHE`), updated `CONTRIBUTING.md`, `README.md`, and `SECURITY.md`, and initialized local git history (`main`, tagged `v0.0.2` and `v0.0.3`).
+- Extended `bootstrap/assembly/lexer.asm` with `+`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, and `as`.
+- Replaced `parse_atom` in `parser.asm` with a full precedence-climbing expression parser (`||` < `&&` < comparisons < `+-` < `*/%` < postfix `as` < unary `-`/`!` < primary & `(expr)`), preserving direct `-INT` folding for `INT64_MIN`.
+- Extended `semantic.asm` with recursive expression type checking, bidirectional literal propagation across binary ops, lossless same-signedness widening, `E027` (invalid operand / no truthy ints / no unsigned negation / no `str` cmp yet), and `E028` (invalid `as` cast).
+- Extended A-IR (`ir.asm`) with virtual temporaries (`IR_LOAD_CONST`, `IR_LOAD_LOCAL`, `IR_STORE_TMP`, `IR_PRINT_TMP`, `IR_BINOP`, `IR_UNOP`, `IR_CAST`, `IR_MOV_TMP`) and short-circuit control-flow labels (`IR_LABEL`, `IR_JMP`, `IR_JZ`, `IR_JNZ`).
+- Added Pass 2 safe straight-line constant folding to `optimizer.asm` (skips overflow and division-by-zero so runtime traps handle them and dead short-circuit branches never fail compilation).
+- Extended `codegen_x64.asm` with exact-width checked x86-64 arithmetic (`i8..i64`, `isize`, `u8..u64`, `usize`) for `+`, `-`, `*`, `/`, `%`, and unary `-`, including divide-by-zero and `INT_MIN / -1` guards jumping to 16-byte-aligned zero-CRT trap stubs (`stderr` diagnostic + exit code `101`).
+- Added `examples/basics/expressions.av` and expanded `tools/test/run_tests.py` from 53 to 81 passing tests (fixing exact `error[E0xx]:` header matching in negative test helpers).
+
+### Fixed
+- Fixed `make_bin_node` stack offset in `parser.asm` (`[rsp + 0x70]`) so `AST_BINARY` diagnostics report the exact operator column.
+- Fixed trap stub stack alignment (`sub rsp, 0x30`, preserving `RSP % 16 == 0` when entered via `jcc`/`jmp`).
+
+### Known Limitations
+- Control flow statements (`if`, `else`, `while`, `for`, `break`, `continue`) arrive in `v0.0.4`.
+- User-defined functions, parameters, returns, recursion, and inner-scope shadowing arrive in `v0.0.5` (final Stage 1 assembly seed before pivoting to self-hosted AVON).
+- String equality/concatenation, arrays, and `f32`/`f64` arrive in Stage 2 (`v0.0.6`).
+
 ## [0.0.2] — 2026-12-24 (Variables & Primitive Types)
 
 ### Added

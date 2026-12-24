@@ -157,9 +157,9 @@ def main() -> int:
     # 3. CLI version / help / errors
     def t_cli_ver_help():
         r = run([AV_EXE, "--version"])
-        assert r.returncode == 0 and "avon 0.0.2" in r.stdout, r.stdout
+        assert r.returncode == 0 and "avon 0.0.3" in r.stdout, r.stdout
         r = run([AV_EXE, "version"])
-        assert r.returncode == 0 and "avon 0.0.2" in r.stdout, r.stdout
+        assert r.returncode == 0 and "avon 0.0.3" in r.stdout, r.stdout
         r = run([AV_EXE, "--help"])
         assert r.returncode == 0 and "av build" in r.stdout
         r = run([AV_EXE])
@@ -243,7 +243,7 @@ def main() -> int:
         assert e.returncode == 0
         assert e.stdout == "Repeated line\nUnique line\nRepeated line\n", repr(e.stdout)
         assert "NOP (deduped)" in c.stdout, c.stdout
-        assert "[pool unique=2 deduped=1]" in c.stdout, c.stdout
+        assert "[pool unique=2 deduped=1" in c.stdout, c.stdout
         return "unique=2 deduped=1 verified"
 
     def t_empty_main():
@@ -322,7 +322,7 @@ def main() -> int:
                 os.remove(out_exe)
             r = run([AV_EXE, "build", p, "-o", out_exe])
             assert r.returncode != 0, f"Expected failure for {rel_path}"
-            assert expected_code in r.stderr, f"Expected {expected_code}, got stderr={r.stderr!r}"
+            assert f"error[{expected_code}]:" in r.stderr, f"Expected error[{expected_code}]:, got stderr={r.stderr!r}"
             if expected_substr:
                 assert expected_substr in r.stderr, f"Expected {expected_substr!r}, got stderr={r.stderr!r}"
             assert not os.path.exists(out_exe), "Failed compile must not emit output exe"
@@ -337,7 +337,7 @@ def main() -> int:
                 f.write(src_text)
             r = run([AV_EXE, "build", src_path, "-o", out_exe])
             assert r.returncode != 0, f"Expected failure for {name}, stdout={r.stdout!r}"
-            assert expected_code in r.stderr, f"Expected {expected_code}, got stderr={r.stderr!r}"
+            assert f"error[{expected_code}]:" in r.stderr, f"Expected error[{expected_code}]:, got stderr={r.stderr!r}"
             if expected_substr:
                 assert expected_substr in r.stderr, f"Expected {expected_substr!r}, got stderr={r.stderr!r}"
             assert not os.path.exists(out_exe)
@@ -455,7 +455,7 @@ def main() -> int:
             f.write(code)
         c, e, _ = compile_and_run(src, "str_dedup_var", ["--emit-ir"])
         assert e.returncode == 0 and e.stdout == "shared\nshared\n"
-        assert "[pool unique=1 deduped=1]" in c.stdout, c.stdout
+        assert "[pool unique=1 deduped=1" in c.stdout, c.stdout
         return "dedup across local+print verified"
 
     def t_v002_large_stack_frame():
@@ -570,6 +570,148 @@ def main() -> int:
     ]
     for n, src, code, sub in inline_negs:
         test(f"v002/err_{n}", make_inline_neg(n, src, code, sub))
+
+    # 13. v0.0.3 Expressions, Precedence, Folding, Casts, Short-Circuit, Checked Overflow Traps
+    def t_v003_example():
+        c, e, out_exe = compile_and_run(
+            os.path.join(ROOT, "examples", "basics", "expressions.av"),
+            "v003_example",
+            ["--emit-ir"],
+        )
+        assert e.returncode == 0
+        expected = "70\ntrue\n90\n3\n2\n1\nA\nfalse\ntrue\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        assert "folded=" in c.stdout and "folded=0" not in c.stdout, c.stdout
+        return f"all 9 lines ok, constant-folded, {os.path.getsize(out_exe)}B"
+
+    def t_v003_precedence_and_runtime_ops():
+        src = os.path.join(OUT_DIR, "v003_ops.av")
+        code = """fn main() {
+    mut x: i32 = 10
+    mut y: i32 = 3
+    let s1 = x + y * 4
+    let s2 = (x + y) * 4
+    let s3 = 100 - 30 - 20
+    let s4 = 20 / 4 * 3
+    let s5 = -x
+    let s6 = -(x - 20)
+    let neg_div = -17 / 5
+    let neg_mod = -17 % 5
+    let u_big: u64 = 18446744073709551610
+    let u_sum = u_big + 5
+    let u_cmp = u_sum > 10
+    let b_eq = true == true
+    let b_ne = true != false
+    let b_not = !false
+    let c_lt = 'a' < 'z'
+    let c_code = 'A' as u32
+    let neg_to_u8 = (-1) as u8
+    let b_to_i32 = true as i32
+    let mixed_widen = (5 as i8) + (1000 as i32)
+    print(s1)
+    print(s2)
+    print(s3)
+    print(s4)
+    print(s5)
+    print(s6)
+    print(neg_div)
+    print(neg_mod)
+    print(u_sum)
+    print(u_cmp)
+    print(b_eq)
+    print(b_ne)
+    print(b_not)
+    print(c_lt)
+    print(c_code)
+    print(neg_to_u8)
+    print(b_to_i32)
+    print(mixed_widen)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v003_ops")
+        assert e.returncode == 0
+        expected = "\n".join([
+            "22", "52", "50", "15", "-10", "10", "-3", "-2",
+            "18446744073709551615", "true", "true", "true", "true",
+            "true", "65", "255", "1", "1005",
+        ]) + "\n"
+        assert e.stdout == expected, f"got:\n{e.stdout!r}\nwant:\n{expected!r}"
+        return "18 runtime/cast/cmp/logic ops ok"
+
+    def t_v003_short_circuit():
+        src = os.path.join(OUT_DIR, "v003_sc.av")
+        code = """fn main() {
+    mut z: i32 = 0
+    mut t = true
+    mut f = false
+    print(f && (10 / z == 1))
+    print(t || (10 / z == 1))
+    print(t && (10 / 2 == 5))
+    print(f || (10 / 2 == 5))
+    print(!f && !(!t))
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "v003_sc")
+        assert e.returncode == 0
+        assert e.stdout == "false\ntrue\ntrue\ntrue\ntrue\n", repr(e.stdout)
+        return "runtime short-circuit avoided div-by-zero"
+
+    def make_trap_test(name: str, src_text: str, expect_err: str):
+        def _fn():
+            src = os.path.join(OUT_DIR, f"trap_{name}.av")
+            out_exe = os.path.join(OUT_DIR, f"trap_{name}.exe")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(src_text)
+            comp = run([AV_EXE, "build", src, "-o", out_exe])
+            assert comp.returncode == 0, f"Compile failed: {comp.stderr}"
+            res = run([out_exe])
+            assert res.returncode == 101, f"Expected exit 101, got {res.returncode} (stdout={res.stdout!r}, stderr={res.stderr!r})"
+            assert expect_err in res.stderr, f"Expected {expect_err!r}, got {res.stderr!r}"
+            return f"exit=101, {res.stderr.strip()}"
+        return _fn
+
+    test("v003/example_expressions", t_v003_example)
+    test("v003/precedence_runtime_casts_cmp", t_v003_precedence_and_runtime_ops)
+    test("v003/short_circuit_no_trap", t_v003_short_circuit)
+
+    trap_cases = [
+        ("i8_add_ovf", "fn main() {\n    let a: i8 = 100\n    let b: i8 = 50\n    print(a + b)\n}\n", "integer overflow"),
+        ("i8_sub_ovf", "fn main() {\n    let a: i8 = -100\n    let b: i8 = 50\n    print(a - b)\n}\n", "integer overflow"),
+        ("i8_mul_ovf", "fn main() {\n    let a: i8 = 20\n    let b: i8 = 10\n    print(a * b)\n}\n", "integer overflow"),
+        ("u8_add_ovf", "fn main() {\n    let a: u8 = 200\n    let b: u8 = 100\n    print(a + b)\n}\n", "integer overflow"),
+        ("u8_sub_udf", "fn main() {\n    let a: u8 = 5\n    let b: u8 = 10\n    print(a - b)\n}\n", "integer overflow"),
+        ("u8_mul_ovf", "fn main() {\n    let a: u8 = 20\n    let b: u8 = 20\n    print(a * b)\n}\n", "integer overflow"),
+        ("i32_add_ovf", "fn main() {\n    let a: i32 = 2000000000\n    let b: i32 = 2000000000\n    print(a + b)\n}\n", "integer overflow"),
+        ("i64_add_ovf", "fn main() {\n    let a: i64 = 9223372036854775807\n    let b: i64 = 1\n    print(a + b)\n}\n", "integer overflow"),
+        ("u64_sub_udf", "fn main() {\n    let a: u64 = 0\n    let b: u64 = 1\n    print(a - b)\n}\n", "integer overflow"),
+        ("i64_min_div_m1", "fn main() {\n    let a: i64 = -9223372036854775808\n    let b: i64 = -1\n    print(a / b)\n}\n", "integer overflow"),
+        ("i8_min_div_m1", "fn main() {\n    let a: i8 = -128\n    let b: i8 = -1\n    print(a / b)\n}\n", "integer overflow"),
+        ("i32_div_zero", "fn main() {\n    let a: i32 = 10\n    let b: i32 = 0\n    print(a / b)\n}\n", "division by zero"),
+        ("i32_mod_zero", "fn main() {\n    let a: i32 = 10\n    let b: i32 = 0\n    print(a % b)\n}\n", "division by zero"),
+        ("u64_div_zero", "fn main() {\n    let a: u64 = 10\n    let b: u64 = 0\n    print(a / b)\n}\n", "division by zero"),
+        ("neg_i64_min", "fn main() {\n    let a: i64 = -9223372036854775808\n    print(-a)\n}\n", "integer overflow"),
+    ]
+    for tn, tsrc, terr in trap_cases:
+        test(f"v003/trap_{tn}", make_trap_test(tn, tsrc, terr))
+
+    v003_negs = [
+        ("and_int_E027", "fn main() {\n    let x = 1 && true\n}\n", "E027", ""),
+        ("not_int_E027", "fn main() {\n    let x = !1\n}\n", "E027", ""),
+        ("add_bool_E027", "fn main() {\n    let x = true + false\n}\n", "E027", ""),
+        ("lt_bool_E027", "fn main() {\n    let x = true < false\n}\n", "E027", ""),
+        ("neg_unsigned_E027", "fn main() {\n    let u: u8 = 5\n    print(-u)\n}\n", "E027", ""),
+        ("cmp_str_E027", 'fn main() {\n    let x = "a" == "b"\n}\n', "E027", ""),
+        ("add_i32_u32_E021", "fn main() {\n    let a: i32 = 1\n    let b: u32 = 2\n    print(a + b)\n}\n", "E021", ""),
+        ("cast_to_void_E028", "fn main() {\n    let x = 1 as void\n}\n", "E028", ""),
+        ("cast_to_str_E028", "fn main() {\n    let x = 1 as str\n}\n", "E028", ""),
+        ("cast_from_str_E028", 'fn main() {\n    let x = "hi" as i32\n}\n', "E028", ""),
+    ]
+    for n, src, code, sub in v003_negs:
+        test(f"v003/err_{n}", make_inline_neg(n, src, code, sub))
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
