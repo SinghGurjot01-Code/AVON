@@ -1,0 +1,6 @@
+fn helper() {
+    print("nope")
+}
+fn main() {
+    print("ok")
+}

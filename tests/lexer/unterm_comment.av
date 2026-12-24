@@ -1,0 +1,4 @@
+/* never closed
+fn main() {
+    print("hi")
+}

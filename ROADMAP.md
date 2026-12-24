@@ -1,0 +1,30 @@
+# AVON Roadmap
+
+Versions are engineering milestones governed by passable acceptance criteria, not artificial calendar deadlines. A version is released only when all of its acceptance criteria pass.
+
+| Version | Milestone | Status | Key Acceptance Criteria |
+| --- | --- | --- | --- |
+| **v0.0.1** | First Light — Native Hello World | **In Progress / Implemented** | Assembly Stage 1 compiler `av.exe`; `.av` recognition; lexer, parser, AST, semantic check, A-IR, optimizer (string dedup), x86-64 machine-code generator, PE32+ executable writer; `fn main() { print("Hello, World!") }` compiles to native `.exe` and prints `Hello, World!`; automated test suite passes. |
+| **v0.0.2** | Variables & Primitive Types | **Completed** | `VirtualAlloc` compiler arenas, multi-line source-excerpt diagnostics, `let`/`mut`, integer/bool/char/str literals, `i8..i64`, `u8..u64`, `isize`, `usize`, `bool`, `char`, `str`, `void`, bidirectional literal inference, lossless same-signedness widening, same-block redecl check, stack locals, printing primitive values (`53/53` tests passing). |
+| **v0.0.3** | Arithmetic & Expressions | **Next** | `+ - * / %`, comparisons, `&& || !` short-circuiting, precedence, explicit casts (`as`), **checked overflow in Debug & Release** (exit `101`), constant folding A-IR pass. |
+| **v0.0.4** | Conditions & Loops | Planned | `if` / `else if` / `else` (`bool` condition required), `while`, `for i in a..b` & `a..=b`, `break`, `continue`, nested loops, CFG basic blocks in A-IR. |
+| **v0.0.5** | Functions, Scopes & Seed Complete | Planned | User-defined `fn` with params & return types, recursion, lexical scoping & inner shadowing, Win64 ABI frames, `av run` and `av check`. **End of Stage 1 assembly seed (`av1`).** |
+| **Stage 2 Pivot** | Early Self-Hosting (`av2`) | Planned | Rewrite the `v0.0.5` compiler in AVON itself; verify `av1` compiles `av2` and `av2` compiles `av2` cleanly (retiring Python Stage 0 assembler path for compiler evolution). |
+| **v0.0.6** | Strings, Arrays & Floats | Planned (in AVON) | `f32`/`f64` (SSE2), UTF-8 string ops & explicit allocating `String`, fixed arrays, slices, bounds checks. |
+| **v0.0.7** | Data Structures | Planned (in AVON) | `struct`, `enum`, tuples, field access, basic pattern matching. |
+| **v0.0.8** | Memory & Errors Foundation | Planned (in AVON) | Minimal heap allocator, `Option<T>` (`Some`/`None`), `Result<T, E>` (`Ok`/`Error`), documented ownership/copy/move foundations. |
+| **v0.0.9** | Modules & Core Stdlib | Planned (in AVON) | `import`, multi-file DAG, `pub` visibility, `std.io`, `std.math`, `std.string`, `std.array`, minimal `av.toml`. |
+| **v0.1.0** | First Usable Language (Lean & Solid) | Planned (in AVON) | Integrated `v0.0.2`–`v0.0.9`, stable Windows x86-64 builds, `av build`/`run`/`check`/`test`, tutorials, full test suite, verified self-hosted `av2`. |
+| **v0.2.0** | Full Ownership, Borrowing & Tooling | Planned | Borrow checker & lifetimes, arenas, `Rc<T>`/`Arc<T>`, `unsafe` blocks, `std.fs`, `std.path`, `std.collections`, `av fmt`, `av clean`. |
+| **v0.3.0** | Expanded Backend & Stdlib | Planned | SSA A-IR passes, native linker, `std.time`, `std.process`, debug info groundwork. |
+| **v0.5.0** | Networking & Concurrency | Planned | `std.net`, `std.http`, `std.thread`, `std.sync`, audited OS-backed `std.crypto`. |
+| **v0.7.0** | Cross-Platform Toolchain | Planned | Linux x86-64 (ELF), ARM64, macOS Mach-O, Android ARM64 `.so`, LSP server. |
+| **v0.9.0** | Full Fixpoint Self-Hosting | Planned | Verified reproducible fixpoint (`SHA256(av_n) == SHA256(av_{n+1})`) with zero foreign bootstrap tools. |
+| **v1.0.0** | Stable Language Release | Planned | Frozen v1 language specification, backward-compatibility guarantee, platform CI matrix, audited stdlib & runtime. |
+
+## Bootstrap Stage Alignment
+
+- **Stage 0 (Current):** Minimal temporary Intel x86-64 assembler (`bootstrap/stage0/asm64.py`) — replaces absent `nasm`/`fasm`/`ml64` on the Windows host. Contains zero `.av` logic.
+- **Stage 1 (Current -> `v0.0.5`):** Compact `av1` seed compiler in Intel x86-64 assembly (`bootstrap/assembly/`). Produces native Windows x86-64 PE32+ executables directly.
+- **Stage 2 (Pivot after `v0.0.5`):** Rewrite compiler in AVON itself (`av2`), compile with `av1`, then build `v0.0.6`–`v0.1.0` directly in AVON.
+- **Stage 3/4/5:** Full feature compiler self-compiles cleanly with verified reproducible SHA-256 fixpoint.

@@ -1,0 +1,24 @@
+// AVON v0.0.2 — Variables, immutability, inference, primitive types & widening
+fn main() {
+    let name = "Gurjot"
+    let age = 20
+    mut score = 100
+    score = 200
+
+    let small: i8 = -42
+    let wide: i64 = small
+    let byte: u8 = 255
+    let big_u: u64 = byte
+    let ready: bool = true
+    let grade: char = 'A'
+
+    print(name)
+    print(age)
+    print(score)
+    print(small)
+    print(wide)
+    print(byte)
+    print(big_u)
+    print(ready)
+    print(grade)
+}

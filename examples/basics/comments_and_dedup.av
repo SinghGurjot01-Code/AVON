@@ -1,0 +1,8 @@
+/* Block comments, line comments, and duplicate string literals
+   exercising the v0.0.1 A-IR optimizer string-pool deduplication pass. */
+fn main() {
+    // Same string printed twice shares one .rdata entry
+    print("Repeated line")
+    print("Unique line")
+    print("Repeated line")
+}

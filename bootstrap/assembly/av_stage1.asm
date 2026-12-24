@@ -1,0 +1,86 @@
+; ============================================================================
+; AVON Stage 1 Compiler (v0.0.2) — Intel x86-64 Assembly Source
+; Entry module linking all compiler stages via %include.
+; Produces native Windows x86-64 PE32+ av.exe importing ONLY kernel32.dll.
+; Zero LLVM. Zero CRT. Zero external assembler/linker at .av compile time.
+; ============================================================================
+
+import kernel32.dll: GetCommandLineA, GetStdHandle, CreateFileA, GetFileSize, ReadFile, WriteFile, CloseHandle, VirtualAlloc, ExitProcess
+
+entry av_entry
+
+%include "defs.inc"
+%include "win32.asm"
+%include "diag.asm"
+%include "types.asm"
+%include "lexer.asm"
+%include "parser.asm"
+%include "semantic.asm"
+%include "ir.asm"
+%include "optimizer.asm"
+%include "codegen_x64.asm"
+%include "pe_writer.asm"
+%include "main.asm"
+
+section .bss
+    align 16
+    h_stdout:           resq 1
+    h_stderr:           resq 1
+    io_written:         resd 1
+    io_read:            resd 1
+    had_error:          resd 1
+    flag_emit_tokens:   resd 1
+    flag_emit_ast:      resd 1
+    flag_emit_ir:       resd 1
+    flag_has_out:       resd 1
+    align 8
+    ; Dynamic VirtualAlloc arena pointers
+    ptr_src_buf:        resq 1
+    src_cap:            resq 1
+    ptr_tok_buf:        resq 1
+    ptr_str_raw_buf:    resq 1
+    ptr_ast_buf:        resq 1
+    ptr_sym_buf:        resq 1
+    ptr_ir_buf:         resq 1
+    ptr_slot_to_pool:   resq 1
+    ptr_pool_buf:       resq 1
+    ptr_pool_meta_buf:  resq 1
+    ptr_local_meta_buf: resq 1
+    ptr_fixup_buf:      resq 1
+    ptr_code_buf:       resq 1
+    ptr_pe_buf:         resq 1
+
+    ; Counts & compiler state
+    src_len:            resq 1
+    tok_count:          resq 1
+    str_raw_len:        resq 1
+    ast_count:          resq 1
+    sym_count:          resq 1
+    local_count:        resq 1
+    ir_count:           resq 1
+    slot_count:         resq 1
+    pool_len:           resq 1
+    pool_count:         resq 1
+    opt_dedup_count:    resq 1
+    code_len:           resq 1
+    fixup_count:        resq 1
+    pe_len:             resq 1
+    main_fn_idx:        resq 1
+    main_fn_count:      resq 1
+    argv_count:         resq 1
+    frame_size:         resq 1
+    rt_need_u64:        resd 1
+    rt_need_i64:        resd 1
+    rt_need_bool:       resd 1
+    rt_need_char:       resd 1
+    rt_off_u64:         resd 1
+    rt_off_i64:         resd 1
+    rt_off_bool:        resd 1
+    rt_off_char:        resd 1
+    align 8
+    argv_ptrs:          resq ARGV_MAX
+    argv_buf:           resb ARGV_BUF_CAP
+    in_path_ptr:        resq 1
+    out_path_buf:       resb PATH_BUF_CAP
+    num_tmp_buf:        resb 32
+    caret_buf:          resb 256

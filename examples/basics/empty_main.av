@@ -1,0 +1,3 @@
+// Valid empty entry point; exits cleanly with code 0
+fn main() {
+}

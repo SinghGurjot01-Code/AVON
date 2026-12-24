@@ -1,0 +1,7 @@
+// Supported string escape sequences in v0.0.1
+fn main() {
+    print("Tabs:\tA\tB")
+    print("Quotes: \"AVON\"")
+    print("Backslash: D:\\AVON")
+    print("Two\nLines")
+}

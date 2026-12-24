@@ -1,0 +1,6 @@
+fn main() {
+    print("first")
+}
+fn main() {
+    print("second")
+}

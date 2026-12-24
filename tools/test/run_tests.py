@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""
+AVON v0.0.1 Automated Test Suite
+Runs lexer, parser, semantic, A-IR/optimizer, codegen, PE32+ format,
+integration, CLI, determinism, and regression checks strictly under D:\\AVON.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import struct
+import subprocess
+import sys
+from typing import List, Tuple
+
+ROOT = r"D:\AVON"
+AV_EXE = os.path.join(ROOT, "build", "bootstrap", "av.exe")
+OUT_DIR = os.path.join(ROOT, "tests", "integration", ".out")
+ASM_TOOL = os.path.join(ROOT, "bootstrap", "stage0", "asm64.py")
+STAGE1_ASM = os.path.join(ROOT, "bootstrap", "assembly", "av_stage1.asm")
+
+
+def run(cmd: List[str], cwd: str = ROOT) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+
+
+def parse_pe32plus(path: str) -> dict:
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[0:2] == b"MZ", "Missing MZ signature"
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    assert data[pe_off : pe_off + 4] == b"PE\x00\x00", "Missing PE signature"
+    machine, n_sects, timestamp, _, _, opt_sz, chars = struct.unpack_from("<HHIIIHH", data, pe_off + 4)
+    opt_off = pe_off + 24
+    magic = struct.unpack_from("<H", data, opt_off)[0]
+    entry_rva = struct.unpack_from("<I", data, opt_off + 0x10)[0]
+    image_base = struct.unpack_from("<Q", data, opt_off + 0x18)[0]
+    sect_align, file_align = struct.unpack_from("<II", data, opt_off + 0x20)
+    size_of_image, size_of_headers = struct.unpack_from("<II", data, opt_off + 0x38)
+    subsystem, dll_chars = struct.unpack_from("<HH", data, opt_off + 0x44)
+    imp_rva, imp_size = struct.unpack_from("<II", data, opt_off + 0x70 + 8)
+
+    sects = []
+    sec_off = opt_off + opt_sz
+    for i in range(n_sects):
+        raw_name = data[sec_off + i * 40 : sec_off + i * 40 + 8]
+        name = raw_name.split(b"\x00", 1)[0].decode("ascii")
+        vsize, va, rsize, rptr, _, _, _, _, schars = struct.unpack_from("<IIIIIIHHI", data, sec_off + i * 40 + 8)
+        sects.append({"name": name, "vsize": vsize, "va": va, "rsize": rsize, "rptr": rptr, "chars": schars})
+
+    def rva_to_off(rva: int) -> int:
+        for s in sects:
+            if s["rptr"] and s["va"] <= rva < s["va"] + max(s["vsize"], s["rsize"]):
+                return s["rptr"] + (rva - s["va"])
+        raise AssertionError(f"RVA 0x{rva:x} not mapped in any initialized section")
+
+    # Parse imports
+    imports = []
+    if imp_rva:
+        cur = rva_to_off(imp_rva)
+        while True:
+            oft, ts, fc, name_rva, ft = struct.unpack_from("<IIIII", data, cur)
+            if name_rva == 0:
+                break
+            n_off = rva_to_off(name_rva)
+            n_end = data.index(b"\x00", n_off)
+            dll = data[n_off:n_end].decode("ascii")
+            fns = []
+            ilt_off = rva_to_off(oft if oft else ft)
+            j = 0
+            while True:
+                thunk = struct.unpack_from("<Q", data, ilt_off + j * 8)[0]
+                if thunk == 0:
+                    break
+                hn_off = rva_to_off(thunk) + 2
+                hn_end = data.index(b"\x00", hn_off)
+                fns.append(data[hn_off:hn_end].decode("ascii"))
+                j += 1
+            imports.append((dll, fns))
+            cur += 20
+
+    return {
+        "size": len(data),
+        "machine": machine,
+        "timestamp": timestamp,
+        "magic": magic,
+        "entry_rva": entry_rva,
+        "image_base": image_base,
+        "sect_align": sect_align,
+        "file_align": file_align,
+        "size_of_image": size_of_image,
+        "size_of_headers": size_of_headers,
+        "subsystem": subsystem,
+        "dll_chars": dll_chars,
+        "sections": sects,
+        "imports": imports,
+        "raw": data,
+    }
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        h.update(f.read())
+    return h.hexdigest().upper()
+
+
+def compile_and_run(av_file: str, name: str, extra_flags: List[str] | None = None) -> Tuple[subprocess.CompletedProcess, subprocess.CompletedProcess, str]:
+    out_exe = os.path.join(OUT_DIR, f"{name}.exe")
+    cmd = [AV_EXE, "build", av_file, "-o", out_exe]
+    if extra_flags:
+        cmd.extend(extra_flags)
+    comp = run(cmd)
+    assert comp.returncode == 0, f"Compile failed for {av_file}:\nstdout: {comp.stdout}\nstderr: {comp.stderr}"
+    assert os.path.isfile(out_exe), f"Output exe not created: {out_exe}"
+    exe_res = run([out_exe])
+    return comp, exe_res, out_exe
+
+
+def main() -> int:
+    if os.path.exists(OUT_DIR):
+        shutil.rmtree(OUT_DIR)
+    os.makedirs(OUT_DIR, exist_ok=True)
+
+    results: List[Tuple[str, bool, str]] = []
+
+    def test(name: str, fn):
+        try:
+            detail = fn() or "ok"
+            results.append((name, True, detail))
+        except Exception as exc:
+            results.append((name, False, str(exc)))
+
+    # 1. PE32+ verification of Stage 1 av.exe itself
+    def t_pe_av():
+        pe = parse_pe32plus(AV_EXE)
+        assert pe["machine"] == 0x8664
+        assert pe["magic"] == 0x020B
+        assert pe["subsystem"] == 3
+        assert pe["timestamp"] == 0
+        assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
+        assert b"LLVM" not in pe["raw"].upper()
+        return f"{pe['size']}B, imports=kernel32.dll only, zero LLVM"
+
+    # 2. Deterministic Stage 1 rebuild
+    def t_repro_av():
+        av2 = os.path.join(OUT_DIR, "av_repro.exe")
+        r = run([sys.executable, ASM_TOOL, STAGE1_ASM, "-o", av2])
+        assert r.returncode == 0, r.stderr
+        h1 = sha256_file(AV_EXE)
+        h2 = sha256_file(av2)
+        assert h1 == h2, f"Mismatch: {h1} != {h2}"
+        return f"SHA256={h1[:16]}..."
+
+    # 3. CLI version / help / errors
+    def t_cli_ver_help():
+        r = run([AV_EXE, "--version"])
+        assert r.returncode == 0 and "avon 0.0.2" in r.stdout, r.stdout
+        r = run([AV_EXE, "version"])
+        assert r.returncode == 0 and "avon 0.0.2" in r.stdout, r.stdout
+        r = run([AV_EXE, "--help"])
+        assert r.returncode == 0 and "av build" in r.stdout
+        r = run([AV_EXE])
+        assert r.returncode != 0
+        r = run([AV_EXE, "nonexistent_cmd"])
+        assert r.returncode != 0 and "E001" in r.stderr
+        r = run([AV_EXE, "build"])
+        assert r.returncode != 0 and "E001" in r.stderr
+        r = run([AV_EXE, "build", "foo.txt"])
+        assert r.returncode != 0 and "E001" in r.stderr
+        r = run([AV_EXE, "build", r"D:\AVON\tests\compiler\does_not_exist.av"])
+        assert r.returncode != 0 and "E009" in r.stderr
+        return "8 CLI checks"
+
+    # 4. Core Hello World integration + PE inspection + determinism
+    def t_hello():
+        hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+        comp, exe_res, out_exe = compile_and_run(hello_av, "hello", ["--emit-tokens", "--emit-ast", "--emit-ir"])
+        assert exe_res.returncode == 0
+        assert exe_res.stdout == "Hello, World!\n", repr(exe_res.stdout)
+        assert exe_res.stderr == ""
+        pe = parse_pe32plus(out_exe)
+        assert pe["machine"] == 0x8664 and pe["magic"] == 0x020B and pe["subsystem"] == 3
+        assert pe["timestamp"] == 0
+        assert pe["imports"] == [("kernel32.dll", ["GetStdHandle", "WriteFile", "ExitProcess"])]
+        assert b"LLVM" not in pe["raw"].upper()
+        # Deterministic compile check
+        out2 = os.path.join(OUT_DIR, "hello_2.exe")
+        comp2 = run([AV_EXE, "build", hello_av, "-o", out2])
+        assert comp2.returncode == 0
+        assert sha256_file(out_exe) == sha256_file(out2)
+        return f"output='Hello, World!', {pe['size']}B PE32+, deterministic"
+
+    # 5. Default -o path (outputs <stem>.exe in CWD)
+    def t_default_out():
+        def_dir = os.path.join(OUT_DIR, "def_cwd")
+        os.makedirs(def_dir, exist_ok=True)
+        hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+        r = run([AV_EXE, "build", hello_av], cwd=def_dir)
+        assert r.returncode == 0, r.stderr
+        expected_exe = os.path.join(def_dir, "hello.exe")
+        assert os.path.isfile(expected_exe)
+        e = run([expected_exe], cwd=def_dir)
+        assert e.returncode == 0 and e.stdout == "Hello, World!\n"
+        return "default ./hello.exe verified"
+
+    # 6. Spaces in input/output file path
+    def t_spaces_path():
+        sp_dir = os.path.join(OUT_DIR, "dir with spaces")
+        os.makedirs(sp_dir, exist_ok=True)
+        src = os.path.join(sp_dir, "my hello.av")
+        out = os.path.join(sp_dir, "my hello out.exe")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write('fn main() {\n    print("Spaces OK")\n}\n')
+        c = run([AV_EXE, "build", src, "-o", out])
+        assert c.returncode == 0, c.stderr
+        e = run([out])
+        assert e.returncode == 0 and e.stdout == "Spaces OK\n"
+        return "quoted paths with spaces verified"
+
+    # 7. Examples: multi_print, escapes, comments_and_dedup, empty_main
+    def t_multi_print():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "examples", "basics", "multi_print.av"), "multi_print")
+        assert e.returncode == 0
+        assert e.stdout == "AVON v0.0.1\nWrite simple. Run native.\nZero LLVM. Zero VM.\n", repr(e.stdout)
+        return "3 lines"
+
+    def t_escapes():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "examples", "basics", "escapes.av"), "escapes")
+        assert e.returncode == 0
+        expected = 'Tabs:\tA\tB\nQuotes: "AVON"\nBackslash: D:\\AVON\nTwo\nLines\n'
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        return "\\t \\\" \\\\ \\n verified"
+
+    def t_dedup_opt():
+        c, e, _ = compile_and_run(
+            os.path.join(ROOT, "examples", "basics", "comments_and_dedup.av"),
+            "dedup",
+            ["--emit-ir"],
+        )
+        assert e.returncode == 0
+        assert e.stdout == "Repeated line\nUnique line\nRepeated line\n", repr(e.stdout)
+        assert "NOP (deduped)" in c.stdout, c.stdout
+        assert "[pool unique=2 deduped=1]" in c.stdout, c.stdout
+        return "unique=2 deduped=1 verified"
+
+    def t_empty_main():
+        _, e, out_exe = compile_and_run(os.path.join(ROOT, "examples", "basics", "empty_main.av"), "empty_main")
+        assert e.returncode == 0 and e.stdout == ""
+        pe = parse_pe32plus(out_exe)
+        assert pe["machine"] == 0x8664
+        return f"exit=0, empty stdout, {pe['size']}B"
+
+    # 8. CRLF line endings & embedded \0 & empty string literal
+    def t_embedded_nul():
+        src = os.path.join(OUT_DIR, "embedded_nul.av")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write('fn main() {\n    print("A\\0B")\n}\n')
+        out_exe = os.path.join(OUT_DIR, "embedded_nul.exe")
+        comp = run([AV_EXE, "build", src, "-o", out_exe])
+        assert comp.returncode == 0, comp.stderr
+        raw = subprocess.run([out_exe], capture_output=True)
+        assert raw.returncode == 0
+        assert raw.stdout == b"A\x00B\n", repr(raw.stdout)
+        return "raw bytes b'A\\x00B\\n' verified"
+
+    def t_crlf_and_empty_str():
+        src = os.path.join(OUT_DIR, "crlf_test.av")
+        with open(src, "wb") as f:
+            f.write(b'fn main() {\r\n    print("")\r\n    print("CRLF OK")\r\n}\r\n')
+        c, e, _ = compile_and_run(src, "crlf_test", ["--emit-tokens"])
+        assert e.returncode == 0 and e.stdout == "\nCRLF OK\n", repr(e.stdout)
+        assert "IDENT   3:5 print" in c.stdout, c.stdout
+        return "CRLF line numbers & empty string verified"
+
+    # 9. Parser fixtures
+    def t_single_line():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "tests", "parser", "single_line.av"), "single_line")
+        assert e.returncode == 0 and e.stdout == "one\ntwo\nthree\n"
+        return "';' separated single-line ok"
+
+    def t_newline_brace():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "tests", "parser", "newline_brace.av"), "newline_brace")
+        assert e.returncode == 0 and e.stdout == "Allman brace\n"
+        return "newline before '{' ok"
+
+    def t_special_in_str():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "tests", "lexer", "ok_special_in_str.av"), "special_str")
+        assert e.returncode == 0 and e.stdout == "bad @ char\n"
+        return "non-ASCII/symbol inside string ok"
+
+    # 10. Multi-sector PE32+ (.text > 512B and .rdata > 512B)
+    def t_large_sections():
+        src = os.path.join(OUT_DIR, "large_sections.av")
+        lines = ["fn main() {"]
+        expected_parts = []
+        for i in range(25):
+            msg = f"AVON multi-sector check line #{i:02d}: 0123456789ABCDEF"
+            lines.append(f'    print("{msg}")')
+            expected_parts.append(msg + "\n")
+        lines.append("}")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        _, e, out_exe = compile_and_run(src, "large_sections")
+        assert e.returncode == 0
+        assert e.stdout == "".join(expected_parts)
+        pe = parse_pe32plus(out_exe)
+        text_s = next(s for s in pe["sections"] if s["name"] == ".text")
+        rdata_s = next(s for s in pe["sections"] if s["name"] == ".rdata")
+        assert text_s["vsize"] > 512 and rdata_s["vsize"] > 512
+        return f".text={text_s['vsize']}B, .rdata={rdata_s['vsize']}B, total={pe['size']}B"
+
+    # 11. Negative diagnostic tests (unique out_exe per test so failures never cascade)
+    def make_neg_test(rel_path: str, expected_code: str, expected_substr: str = ""):
+        def _fn():
+            p = os.path.join(ROOT, rel_path)
+            safe = rel_path.replace("\\", "_").replace(".", "_")
+            out_exe = os.path.join(OUT_DIR, f"neg_{safe}.exe")
+            if os.path.exists(out_exe):
+                os.remove(out_exe)
+            r = run([AV_EXE, "build", p, "-o", out_exe])
+            assert r.returncode != 0, f"Expected failure for {rel_path}"
+            assert expected_code in r.stderr, f"Expected {expected_code}, got stderr={r.stderr!r}"
+            if expected_substr:
+                assert expected_substr in r.stderr, f"Expected {expected_substr!r}, got stderr={r.stderr!r}"
+            assert not os.path.exists(out_exe), "Failed compile must not emit output exe"
+            return r.stderr.splitlines()[0].strip()
+        return _fn
+
+    def make_inline_neg(name: str, src_text: str, expected_code: str, expected_substr: str = ""):
+        def _fn():
+            src_path = os.path.join(OUT_DIR, f"neg_{name}.av")
+            out_exe = os.path.join(OUT_DIR, f"neg_{name}.exe")
+            with open(src_path, "w", encoding="utf-8") as f:
+                f.write(src_text)
+            r = run([AV_EXE, "build", src_path, "-o", out_exe])
+            assert r.returncode != 0, f"Expected failure for {name}, stdout={r.stdout!r}"
+            assert expected_code in r.stderr, f"Expected {expected_code}, got stderr={r.stderr!r}"
+            if expected_substr:
+                assert expected_substr in r.stderr, f"Expected {expected_substr!r}, got stderr={r.stderr!r}"
+            assert not os.path.exists(out_exe)
+            return r.stderr.splitlines()[0].strip()
+        return _fn
+
+    # 12. v0.0.2 Variables, Types, Widening, Literals, Boundaries, Large Frame
+    def t_v002_example():
+        _, e, out_exe = compile_and_run(
+            os.path.join(ROOT, "examples", "basics", "variables_and_types.av"),
+            "v002_example",
+            ["--emit-tokens", "--emit-ast", "--emit-ir"],
+        )
+        assert e.returncode == 0
+        expected = "Gurjot\n20\n200\n-42\n-42\n255\n255\ntrue\nA\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        return f"all 9 lines ok, {os.path.getsize(out_exe)}B PE32+"
+
+    def t_v002_digit_now_works():
+        _, e, _ = compile_and_run(os.path.join(ROOT, "tests", "lexer", "digit_not_yet.av"), "digit_now_ok")
+        assert e.returncode == 0 and e.stdout == "123\n"
+        return "print(123) -> '123'"
+
+    def t_v002_int_boundaries():
+        src = os.path.join(OUT_DIR, "int_bounds.av")
+        code = """fn main() {
+    let min8: i8 = -128
+    let max8: i8 = 127
+    let min16: i16 = -32768
+    let max16: i16 = 32767
+    let min32: i32 = -2147483648
+    let max32: i32 = 2147483647
+    let min64: i64 = -9223372036854775808
+    let max64: i64 = 9223372036854775807
+    let min_is: isize = -42
+    let u8_max: u8 = 255
+    let u16_max: u16 = 65535
+    let u32_max: u32 = 4294967295
+    let u64_max: u64 = 18446744073709551615
+    let us_val: usize = 0x10_20
+    let bin_val = 0b1010_0101
+    let zero_u: u64 = 0
+    let zero_i: i64 = 0
+    print(min8)
+    print(max8)
+    print(min16)
+    print(max16)
+    print(min32)
+    print(max32)
+    print(min64)
+    print(max64)
+    print(min_is)
+    print(u8_max)
+    print(u16_max)
+    print(u32_max)
+    print(u64_max)
+    print(us_val)
+    print(bin_val)
+    print(zero_u)
+    print(zero_i)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "int_bounds")
+        assert e.returncode == 0
+        expected = "\n".join([
+            "-128", "127", "-32768", "32767", "-2147483648", "2147483647",
+            "-9223372036854775808", "9223372036854775807", "-42",
+            "255", "65535", "4294967295", "18446744073709551615",
+            "4128", "165", "0", "0",
+        ]) + "\n"
+        assert e.stdout == expected, f"got:\n{e.stdout!r}\nwant:\n{expected!r}"
+        return "all 17 min/max/hex/bin/underscore boundaries ok"
+
+    def t_v002_bool_char_str_copy():
+        src = os.path.join(OUT_DIR, "bcs_copy.av")
+        code = """fn main() {
+    let f = false
+    let t = true
+    let c1 = 'Z'
+    let c2 = '\\t'
+    let c3 = '\\''
+    let s1 = "alpha"
+    mut s2 = s1
+    s2 = "beta"
+    mut n = 5
+    n = 9
+    print(f)
+    print(t)
+    print(c1)
+    print(c2)
+    print(c3)
+    print(s1)
+    print(s2)
+    print(n)
+    print(false)
+    print(true)
+    print('Q')
+    print(-7)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        c, e, _ = compile_and_run(src, "bcs_copy", ["--emit-ir"])
+        assert e.returncode == 0
+        expected = "false\ntrue\nZ\n\t\n'\nalpha\nbeta\n9\nfalse\ntrue\nQ\n-7\n"
+        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+        return "bool/char/str copy/mut/literal print ok"
+
+    def t_v002_str_dedup_across_locals():
+        src = os.path.join(OUT_DIR, "str_dedup_var.av")
+        code = 'fn main() {\n    let a = "shared"\n    print("shared")\n    print(a)\n}\n'
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        c, e, _ = compile_and_run(src, "str_dedup_var", ["--emit-ir"])
+        assert e.returncode == 0 and e.stdout == "shared\nshared\n"
+        assert "[pool unique=1 deduped=1]" in c.stdout, c.stdout
+        return "dedup across local+print verified"
+
+    def t_v002_large_stack_frame():
+        src = os.path.join(OUT_DIR, "large_frame.av")
+        lines = ["fn main() {"]
+        for i in range(30):
+            lines.append(f"    let v{i}: i64 = {i * 10}")
+        lines.append("    print(v0)")
+        lines.append("    print(v15)")
+        lines.append("    print(v29)")
+        lines.append("}")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        _, e, _ = compile_and_run(src, "large_frame")
+        assert e.returncode == 0 and e.stdout == "0\n150\n290\n", repr(e.stdout)
+        return "30 i64 locals (frame > 256B, disp32) ok"
+
+    def t_v002_widening_chains():
+        src = os.path.join(OUT_DIR, "widen.av")
+        code = """fn main() {
+    let a: i8 = -100
+    let b: i16 = a
+    let c: i32 = b
+    let d: i64 = c
+    let u0: u8 = 200
+    let u1: u16 = u0
+    let u2: u32 = u1
+    let u3: u64 = u2
+    print(d)
+    print(u3)
+}
+"""
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        _, e, _ = compile_and_run(src, "widen")
+        assert e.returncode == 0 and e.stdout == "-100\n200\n", repr(e.stdout)
+        return "i8->i64 & u8->u64 widening ok"
+
+    def t_v002_multiline_diag_format():
+        src = os.path.join(OUT_DIR, "diag_fmt.av")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("fn main() {\n    let age = 20\n    age = 25\n}\n")
+        r = run([AV_EXE, "build", src, "-o", os.path.join(OUT_DIR, "diag_fmt.exe")])
+        assert r.returncode != 0
+        assert "error[E020]:" in r.stderr
+        assert "-->" in r.stderr and "3:5" in r.stderr
+        assert "3 |     age = 25" in r.stderr
+        assert "= note: declared as immutable with 'let' on line 2" in r.stderr
+        return "multi-line excerpt + note verified"
+
+    test("pe/av_exe_headers", t_pe_av)
+    test("bootstrap/reproducible_av_exe", t_repro_av)
+    test("cli/version_help_errors", t_cli_ver_help)
+    test("integration/hello_world", t_hello)
+    test("integration/default_output_path", t_default_out)
+    test("integration/spaces_in_paths", t_spaces_path)
+    test("integration/multi_print", t_multi_print)
+    test("integration/escapes", t_escapes)
+    test("compiler/optimizer_string_dedup", t_dedup_opt)
+    test("integration/empty_main", t_empty_main)
+    test("lexer/crlf_and_empty_string", t_crlf_and_empty_str)
+    test("runtime/embedded_nul_utf8_len", t_embedded_nul)
+    test("parser/single_line_semicolons", t_single_line)
+    test("parser/newline_before_brace", t_newline_brace)
+    test("lexer/special_char_in_string", t_special_in_str)
+    test("compiler/large_multisector_pe32plus", t_large_sections)
+
+    neg_cases = [
+        ("lexer/err_bad_char_E004", r"tests\lexer\bad_char.av", "E004"),
+        ("lexer/err_bad_escape_E003", r"tests\lexer\bad_escape.av", "E003"),
+        ("lexer/err_unterm_str_E002", r"tests\lexer\unterm_str.av", "E002"),
+        ("lexer/err_unterm_comment_E014", r"tests\lexer\unterm_comment.av", "E014"),
+        ("parser/err_missing_fn_E005", r"tests\parser\missing_fn.av", "E005"),
+        ("parser/err_missing_brace_E006", r"tests\parser\missing_brace.av", "E006"),
+        ("parser/err_missing_sep_E007", r"tests\parser\missing_sep.av", "E007"),
+        ("parser/err_bad_arg_token_E008", r"tests\parser\non_string_arg.av", "E008"),
+        ("compiler/err_missing_main_E010", r"tests\compiler\missing_main.av", "E010"),
+        ("compiler/err_dup_main_E011", r"tests\compiler\dup_main.av", "E011"),
+        ("compiler/err_non_main_fn_E011", r"tests\compiler\non_main_fn.av", "E011"),
+        ("compiler/err_unknown_call_E012", r"tests\compiler\unknown_call.av", "E012"),
+    ]
+    for name, rel, code in neg_cases:
+        test(name, make_neg_test(rel, code))
+
+    test("v002/example_variables_and_types", t_v002_example)
+    test("v002/digit_literal_print_123", t_v002_digit_now_works)
+    test("v002/integer_boundaries_hex_bin", t_v002_int_boundaries)
+    test("v002/bool_char_str_copy_mut", t_v002_bool_char_str_copy)
+    test("v002/str_dedup_across_locals", t_v002_str_dedup_across_locals)
+    test("v002/large_stack_frame_disp32", t_v002_large_stack_frame)
+    test("v002/lossless_widening_chains", t_v002_widening_chains)
+    test("v002/multiline_diag_with_note", t_v002_multiline_diag_format)
+
+    inline_negs = [
+        ("immut_reassign_E020", "fn main() {\n    let x = 1\n    x = 2\n}\n", "E020", "line 2"),
+        ("same_block_redecl_E022", "fn main() {\n    let x = 1\n    let x = 2\n}\n", "E022", "line 2"),
+        ("undecl_read_E023", "fn main() {\n    print(nope)\n}\n", "E023", ""),
+        ("undecl_assign_E023", "fn main() {\n    nope = 5\n}\n", "E023", ""),
+        ("narrow_i64_i32_E021", "fn main() {\n    let a: i64 = 1\n    let b: i32 = a\n}\n", "E021", ""),
+        ("sign_i32_u32_E021", "fn main() {\n    let a: i32 = 1\n    let b: u32 = a\n}\n", "E021", ""),
+        ("cross_u8_i16_E021", "fn main() {\n    let a: u8 = 1\n    let b: i16 = a\n}\n", "E021", ""),
+        ("isize_distinct_E021", "fn main() {\n    let a: i64 = 1\n    let b: isize = a\n}\n", "E021", ""),
+        ("mut_type_change_E021", 'fn main() {\n    mut x = 1\n    x = "hi"\n}\n', "E021", ""),
+        ("i8_overflow_E024", "fn main() {\n    let x: i8 = 128\n}\n", "E024", ""),
+        ("i8_underflow_E024", "fn main() {\n    let x: i8 = -129\n}\n", "E024", ""),
+        ("u8_neg_E024", "fn main() {\n    let x: u8 = -1\n}\n", "E024", ""),
+        ("default_i32_ovf_E024", "fn main() {\n    let x = 2147483648\n}\n", "E024", ""),
+        ("u64_lit_ovf_E024", "fn main() {\n    let x: u64 = 18446744073709551616\n}\n", "E024", ""),
+        ("float_lit_unimpl_E025", "fn main() {\n    let x = 3.14\n}\n", "E025", ""),
+        ("float_type_unimpl_E025", "fn main() {\n    let x: f64 = 3\n}\n", "E025", ""),
+        ("void_var_E026", "fn main() {\n    let x: void = 0\n}\n", "E026", ""),
+    ]
+    for n, src, code, sub in inline_negs:
+        test(f"v002/err_{n}", make_inline_neg(n, src, code, sub))
+
+    passed = sum(1 for _, ok, _ in results if ok)
+    failed = len(results) - passed
+    for name, ok, detail in results:
+        tag = "PASS" if ok else "FAIL"
+        print(f"[{tag}] {name:<38} {detail}")
+    print(f"\nSummary: {passed}/{len(results)} passed, {failed} failed")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

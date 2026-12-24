@@ -1,0 +1,30 @@
+# AVON Build Artifacts (generated under D:\AVON\build)
+build/bootstrap/*.exe
+build/bootstrap/*.lst
+build/bootstrap/*.map
+build/compiler/*
+build/objects/*
+build/binaries/*
+
+# Preserve directory READMEs
+!build/bootstrap/README.md
+!build/compiler/README.md
+!build/objects/README.md
+!build/binaries/README.md
+
+# Local temporary test outputs
+tests/integration/.out/
+*.tmp
+*.obj
+*.pdb
+*.ilk
+
+# Python bytecode from temporary Stage 0 assembler / test scripts
+__pycache__/
+*.py[cod]
+
+# Editor / OS metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
