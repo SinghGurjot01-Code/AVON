@@ -1,0 +1,71 @@
+// AVON v0.5.0 Example: const, type aliases, traits, generic trait bounds & f"..." string interpolation
+
+import std.string
+
+const APP_NAME: str = "AVON"
+const BASE_SCORE: i64 = 100
+const BONUS: i64 = BASE_SCORE / 4
+const PI: f64 = 3.14
+
+type Score = i64
+type Coord = (i32, i32)
+
+trait Describable {
+    fn describe(&self) -> str
+    fn kind(&self) -> str {
+        return "item"
+    }
+}
+
+struct Player {
+    name: str,
+    score: Score,
+}
+
+impl Describable for Player {
+    fn describe(&self) -> str {
+        return f"Player({self.name}, {self.score})"
+    }
+    fn kind(&self) -> str {
+        return "player"
+    }
+}
+
+impl Describable for i32 {
+    fn describe(&self) -> str {
+        return f"num={*self}"
+    }
+}
+
+struct Boxed<T> {
+    inner: T,
+}
+
+impl<T: Describable> Describable for Boxed<T> {
+    fn describe(&self) -> str {
+        return f"Boxed[{self.inner.describe()}]"
+    }
+}
+
+fn show<T: Describable>(item: &T) {
+    print(f"[{item.kind()}] {item.describe()}")
+}
+
+fn main() {
+    const LOCAL_K: i64 = 5
+    let total: Score = BASE_SCORE + BONUS + LOCAL_K
+    let pt: Coord = (3, 7)
+
+    let p = Player { name: "Ada", score: total }
+    show(&p)
+
+    let n: i32 = 42
+    show(&n)
+
+    let b = Boxed::<Player> { inner: Player { name: "Linus", score: 200 } }
+    show(&b)
+
+    print(f"{APP_NAME} v0.5.0: pt=({pt.0}, {pt.1}) pi={PI} ok={true} ch={'!'} {{braces}}")
+    print(int_to_str(-98765))
+    print(float_to_str(2.5))
+}

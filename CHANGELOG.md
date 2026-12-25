@@ -3,6 +3,26 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.5.0] — 2026-12-25 (`trait` & Generic Trait Bounds, `const`, `type` Aliases & `f"..."` String Interpolation)
+
+### Added
+- **Traits, Default Methods & Generic Bounds (`compiler/*.av`):**
+  - `[pub] trait Name { fn req(&self) -> T; fn def(&self) -> T { ... } }` supporting required signatures and default method implementations.
+  - `impl Trait for Type { ... }` for structs, enums, AND primitive types (`i32`, `str`, etc.), plus conditional generic `impl<T: Trait> Trait for Struct<T> { ... }`.
+  - Generic trait bounds (`<T: Trait>`, multi-bound `<T: A + B>`) verified at monomorphization with diagnostics `E100` (missing required method), `E101` (signature mismatch), `E102` (unknown trait), and `E103` (unsatisfied trait bound).
+- **Compile-Time Constants (`const`):**
+  - Top-level `[pub] const NAME: Type = expr` and block-scoped local `const NAME: Type = expr` evaluated at compile time (arithmetic, bitwise, logical, comparisons, unary ops, `as` casts, cross-module `pub const`) with cycle/non-const detection (`E104`), `E089` visibility, and `E020` immutability.
+- **Type Aliases (`type`):**
+  - `[pub] type Name = TargetType` transparently resolved across primitives, tuples, structs, enums, and generic types (`Result`, `Option`, etc.) with cycle detection (`E104`) and `E089` visibility.
+- **Interpolated Strings (`f"..."`) & Native `to_str` Runtime:**
+  - `f"Hello, {name}! x={a + b}, ok={flag}, pi={3.14}, {{escaped}}"` supporting `str`, all integers (`i8..i64`, `u8..u64`, `isize`, `usize`), `f32`/`f64`, `bool`, `char`, and nested expressions (`E105` on unformattable types / syntax errors).
+  - Native x86-64 `rt_i64_to_str`, `rt_u64_to_str`, `rt_f64_to_str`, and `rt_char_to_str` stubs (assembled via `bootstrap/stage0/asm64.py`, working identically on Windows PE32+ and Linux ELF64).
+  - Added `int_to_str`, `uint_to_str`, `float_to_str`, and `bool_to_str` to [std/strings/string.av](std/strings/string.av).
+- **Examples, VS Code Grammar, CI & Tests:**
+  - Added [examples/basics/traits_consts_fstrings.av](examples/basics/traits_consts_fstrings.av), updated [editors/vscode/syntaxes/avon.tmLanguage.json](editors/vscode/syntaxes/avon.tmLanguage.json), expanded `tools/test/run_tests.py` to **238/238 passed** (`113/113` on `av1`), and added `traits_consts_fstrings` to live Windows/Ubuntu CI parity execution.
+- **Verified `v0.5.0` 3-generation Stage 3 modular self-hosting fixpoint:**
+  - `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,114,624 B`, SHA-256 `0350D40F95FAE015CB04794AC05241DB6A80265B4842206C5A77E8F617811254`
+
 ## [0.4.1] — 2026-12-25 (Linux x86-64 ELF64 Hardening & GitHub Actions Windows + Live Ubuntu CI)
 
 ### Fixed

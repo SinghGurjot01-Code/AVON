@@ -224,6 +224,26 @@ pub fn state_init() -> i64 {
     gset(s, 1528, __mem_alloc(8192))      // ptr_enum_gtid (1024 * 8B)
     gset(s, 1536, 0)                      // target_os (0=windows-x64, 1=linux-x64)
     gset(s, 1544, __mem_alloc(256))       // ptr_lin_offs (24 * 8B Linux syscall trampoline .text offsets)
+    gset(s, 1552, __mem_alloc(32768))     // ptr_const (512 * 64B)
+    gset(s, 1560, 0)                      // const_count
+    gset(s, 1568, __mem_alloc(32768))     // ptr_alias (512 * 64B)
+    gset(s, 1576, 0)                      // alias_count
+    gset(s, 1584, __mem_alloc(16384))     // ptr_trait (256 * 64B)
+    gset(s, 1592, 0)                      // trait_count
+    gset(s, 1600, __mem_alloc(65536))     // ptr_tmethod (1024 * 64B)
+    gset(s, 1608, 0)                      // tmethod_count
+    gset(s, 1616, __mem_alloc(65536))     // ptr_timpl (1024 * 64B)
+    gset(s, 1624, 0)                      // timpl_count
+    gset(s, 1632, __mem_alloc(65536))     // ptr_tbound (2048 * 32B)
+    gset(s, 1640, 0)                      // tbound_count
+    gset(s, 1648, 0)                      // need_rt_i64_str
+    gset(s, 1656, 0)                      // off_rt_i64_str
+    gset(s, 1664, 0)                      // need_rt_u64_str
+    gset(s, 1672, 0)                      // off_rt_u64_str
+    gset(s, 1680, 0)                      // need_rt_f64_str
+    gset(s, 1688, 0)                      // off_rt_f64_str
+    gset(s, 1696, 0)                      // need_rt_char_str
+    gset(s, 1704, 0)                      // off_rt_char_str
     return s
 }
 
@@ -1153,4 +1173,99 @@ pub fn parse_f64_bits(src: i64, start: i64, n: i64) -> i64 {
     if e >= 2047 { return __bit_shl(2047, 52) }
     if e <= 0 { return 0 }
     return __bit_or(__bit_shl(e, 52), __bit_and(frac53, __bit_shl(1, 52) - 1))
+}
+
+// ---- v0.5.0: const, type alias, trait, trait method, trait impl & trait bound tables ----
+
+pub fn const_at(s: i64, id: i64) -> i64 { return gget(s, 1552) + __bit_shl(id, 6) }
+pub fn alias_at(s: i64, id: i64) -> i64 { return gget(s, 1568) + __bit_shl(id, 6) }
+pub fn trait_at(s: i64, id: i64) -> i64 { return gget(s, 1584) + __bit_shl(id, 6) }
+pub fn tmethod_at(s: i64, id: i64) -> i64 { return gget(s, 1600) + __bit_shl(id, 6) }
+pub fn timpl_at(s: i64, id: i64) -> i64 { return gget(s, 1616) + __bit_shl(id, 6) }
+pub fn tbound_at(s: i64, id: i64) -> i64 { return gget(s, 1632) + __bit_shl(id, 5) }
+
+pub fn const_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1560)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = const_at(s, i)
+        let own = __bit_and(i64_get(p, 48), 65535)
+        if own == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = const_at(s, i)
+        let own = __bit_and(i64_get(p, 48), 65535)
+        let is_p = __bit_shr(i64_get(p, 48), 32)
+        if mod_imports(s, cm, own) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if is_p != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn alias_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1576)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = alias_at(s, i)
+        if i64_get(p, 24) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = alias_at(s, i)
+        if mod_imports(s, cm, i64_get(p, 24)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if i64_get(p, 32) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn trait_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1592)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = trait_at(s, i)
+        if i64_get(p, 32) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = trait_at(s, i)
+        if mod_imports(s, cm, i64_get(p, 32)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if i64_get(p, 40) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn type_implements_trait(s: i64, owner_ty: i64, tid: i64) -> bool {
+    let cnt = gget(s, 1624)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = timpl_at(s, i)
+        if i64_get(p, 48) == tid && i64_get(p, 16) == owner_ty { return true }
+        i = i + 1
+    }
+    return false
 }

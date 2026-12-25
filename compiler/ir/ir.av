@@ -1361,6 +1361,67 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
         }
         return rt_tmp
     }
+    if k == 50 {
+        let astart = i64_get(p, 24)
+        let pcnt = i64_get(p, 32)
+        if pcnt == 0 {
+            let slot = gget(s, 272)
+            gset(s, 272, slot + 1)
+            let sraw_p = gget(s, 48)
+            if !ir_emit(s, 2, slot, sraw_p, 0) { return -1 }
+            let t = alloc_temp(s)
+            if !ir_emit(s, 9, t, slot, 0) { return -1 }
+            return t
+        }
+        mut acc: i64 = -1
+        mut pi: i64 = 0
+        while pi < pcnt {
+            let pex = i64_get(gget(s, 136), __bit_shl(astart + pi, 3))
+            let pty = ast_expr_ty(s, pex)
+            let vt = lower_expr(s, pex)
+            if vt < 0 { return -1 }
+            mut st: i64 = vt
+            if pty == 12 {
+                let sraw = gget(s, 40)
+                let toff = gget(s, 48)
+                __mem_copy(sraw + toff, __str_ptr("true"), 4)
+                __mem_copy(sraw + toff + 4, __str_ptr("false"), 5)
+                gset(s, 48, toff + 9)
+                let tslot = gget(s, 272)
+                gset(s, 272, tslot + 2)
+                if !ir_emit(s, 2, tslot, toff, 4) { return -1 }
+                if !ir_emit(s, 2, tslot + 1, toff + 4, 5) { return -1 }
+                st = alloc_temp(s)
+                let lf = alloc_label(s)
+                let ld = alloc_label(s)
+                if !ir_emit(s, 22, lf, vt, 0) { return -1 }
+                if !ir_emit(s, 9, st, tslot, 0) { return -1 }
+                if !ir_emit(s, 21, ld, 0, 0) { return -1 }
+                if !ir_emit(s, 20, lf, 0, 0) { return -1 }
+                if !ir_emit(s, 9, st, tslot + 1, 0) { return -1 }
+                if !ir_emit(s, 20, ld, 0, 0) { return -1 }
+            } else if pty != 14 {
+                mut vt2 = vt
+                mut pty2 = pty
+                if pty == 15 {
+                    vt2 = alloc_temp(s)
+                    if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+                    pty2 = 16
+                }
+                st = alloc_temp(s)
+                if !ir_emit(s, 52, st, vt2, pty2) { return -1 }
+            }
+            if acc < 0 {
+                acc = st
+            } else {
+                let nacc = alloc_temp(s)
+                if !ir_emit(s, 34, nacc, 6, __bit_or(__bit_shl(acc, 32), st)) { return -1 }
+                acc = nacc
+            }
+            pi = pi + 1
+        }
+        return acc
+    }
     return -1
 }
 
@@ -1860,6 +1921,12 @@ pub fn emit_ir(s: i64) {
             put_nl(0)
         } else if op == 6 {
             put_str(0, "  NOP (deduped)\n")
+        } else if op == 52 {
+            put_str(0, "  TO_STR t")
+            put_u64(s, 0, i64_get(p, 8))
+            put_str(0, " <- t")
+            put_u64(s, 0, i64_get(p, 16))
+            put_nl(0)
         } else if op == 5 {
             put_str(0, "  FN_END\n")
         } else {

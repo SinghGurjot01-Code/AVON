@@ -172,7 +172,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V040 = "avon 0.4." in _ver_out
+    IS_V050 = "avon 0.5." in _ver_out
+    IS_V040 = IS_V050 or ("avon 0.4." in _ver_out)
     IS_V030 = IS_V040 or ("avon 0.3.0" in _ver_out)
     IS_V020 = IS_V030 or ("avon 0.2.0" in _ver_out)
     IS_V010 = IS_V020 or ("avon 0.1.0" in _ver_out)
@@ -183,7 +184,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V040:
+        if IS_V050:
+            exp_ver = "avon 0.5."
+        elif IS_V040:
             exp_ver = "avon 0.4."
         elif IS_V030:
             exp_ver = "avon 0.3.0"
@@ -2695,6 +2698,263 @@ fn main() {
                 test("v040/linux_elf64_hello", t_v040_linux_elf64_hello)
                 test("v040/linux_elf64_complex_program", t_v040_linux_elf64_complex)
                 test("v040/linux_elf64_cli_and_default_out", t_v040_linux_cli_and_default_out)
+
+                if IS_V050:
+                    def t_v050_const_top_local_and_errors():
+                        mdir = os.path.join(OUT_DIR, "v050_const")
+                        os.makedirs(mdir, exist_ok=True)
+                        with open(os.path.join(mdir, "defs.av"), "w", encoding="utf-8") as f:
+                            f.write('pub const PUB_K: i64 = 40\nconst PRIV_K: i64 = 9\n')
+                        src = os.path.join(mdir, "main.av")
+                        with open(src, "w", encoding="utf-8") as f:
+                            f.write("""import defs
+const A: i64 = PUB_K + 2
+const NEG: i32 = -7
+const MASK: u64 = (1 as u64 << 8) - 1
+const TAG: str = "ok"
+const FLAG: bool = !false && (A == 42)
+const CH: char = 'Z'
+const PI: f64 = 3.5
+
+fn main() {
+    const LOCAL: i64 = A * 2
+    print(A)
+    print(LOCAL)
+    print(NEG)
+    print(MASK)
+    print(TAG)
+    print(FLAG)
+    print(CH)
+    print(PI)
+}
+""")
+                        _, e, _ = compile_and_run(src, "v050_const_ok")
+                        assert e.returncode == 0, e.stderr
+                        assert e.stdout == "42\n84\n-7\n255\nok\ntrue\nZ\n3.5\n", repr(e.stdout)
+
+                        # Negative: E089 private const
+                        p_priv = os.path.join(mdir, "bad_priv.av")
+                        with open(p_priv, "w", encoding="utf-8") as f:
+                            f.write("import defs\nfn main() { print(PRIV_K) }\n")
+                        r = run([AV_EXE, "check", p_priv])
+                        assert r.returncode != 0 and "E089" in r.stderr, r.stderr
+
+                        # Negative: E020 assign to const
+                        p_ass = os.path.join(mdir, "bad_assign.av")
+                        with open(p_ass, "w", encoding="utf-8") as f:
+                            f.write("const X: i32 = 1\nfn main() { X = 2 }\n")
+                        r = run([AV_EXE, "check", p_ass])
+                        assert r.returncode != 0 and "E020" in r.stderr, r.stderr
+
+                        # Negative: E104 cyclic const & non-const initializer
+                        p_cyc = os.path.join(mdir, "bad_cyc.av")
+                        with open(p_cyc, "w", encoding="utf-8") as f:
+                            f.write("const A: i32 = B + 1\nconst B: i32 = A + 1\nfn main() {}\n")
+                        r = run([AV_EXE, "check", p_cyc])
+                        assert r.returncode != 0 and "E104" in r.stderr, r.stderr
+
+                        p_nc = os.path.join(mdir, "bad_nc.av")
+                        with open(p_nc, "w", encoding="utf-8") as f:
+                            f.write("fn main() { let x = 5\n const Y: i32 = x + 1\n print(Y) }\n")
+                        r = run([AV_EXE, "check", p_nc])
+                        assert r.returncode != 0 and "E104" in r.stderr, r.stderr
+                        return "top/local/pub const + exprs + E089/E020/E104 ok"
+
+                    def t_v050_type_aliases_and_errors():
+                        mdir = os.path.join(OUT_DIR, "v050_alias")
+                        os.makedirs(mdir, exist_ok=True)
+                        with open(os.path.join(mdir, "tdefs.av"), "w", encoding="utf-8") as f:
+                            f.write("pub type Num = i64\ntype SecretNum = i32\n")
+                        src = os.path.join(mdir, "main.av")
+                        with open(src, "w", encoding="utf-8") as f:
+                            f.write("""import tdefs
+struct Pt { x: i32, y: i32 }
+type Point = Pt
+type Pair = (Num, str)
+type Res = Result<Num, str>
+
+fn mk(v: Num) -> Res {
+    return Ok(v + 1)
+}
+
+fn main() {
+    let p = Point { x: 4, y: 9 }
+    let pr: Pair = (mk(10).unwrap(), "hi")
+    print(p.x + p.y)
+    print(pr.0)
+    print(pr.1)
+}
+""")
+                        _, e, _ = compile_and_run(src, "v050_alias_ok")
+                        assert e.returncode == 0, e.stderr
+                        assert e.stdout == "13\n11\nhi\n", repr(e.stdout)
+
+                        # Negative: E104 cyclic type alias
+                        p_cyc = os.path.join(mdir, "bad_cyc.av")
+                        with open(p_cyc, "w", encoding="utf-8") as f:
+                            f.write("type A = B\ntype B = A\nfn main() {}\n")
+                        r = run([AV_EXE, "check", p_cyc])
+                        assert r.returncode != 0 and "E104" in r.stderr, r.stderr
+
+                        # Negative: E089 private alias
+                        p_priv = os.path.join(mdir, "bad_priv.av")
+                        with open(p_priv, "w", encoding="utf-8") as f:
+                            f.write("import tdefs\nfn main() { let x: SecretNum = 1\n print(x) }\n")
+                        r = run([AV_EXE, "check", p_priv])
+                        assert r.returncode != 0 and "E089" in r.stderr, r.stderr
+                        return "type aliases (prim/struct/tuple/Result/pub) + E104/E089 ok"
+
+                    def t_v050_traits_bounds_and_defaults():
+                        src = os.path.join(OUT_DIR, "v050_traits.av")
+                        with open(src, "w", encoding="utf-8") as f:
+                            f.write("""trait Named {
+    fn name(&self) -> str
+    fn tag(&self) -> str {
+        return "default"
+    }
+}
+
+trait Scored {
+    fn score(&self) -> i32
+}
+
+struct Bot {
+    id: str,
+    pts: i32,
+}
+
+impl Named for Bot {
+    fn name(&self) -> str { return self.id }
+}
+
+impl Scored for Bot {
+    fn score(&self) -> i32 { return self.pts }
+}
+
+impl Named for str {
+    fn name(&self) -> str { return *self }
+    fn tag(&self) -> str { return "text" }
+}
+
+fn summarize<T: Named + Scored>(x: &T) {
+    print(f"{x.tag()}:{x.name()}={x.score()}")
+}
+
+fn show_name<T: Named>(x: &T) {
+    print(f"{x.tag()}:{x.name()}")
+}
+
+fn main() {
+    let b = Bot { id: "R2", pts: 99 }
+    summarize(&b)
+    let s = "hello"
+    show_name(&s)
+}
+""")
+                        _, e, _ = compile_and_run(src, "v050_traits_ok")
+                        assert e.returncode == 0, e.stderr
+                        assert e.stdout == "default:R2=99\ntext:hello\n", repr(e.stdout)
+                        return "traits, default methods, primitive impl, multi-bound <T: A + B> ok"
+
+                    def t_v050_trait_errors():
+                        tdir = os.path.join(OUT_DIR, "v050_tr_err")
+                        os.makedirs(tdir, exist_ok=True)
+                        # E100: missing required method
+                        f0 = os.path.join(tdir, "e100.av")
+                        with open(f0, "w", encoding="utf-8") as f:
+                            f.write("trait T { fn req(&self) -> i32 }\nstruct S { x: i32 }\nimpl T for S {}\nfn main() {}\n")
+                        r = run([AV_EXE, "check", f0])
+                        assert r.returncode != 0 and "E100" in r.stderr, r.stderr
+
+                        # E101: signature mismatch
+                        f1 = os.path.join(tdir, "e101.av")
+                        with open(f1, "w", encoding="utf-8") as f:
+                            f.write('trait T { fn req(&self) -> i32 }\nstruct S { x: i32 }\nimpl T for S { fn req(&self) -> str { return "no" } }\nfn main() {}\n')
+                        r = run([AV_EXE, "check", f1])
+                        assert r.returncode != 0 and "E101" in r.stderr, r.stderr
+
+                        # E102: unknown trait
+                        f2 = os.path.join(tdir, "e102.av")
+                        with open(f2, "w", encoding="utf-8") as f:
+                            f.write("struct S { x: i32 }\nimpl Ghost for S {}\nfn main() {}\n")
+                        r = run([AV_EXE, "check", f2])
+                        assert r.returncode != 0 and "E102" in r.stderr, r.stderr
+
+                        # E103: unsatisfied generic bound
+                        f3 = os.path.join(tdir, "e103.av")
+                        with open(f3, "w", encoding="utf-8") as f:
+                            f.write("trait T { fn req(&self) -> i32 }\nstruct S { x: i32 }\nfn use_t<X: T>(v: &X) -> i32 { return v.req() }\nfn main() { let s = S { x: 1 }\n print(use_t(&s)) }\n")
+                        r = run([AV_EXE, "check", f3])
+                        assert r.returncode != 0 and "E103" in r.stderr, r.stderr
+                        return "E100 missing, E101 sig mismatch, E102 unknown trait, E103 bound failed ok"
+
+                    def t_v050_fstring_and_to_str():
+                        src = os.path.join(OUT_DIR, "v050_fstr.av")
+                        with open(src, "w", encoding="utf-8") as f:
+                            f.write("""import std.string
+
+fn main() {
+    let min64: i64 = -9223372036854775808
+    let bigu: u64 = 18446744073709551615
+    let flt: f64 = -12.75
+    let z: i32 = 0
+    print(f"empty={f""}|min={min64}|u={bigu}")
+    print(f"f={flt}|z={z}|b={false}|c={'A'}|esc={{x}}")
+    print(int_to_str(0))
+    print(uint_to_str(42))
+    print(float_to_str(3.0))
+    print(bool_to_str(true))
+}
+""")
+                        _, e, _ = compile_and_run(src, "v050_fstr_ok")
+                        assert e.returncode == 0, e.stderr
+                        expected = (
+                            "empty=|min=-9223372036854775808|u=18446744073709551615\n"
+                            "f=-12.75|z=0|b=false|c=A|esc={x}\n"
+                            "0\n42\n3.0\ntrue\n"
+                        )
+                        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+
+                        # Negative: E105 unformattable struct & unmatched '}'
+                        b1 = os.path.join(OUT_DIR, "v050_fstr_bad1.av")
+                        with open(b1, "w", encoding="utf-8") as f:
+                            f.write('struct S { x: i32 }\nfn main() { let s = S { x: 1 }\n print(f"{s}") }\n')
+                        r = run([AV_EXE, "check", b1])
+                        assert r.returncode != 0 and "E105" in r.stderr, r.stderr
+
+                        b2 = os.path.join(OUT_DIR, "v050_fstr_bad2.av")
+                        with open(b2, "w", encoding="utf-8") as f:
+                            f.write('fn main() { print(f"oops }") }\n')
+                        r = run([AV_EXE, "check", b2])
+                        assert r.returncode != 0 and "E105" in r.stderr, r.stderr
+                        return "f-strings (i64::MIN/u64::MAX/f64/bool/char/nested/escapes) + std.string + E105 ok"
+
+                    def t_v050_example_and_linux_elf64():
+                        ex = os.path.join(ROOT, "examples", "basics", "traits_consts_fstrings.av")
+                        _, e, _ = compile_and_run(ex, "v050_example")
+                        assert e.returncode == 0, e.stderr
+                        expected = (
+                            "[player] Player(Ada, 130)\n"
+                            "[item] num=42\n"
+                            "[item] Boxed[Player(Linus, 200)]\n"
+                            "AVON v0.5.0: pt=(3, 7) pi=3.14 ok=true ch=! {braces}\n"
+                            "-98765\n"
+                            "2.5\n"
+                        )
+                        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+                        out_elf = os.path.join(OUT_DIR, "v050_example_linux")
+                        c = run([AV_EXE, "build", "--target", "linux-x64", ex, "-o", out_elf])
+                        assert c.returncode == 0, c.stderr
+                        elf = parse_elf64(out_elf)
+                        assert elf["entry"] == 0x401000
+                        return f"examples/basics/traits_consts_fstrings.av Win + Linux ELF64 ({elf['size']}B) ok"
+
+                    test("v050/const_top_local_and_errors", t_v050_const_top_local_and_errors)
+                    test("v050/type_aliases_and_errors", t_v050_type_aliases_and_errors)
+                    test("v050/traits_bounds_and_defaults", t_v050_traits_bounds_and_defaults)
+                    test("v050/err_trait_E100_E101_E102_E103", t_v050_trait_errors)
+                    test("v050/fstring_interpolation_and_to_str", t_v050_fstring_and_to_str)
+                    test("v050/example_traits_consts_fstrings", t_v050_example_and_linux_elf64)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

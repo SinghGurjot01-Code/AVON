@@ -27,13 +27,36 @@
       ]
     },
     "strings": {
-      "name": "string.quoted.double.avon",
-      "begin": "\"",
-      "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.avon",
-          "match": "\\\\[nrt\\\\\"'0]"
+          "name": "string.interpolated.avon",
+          "begin": "f\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.avon",
+              "match": "\\{\\{|\\}\\}|\\\\[nrt\\\\\"'0]"
+            },
+            {
+              "name": "meta.embedded.expression.avon",
+              "begin": "\\{",
+              "end": "\\}",
+              "patterns": [
+                { "include": "$self" }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.avon",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.avon",
+              "match": "\\\\[nrt\\\\\"'0]"
+            }
+          ]
         }
       ]
     },
@@ -76,7 +99,7 @@
         },
         {
           "name": "keyword.declaration.avon",
-          "match": "\\b(fn|let|mut|struct|enum|impl|import|pub)\\b"
+          "match": "\\b(fn|let|mut|const|type|trait|struct|enum|impl|import|pub)\\b"
         },
         {
           "name": "keyword.operator.word.avon",

@@ -39,6 +39,9 @@ pub fn kw_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "import") { return 62 }
     if str_eq_buf(p, n, "pub") { return 63 }
     if str_eq_buf(p, n, "impl") { return 64 }
+    if str_eq_buf(p, n, "const") { return 65 }
+    if str_eq_buf(p, n, "type") { return 66 }
+    if str_eq_buf(p, n, "trait") { return 67 }
     return 1
 }
 
@@ -302,6 +305,70 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
                 if !tok_emit(s, 46, sl, sc, i - start, fbits) { return false }
             } else {
                 if !tok_emit(s, 14, sl, sc, base, val) { return false }
+            }
+        } else if ch == 102 && i + 1 < slen && u8_get(src, i + 1) == 34 {
+            // Interpolated string literal: f"..."
+            let sl = line
+            let sc = col
+            i = i + 2
+            col = col + 2
+            let content_start = i
+            mut bdepth: i64 = 0
+            mut in_q: i64 = 0
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 10 || c2 == 13 { break }
+                if bdepth == 0 {
+                    if c2 == 34 {
+                        let content_end = i
+                        i = i + 1
+                        col = col + 1
+                        closed = true
+                        if !tok_emit(s, 68, sl, sc, content_end - content_start, content_start) { return false }
+                        break
+                    } else if c2 == 92 {
+                        if i + 1 >= slen { break }
+                        let nc = u8_get(src, i + 1)
+                        if nc == 10 || nc == 13 { break }
+                        i = i + 2
+                        col = col + 2
+                    } else if c2 == 123 {
+                        if i + 1 < slen && u8_get(src, i + 1) == 123 {
+                            i = i + 2; col = col + 2
+                        } else {
+                            bdepth = 1
+                            i = i + 1; col = col + 1
+                        }
+                    } else if c2 == 125 {
+                        if i + 1 < slen && u8_get(src, i + 1) == 125 {
+                            i = i + 2; col = col + 2
+                        } else {
+                            diag_at(s, "E105", "unmatched '}' in f-string (use '}}' for literal '}')", line, col)
+                            return false
+                        }
+                    } else {
+                        i = i + 1; col = col + 1
+                    }
+                } else {
+                    if in_q != 0 {
+                        if c2 == 92 && i + 1 < slen { i = i + 2; col = col + 2 }
+                        else if c2 == in_q { in_q = 0; i = i + 1; col = col + 1 }
+                        else { i = i + 1; col = col + 1 }
+                    } else if c2 == 34 || c2 == 39 {
+                        in_q = c2; i = i + 1; col = col + 1
+                    } else if c2 == 123 {
+                        bdepth = bdepth + 1; i = i + 1; col = col + 1
+                    } else if c2 == 125 {
+                        bdepth = bdepth - 1; i = i + 1; col = col + 1
+                    } else {
+                        i = i + 1; col = col + 1
+                    }
+                }
+            }
+            if !closed {
+                diag_at(s, "E002", "unterminated f-string literal", sl, sc)
+                return false
             }
         } else if is_alpha(ch) {
             let start = i

@@ -36,3 +36,19 @@ pub fn index_of_byte(s: str, b: u8) -> Option<usize> {
     }
     return None
 }
+
+pub fn int_to_str(v: i64) -> str {
+    return f"{v}"
+}
+
+pub fn uint_to_str(v: u64) -> str {
+    return f"{v}"
+}
+
+pub fn float_to_str(v: f64) -> str {
+    return f"{v}"
+}
+
+pub fn bool_to_str(v: bool) -> str {
+    return f"{v}"
+}

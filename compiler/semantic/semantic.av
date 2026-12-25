@@ -583,9 +583,6 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
             if argc != 1 { diag_at(s, "E051", "str.contains(needle) takes 1 argument", ln, cl); return 0 }
             if check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 14) == 0 { return 0 }
             mid = 6; ret_ty = 12
-        } else {
-            diag_at(s, "E063", "unknown method on 'str'", ln, cl)
-            return 0
         }
     } else if ty_is_array(s, rty) || ty_is_slice(s, rty) {
         if str_eq_buf(mp, mlen, "len") {
@@ -762,7 +759,8 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
             diag_at(s, "E063", "unknown method on Vec<T>", ln, cl)
             return 0
         }
-    } else {
+    }
+    if mid == 0 {
         mut base_ty = raw_rty
         if ty_is_ref(s, base_ty) { base_ty = ty_elem(s, base_ty) }
         let fid = impl_fn_lookup(s, base_ty, moff, mlen, 1)
@@ -968,6 +966,7 @@ pub fn instantiate_gtype(s: i64, gtid: i64, args_p: i64, argc: i64) -> i64 {
         diag_err(s, "E076", "wrong number of generic type arguments")
         return 0
     }
+    if !check_tparam_bounds(s, tps, tpc, args_p, 1, 1) { return 0 }
     let mcnt = gget(s, 1480)
     let targs = gget(s, 1456)
     mut mi: i64 = 0
@@ -1063,55 +1062,80 @@ pub fn instantiate_gtype(s: i64, gtid: i64, args_p: i64, argc: i64) -> i64 {
         return 0
     }
 
-    // Instantiate all matching generic impl<T> Name<T> blocks
+    // Instantiate all matching generic impl<T> [Trait for] Name<T> blocks
     let gicnt = gget(s, 1432)
     let src = gget(s, 0)
     mut gi: i64 = 0
     while gi < gicnt {
         let gip = gimpl_at(s, gi)
         if i64_get(gip, 8) == glen && i64_get(gip, 24) == argc && mod_imports(s, i64_get(gip, 40), gmod) && mem_eq(src + i64_get(gip, 0), src + goff, glen) {
-            gset(s, 1512, saved_ssp)
-            gset(s, 1232, i64_get(gip, 40))
-            gset(s, 1384, conc_ty)
             let itps = i64_get(gip, 16)
-            j = 0
-            while j < argc {
-                let ssp = gget(s, 1512)
-                let tp = tparam_at(s, itps + j)
-                let sp = subst_at(s, ssp)
-                i64_set(sp, 0, i64_get(tp, 0))
-                i64_set(sp, 8, i64_get(tp, 8))
-                i64_set(sp, 16, i64_get(args_p, __bit_shl(j, 3)))
-                gset(s, 1512, ssp + 1)
-                j = j + 1
+            let gi_tr_off = i64_get(gip, 48)
+            let gi_tr_len = i64_get(gip, 56)
+            mut do_gi = true
+            if gi_tr_len > 0 {
+                gset(s, 1232, i64_get(gip, 40))
+                if !tparam_bounds_satisfied(s, itps, argc, args_p) { do_gi = false }
             }
-            gset(s, 752, i64_get(gip, 32))
-            tok_adv(s) // consume '{'
-            let f_before = gget(s, 112)
-            loop {
-                skip_nl(s)
-                let mt = cur_tok(s)
-                let mk = i64_get(mt, 0)
-                if mk == 7 { tok_adv(s); break }
-                if mk == 0 { ok_body = false; break }
-                mut m_pub: i64 = 0
-                if mk == 63 { m_pub = 1; tok_adv(s); skip_nl(s) }
-                if cur_kind(s) != 2 {
-                    let t2 = cur_tok(s)
-                    diag_at(s, "E005", "expected 'fn' inside generic impl block", i64_get(t2, 8), i64_get(t2, 16))
-                    ok_body = false; break
+            if do_gi {
+                gset(s, 1512, saved_ssp)
+                gset(s, 1232, i64_get(gip, 40))
+                gset(s, 1384, conc_ty)
+                j = 0
+                while j < argc {
+                    let ssp = gget(s, 1512)
+                    let tp = tparam_at(s, itps + j)
+                    let sp = subst_at(s, ssp)
+                    i64_set(sp, 0, i64_get(tp, 0))
+                    i64_set(sp, 8, i64_get(tp, 8))
+                    i64_set(sp, 16, i64_get(args_p, __bit_shl(j, 3)))
+                    gset(s, 1512, ssp + 1)
+                    j = j + 1
                 }
-                tok_adv(s)
-                if !parse_fn_decl(s, i64_get(gip, 40), m_pub, conc_ty) { ok_body = false; break }
+                gset(s, 752, i64_get(gip, 32))
+                tok_adv(s) // consume '{'
+                let f_before = gget(s, 112)
+                loop {
+                    skip_nl(s)
+                    let mt = cur_tok(s)
+                    let mk = i64_get(mt, 0)
+                    if mk == 7 { tok_adv(s); break }
+                    if mk == 0 { ok_body = false; break }
+                    mut m_pub: i64 = 0
+                    if gi_tr_len > 0 { m_pub = 1 }
+                    if mk == 63 { m_pub = 1; tok_adv(s); skip_nl(s) }
+                    if cur_kind(s) != 2 {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E005", "expected 'fn' inside generic impl block", i64_get(t2, 8), i64_get(t2, 16))
+                        ok_body = false; break
+                    }
+                    tok_adv(s)
+                    if !parse_fn_decl(s, i64_get(gip, 40), m_pub, conc_ty) { ok_body = false; break }
+                }
+                if !ok_body { break }
+                let f_after = gget(s, 112)
+                mut fi = f_before
+                while fi < f_after {
+                    if !resolve_fn_sig(s, fi) { ok_body = false; break }
+                    fi = fi + 1
+                }
+                if !ok_body { break }
+                if gi_tr_len > 0 {
+                    let tiid = gget(s, 1624)
+                    if tiid >= 1024 { diag_err(s, "E013", "trait impl table exceeded"); ok_body = false; break }
+                    let tip = timpl_at(s, tiid)
+                    i64_set(tip, 0, gi_tr_off)
+                    i64_set(tip, 8, gi_tr_len)
+                    i64_set(tip, 16, conc_ty)
+                    i64_set(tip, 24, i64_get(gip, 40))
+                    i64_set(tip, 32, f_before)
+                    i64_set(tip, 40, f_after)
+                    i64_set(tip, 48, -1)
+                    i64_set(tip, 56, __bit_or(1, __bit_shl(1, 32)))
+                    gset(s, 1624, tiid + 1)
+                    if !validate_trait_impl(s, tiid) { ok_body = false; break }
+                }
             }
-            if !ok_body { break }
-            let f_after = gget(s, 112)
-            mut fi = f_before
-            while fi < f_after {
-                if !resolve_fn_sig(s, fi) { ok_body = false; break }
-                fi = fi + 1
-            }
-            if !ok_body { break }
         }
         gi = gi + 1
     }
@@ -1138,6 +1162,11 @@ pub fn instantiate_gfn(s: i64, gfid: i64, args_p: i64, argc: i64, ln: i64, cl: i
         diag_at(s, "E076", "wrong number of generic type arguments in function call", ln, cl)
         return -1
     }
+    let saved_b_mod = gget(s, 1232)
+    gset(s, 1232, gmod)
+    let ok_b = check_tparam_bounds(s, tps, tpc, args_p, ln, cl)
+    gset(s, 1232, saved_b_mod)
+    if !ok_b { return -1 }
     let mcnt = gget(s, 1496)
     let targs = gget(s, 1456)
     mut mi: i64 = 0
@@ -1400,6 +1429,466 @@ pub fn check_gcall_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
     return ret_ty
 }
 
+pub fn eval_const_expr(s: i64, idx: i64, exp: i64, out_v: i64, out_aux: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    let ln = i64_get(p, 8)
+    let cl = i64_get(p, 16)
+    mut ty: i64 = 0
+    if k == 5 {
+        ty = 14
+        i64_set(out_v, 0, i64_get(p, 32))
+        i64_set(out_aux, 0, i64_get(p, 24))
+    } else if k == 7 {
+        ty = 12
+        i64_set(out_v, 0, i64_get(p, 24))
+        i64_set(out_aux, 0, 0)
+    } else if k == 8 {
+        ty = 13
+        i64_set(out_v, 0, i64_get(p, 24))
+        i64_set(out_aux, 0, 0)
+    } else if k == 24 {
+        if ty_is_float(exp) { ty = exp }
+        else if exp != 0 { diag_at(s, "E021", "type mismatch in const expression", ln, cl); return 0 }
+        else { ty = 16 }
+        i64_set(out_v, 0, i64_get(p, 24))
+        i64_set(out_aux, 0, 0)
+        return ty
+    } else if k == 6 {
+        let is_neg = i64_get(p, 24)
+        let mag = i64_get(p, 32)
+        if ty_is_int(exp) {
+            if !int_fits(mag, is_neg, exp) { diag_at(s, "E024", "integer literal out of range for const type", ln, cl); return 0 }
+            ty = exp
+        } else if exp != 0 {
+            diag_at(s, "E021", "type mismatch in const expression", ln, cl)
+            return 0
+        } else {
+            if !int_fits(mag, is_neg, 4) { diag_at(s, "E024", "integer literal overflows default type 'i32'", ln, cl); return 0 }
+            ty = 4
+        }
+        mut v = mag
+        if is_neg != 0 { v = w64_neg(mag) }
+        i64_set(out_v, 0, v)
+        i64_set(out_aux, 0, is_neg)
+        return ty
+    } else if k == 9 {
+        let cid = const_lookup(s, i64_get(p, 32), i64_get(p, 24))
+        if cid == -2 {
+            diag_at(s, "E089", "const is private to its module (add 'pub' to export)", ln, cl)
+            return 0
+        }
+        if cid < 0 {
+            diag_at(s, "E104", "constant initializer must be a compile-time constant expression", ln, cl)
+            return 0
+        }
+        if !eval_const_decl(s, cid) { return 0 }
+        let cp = const_at(s, cid)
+        ty = i64_get(cp, 16)
+        i64_set(out_v, 0, i64_get(cp, 24))
+        i64_set(out_aux, 0, i64_get(cp, 32))
+    } else if k == 11 {
+        let uop = i64_get(p, 24)
+        let sv = __mem_alloc(8)
+        let sa = __mem_alloc(8)
+        if uop == 1 {
+            ty = eval_const_expr(s, i64_get(p, 32), exp, sv, sa)
+            if ty == 0 { return 0 }
+            if ty_is_float(ty) {
+                i64_set(out_v, 0, __bit_xor(i64_get(sv, 0), __bit_shl(1, 63)))
+                i64_set(out_aux, 0, 0)
+            } else if ty_is_signed(ty) {
+                let v = i64_get(sv, 0)
+                if v == -9223372036854775808 { diag_at(s, "E104", "const integer overflow", ln, cl); return 0 }
+                let nv = -v
+                if nv < 0 {
+                    if !int_fits(-nv, 1, ty) { diag_at(s, "E104", "const integer overflow", ln, cl); return 0 }
+                } else {
+                    if !int_fits(nv, 0, ty) { diag_at(s, "E104", "const integer overflow", ln, cl); return 0 }
+                }
+                i64_set(out_v, 0, nv)
+                i64_set(out_aux, 0, 0)
+            } else {
+                diag_at(s, "E027", "invalid unary '-' operand in const expression", ln, cl)
+                return 0
+            }
+        } else if uop == 2 {
+            ty = eval_const_expr(s, i64_get(p, 32), 12, sv, sa)
+            if ty == 0 { return 0 }
+            if i64_get(sv, 0) == 0 { i64_set(out_v, 0, 1) } else { i64_set(out_v, 0, 0) }
+            i64_set(out_aux, 0, 0)
+        } else if uop == 3 {
+            ty = eval_const_expr(s, i64_get(p, 32), exp, sv, sa)
+            if ty == 0 { return 0 }
+            if !ty_is_int(ty) { diag_at(s, "E027", "invalid '~' operand in const expression", ln, cl); return 0 }
+            i64_set(out_v, 0, __bit_xor(i64_get(sv, 0), -1))
+            i64_set(out_aux, 0, 0)
+        } else {
+            diag_at(s, "E104", "unsupported unary op in const expression", ln, cl)
+            return 0
+        }
+    } else if k == 12 {
+        let tgt = resolve_type(s, i64_get(p, 24), 0)
+        if tgt == 0 { return 0 }
+        let sv = __mem_alloc(8)
+        let sa = __mem_alloc(8)
+        let st = eval_const_expr(s, i64_get(p, 32), 0, sv, sa)
+        if st == 0 { return 0 }
+        if !ty_is_int(tgt) && tgt != 12 && tgt != 13 {
+            diag_at(s, "E104", "unsupported const 'as' cast target", ln, cl)
+            return 0
+        }
+        if !ty_is_int(st) && st != 12 && st != 13 {
+            diag_at(s, "E104", "unsupported const 'as' cast source", ln, cl)
+            return 0
+        }
+        mut v = i64_get(sv, 0)
+        if tgt == 2 { v = __bit_and(v, 255); if v >= 128 { v = v - 256 } }
+        else if tgt == 3 { v = __bit_and(v, 65535); if v >= 32768 { v = v - 65536 } }
+        else if tgt == 4 { v = __bit_and(v, 4294967295); if v >= 2147483648 { v = v - 4294967296 } }
+        else if tgt == 7 || tgt == 13 { v = __bit_and(v, 255) }
+        else if tgt == 8 { v = __bit_and(v, 65535) }
+        else if tgt == 9 { v = __bit_and(v, 4294967295) }
+        else if tgt == 12 { if v != 0 { v = 1 } else { v = 0 } }
+        ty = tgt
+        i64_set(out_v, 0, v)
+        i64_set(out_aux, 0, 0)
+    } else if k == 10 {
+        let op = i64_get(p, 24)
+        let lv_p = __mem_alloc(8)
+        let la_p = __mem_alloc(8)
+        let rv_p = __mem_alloc(8)
+        let ra_p = __mem_alloc(8)
+        mut hint: i64 = 0
+        if (op <= 5 || op >= 14) && ty_is_int(exp) { hint = exp }
+        else if op == 12 || op == 13 { hint = 12 }
+        let lt = eval_const_expr(s, i64_get(p, 32), hint, lv_p, la_p)
+        if lt == 0 { return 0 }
+        mut rhint = hint
+        if rhint == 0 && (ty_is_int(lt) || lt == 12 || lt == 13) { rhint = lt }
+        let rt = eval_const_expr(s, i64_get(p, 40), rhint, rv_p, ra_p)
+        if rt == 0 { return 0 }
+        let lv = i64_get(lv_p, 0)
+        let rv = i64_get(rv_p, 0)
+        if op == 12 || op == 13 {
+            if lt != 12 || rt != 12 { diag_at(s, "E027", "logical op requires bool in const", ln, cl); return 0 }
+            ty = 12
+            if op == 12 { if lv != 0 && rv != 0 { i64_set(out_v, 0, 1) } else { i64_set(out_v, 0, 0) } }
+            else { if lv != 0 || rv != 0 { i64_set(out_v, 0, 1) } else { i64_set(out_v, 0, 0) } }
+            i64_set(out_aux, 0, 0)
+        } else if op >= 6 && op <= 11 {
+            ty = 12
+            let uns = ty_is_unsigned(lt) || lt == 13
+            mut res = false
+            if op == 6 { res = lv == rv }
+            else if op == 7 { res = lv != rv }
+            else if op == 8 { if uns { res = u64_le(lv, rv) && lv != rv } else { res = lv < rv } }
+            else if op == 9 { if uns { res = u64_le(lv, rv) } else { res = lv <= rv } }
+            else if op == 10 { if uns { res = !u64_le(lv, rv) } else { res = lv > rv } }
+            else { if uns { res = !u64_le(lv, rv) || lv == rv } else { res = lv >= rv } }
+            if res { i64_set(out_v, 0, 1) } else { i64_set(out_v, 0, 0) }
+            i64_set(out_aux, 0, 0)
+        } else {
+            if !ty_is_int(lt) || !ty_is_int(rt) { diag_at(s, "E104", "const binary op requires integer operands", ln, cl); return 0 }
+            ty = lt
+            if ty_compat(s, lt, rt) { ty = rt }
+            mut r: i64 = 0
+            if op == 1 { r = lv + rv }
+            else if op == 2 { r = lv - rv }
+            else if op == 3 { r = lv * rv }
+            else if op == 4 { if rv == 0 { diag_at(s, "E104", "division by zero in const expression", ln, cl); return 0 }; r = lv / rv }
+            else if op == 5 { if rv == 0 { diag_at(s, "E104", "modulo by zero in const expression", ln, cl); return 0 }; r = lv % rv }
+            else if op == 14 { r = __bit_and(lv, rv) }
+            else if op == 15 { r = __bit_or(lv, rv) }
+            else if op == 16 { r = __bit_xor(lv, rv) }
+            else if op == 17 { r = __bit_shl(lv, rv) }
+            else if op == 18 { r = __bit_shr(lv, rv) }
+            else { diag_at(s, "E104", "unsupported binary op in const expression", ln, cl); return 0 }
+            i64_set(out_v, 0, r)
+            i64_set(out_aux, 0, 0)
+        }
+    } else {
+        diag_at(s, "E104", "constant initializer must be a compile-time constant expression", ln, cl)
+        return 0
+    }
+    if exp != 0 {
+        if !ty_compat(s, ty, exp) {
+            diag_at(s, "E021", "type mismatch in const expression", ln, cl)
+            return 0
+        }
+        return exp
+    }
+    return ty
+}
+
+pub fn eval_const_decl(s: i64, cid: i64) -> bool {
+    let cp = const_at(s, cid)
+    let meta = i64_get(cp, 56)
+    let est = __bit_shr(meta, 60)
+    let cln = __bit_and(meta, 4294967295)
+    let ccl = __bit_and(__bit_shr(meta, 32), 268435455)
+    if est == 2 { return true }
+    if est == 1 {
+        diag_at(s, "E104", "cyclic constant definition", cln, ccl)
+        return false
+    }
+    i64_set(cp, 56, __bit_or(__bit_and(meta, 1152921504606846975), __bit_shl(1, 60)))
+    let saved_mod = gget(s, 1232)
+    gset(s, 1232, __bit_and(i64_get(cp, 48), 65535))
+    let cty = resolve_type(s, i64_get(cp, 16), 0)
+    if cty == 0 { gset(s, 1232, saved_mod); return false }
+    if cty == 1 {
+        diag_at(s, "E026", "const cannot have type 'void'", cln, ccl)
+        gset(s, 1232, saved_mod)
+        return false
+    }
+    i64_set(cp, 16, cty)
+    let ov = __mem_alloc(8)
+    let oa = __mem_alloc(8)
+    let rt = eval_const_expr(s, i64_get(cp, 40), cty, ov, oa)
+    gset(s, 1232, saved_mod)
+    if rt == 0 { return false }
+    i64_set(cp, 24, i64_get(ov, 0))
+    i64_set(cp, 32, i64_get(oa, 0))
+    i64_set(cp, 56, __bit_or(__bit_and(meta, 1152921504606846975), __bit_shl(2, 60)))
+    return true
+}
+
+pub fn tparam_bounds_satisfied(s: i64, tps: i64, tpc: i64, args_p: i64) -> bool {
+    let bcnt = gget(s, 1640)
+    mut bi: i64 = 0
+    while bi < bcnt {
+        let bp = tbound_at(s, bi)
+        let pid = i64_get(bp, 0)
+        if pid >= tps && pid < tps + tpc {
+            let tid = trait_lookup(s, i64_get(bp, 8), i64_get(bp, 16))
+            if tid < 0 { return false }
+            let conc_ty = i64_get(args_p, __bit_shl(pid - tps, 3))
+            if !type_implements_trait(s, conc_ty, tid) { return false }
+        }
+        bi = bi + 1
+    }
+    return true
+}
+
+pub fn check_tparam_bounds(s: i64, tps: i64, tpc: i64, args_p: i64, ln: i64, cl: i64) -> bool {
+    let bcnt = gget(s, 1640)
+    mut bi: i64 = 0
+    while bi < bcnt {
+        let bp = tbound_at(s, bi)
+        let pid = i64_get(bp, 0)
+        if pid >= tps && pid < tps + tpc {
+            let tid = trait_lookup(s, i64_get(bp, 8), i64_get(bp, 16))
+            if tid == -2 {
+                diag_at(s, "E089", "trait is private to its module (add 'pub' to export)", ln, cl)
+                return false
+            }
+            if tid < 0 {
+                diag_at(s, "E102", "unknown trait in generic bound", ln, cl)
+                return false
+            }
+            let conc_ty = i64_get(args_p, __bit_shl(pid - tps, 3))
+            if !type_implements_trait(s, conc_ty, tid) {
+                diag_at(s, "E103", "type does not satisfy trait bound", ln, cl)
+                return false
+            }
+        }
+        bi = bi + 1
+    }
+    return true
+}
+
+pub fn fn_in_timpl(s: i64, fid: i64) -> bool {
+    let cnt = gget(s, 1624)
+    mut i: i64 = 0
+    while i < cnt {
+        let tip = timpl_at(s, i)
+        if fid >= i64_get(tip, 32) && fid < i64_get(tip, 40) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+pub fn parse_trait_sig_check(s: i64, tm_idx: i64, owner_ty: i64, tr_mod: i64, fid: i64) -> bool {
+    let tmp = tmethod_at(s, tm_idx)
+    let sig_pos = i64_get(tmp, 16)
+    let saved_pos = gget(s, 752)
+    let saved_mod = gget(s, 1232)
+    let saved_impl = gget(s, 1384)
+    let saved_pgt = gget(s, 1088)
+
+    gset(s, 752, sig_pos)
+    gset(s, 1232, tr_mod)
+    gset(s, 1384, owner_ty)
+    gset(s, 1088, 0)
+
+    let exp_tys = __mem_alloc(128)
+    mut exp_pcnt: i64 = 0
+    mut exp_self: i64 = 0
+    mut ok = true
+
+    if cur_kind(s) != 4 { ok = false }
+    else {
+        tok_adv(s)
+        skip_nl(s)
+        if cur_kind(s) != 5 {
+            loop {
+                skip_nl(s)
+                let pt = cur_tok(s)
+                let pk = i64_get(pt, 0)
+                mut pty: i64 = 0
+                if exp_pcnt == 0 && pk == 50 {
+                    tok_adv(s)
+                    mut rk: i64 = 10
+                    exp_self = 2
+                    if cur_kind(s) == 11 { rk = 11; exp_self = 3; tok_adv(s) }
+                    tok_adv(s) // consume 'self'
+                    pty = ty_intern(s, rk, owner_ty, 0)
+                } else if exp_pcnt == 0 && pk == 1 && str_eq_buf(gget(s, 0) + i64_get(pt, 32), i64_get(pt, 24), "self") {
+                    tok_adv(s)
+                    if cur_kind(s) == 16 { tok_adv(s); pty = parse_type_tok(s) } else { pty = owner_ty }
+                    exp_self = 1
+                } else {
+                    tok_adv(s) // param name
+                    if cur_kind(s) != 16 { ok = false; break }
+                    tok_adv(s)
+                    pty = parse_type_tok(s)
+                }
+                if pty == 0 { ok = false; break }
+                pty = resolve_type(s, pty, 0)
+                if pty == 0 { ok = false; break }
+                if exp_pcnt < 16 { i64_set(exp_tys, __bit_shl(exp_pcnt, 3), pty) }
+                exp_pcnt = exp_pcnt + 1
+                skip_nl(s)
+                if cur_kind(s) == 43 { tok_adv(s); skip_nl(s); if cur_kind(s) == 5 { break } }
+                else if cur_kind(s) == 5 { break }
+                else { ok = false; break }
+            }
+        }
+        if ok { tok_adv(s) }
+    }
+    mut exp_ret: i64 = 1
+    if ok && cur_kind(s) == 44 {
+        tok_adv(s)
+        exp_ret = parse_type_tok(s)
+        if exp_ret == 0 { ok = false }
+        else { exp_ret = resolve_type(s, exp_ret, 0); if exp_ret == 0 { ok = false } }
+    }
+
+    gset(s, 752, saved_pos)
+    gset(s, 1232, saved_mod)
+    gset(s, 1384, saved_impl)
+    gset(s, 1088, saved_pgt)
+
+    if !ok { return false }
+    let fp = fn_at(s, fid)
+    let fln = i64_get(fp, 56)
+    let fcl = i64_get(fp, 64)
+    if i64_get(fp, 120) != exp_self || i64_get(fp, 24) != exp_pcnt || i64_get(fp, 32) != exp_ret {
+        diag_at(s, "E101", "method signature does not match trait definition", fln, fcl)
+        return false
+    }
+    let ps = i64_get(fp, 16)
+    mut pi: i64 = 0
+    while pi < exp_pcnt {
+        if i64_get(param_at(s, ps + pi), 16) != i64_get(exp_tys, __bit_shl(pi, 3)) {
+            diag_at(s, "E101", "method parameter type does not match trait definition", fln, fcl)
+            return false
+        }
+        pi = pi + 1
+    }
+    return true
+}
+
+pub fn validate_trait_impl(s: i64, tiid: i64) -> bool {
+    let tip = timpl_at(s, tiid)
+    let tr_off = i64_get(tip, 0)
+    let tr_len = i64_get(tip, 8)
+    let raw_owner = i64_get(tip, 16)
+    let imod = i64_get(tip, 24)
+    let fn_s = i64_get(tip, 32)
+    let fn_e = i64_get(tip, 40)
+    let lmeta = i64_get(tip, 56)
+    let iln = __bit_and(lmeta, 4294967295)
+    let icl = __bit_shr(lmeta, 32)
+
+    let saved_mod = gget(s, 1232)
+    gset(s, 1232, imod)
+    let owner_ty = resolve_type(s, raw_owner, 0)
+    if owner_ty == 0 { gset(s, 1232, saved_mod); return false }
+    i64_set(tip, 16, owner_ty)
+    let tid = trait_lookup(s, tr_off, tr_len)
+    if tid == -2 {
+        diag_at(s, "E089", "trait is private to its module (add 'pub' to export)", iln, icl)
+        gset(s, 1232, saved_mod)
+        return false
+    }
+    if tid < 0 {
+        diag_at(s, "E102", "unknown trait in impl block", iln, icl)
+        gset(s, 1232, saved_mod)
+        return false
+    }
+    i64_set(tip, 48, tid)
+
+    let trp = trait_at(s, tid)
+    let mstart = i64_get(trp, 16)
+    let mcnt = i64_get(trp, 24)
+    let tr_mod = i64_get(trp, 32)
+    let src = gget(s, 0)
+
+    mut fi = fn_s
+    while fi < fn_e {
+        i64_set(fn_at(s, fi), 112, owner_ty)
+        if !resolve_fn_sig(s, fi) { gset(s, 1232, saved_mod); return false }
+        fi = fi + 1
+    }
+
+    mut mi: i64 = 0
+    while mi < mcnt {
+        let tm = tmethod_at(s, mstart + mi)
+        let moff = i64_get(tm, 0)
+        let mlen = i64_get(tm, 8)
+        let has_def = i64_get(tm, 24)
+        mut found: i64 = -1
+        fi = fn_s
+        while fi < fn_e {
+            let fp = fn_at(s, fi)
+            if i64_get(fp, 8) == mlen && mem_eq(src + i64_get(fp, 0), src + moff, mlen) {
+                found = fi; break
+            }
+            fi = fi + 1
+        }
+        if found >= 0 {
+            if !parse_trait_sig_check(s, mstart + mi, owner_ty, tr_mod, found) {
+                gset(s, 1232, saved_mod)
+                return false
+            }
+        } else if has_def != 0 {
+            let saved_pos = gget(s, 752)
+            let saved_impl = gget(s, 1384)
+            let saved_pgt = gget(s, 1088)
+            gset(s, 752, i64_get(tm, 32))
+            gset(s, 1232, tr_mod)
+            gset(s, 1384, owner_ty)
+            gset(s, 1088, 0)
+            let mlm = i64_get(tm, 56)
+            let dfid = parse_fn_after_name(s, tr_mod, 1, owner_ty, moff, mlen, __bit_and(mlm, 4294967295), __bit_shr(mlm, 32))
+            gset(s, 752, saved_pos)
+            gset(s, 1384, saved_impl)
+            gset(s, 1088, saved_pgt)
+            gset(s, 1232, imod)
+            if dfid < 0 || !resolve_fn_sig(s, dfid) { gset(s, 1232, saved_mod); return false }
+        } else {
+            diag_at(s, "E100", "missing required trait method in impl block", iln, icl)
+            gset(s, 1232, saved_mod)
+            return false
+        }
+        mi = mi + 1
+    }
+    gset(s, 1232, saved_mod)
+    return true
+}
+
 pub fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
     if tid <= 16 { return tid }
     if depth > 64 {
@@ -1432,6 +1921,29 @@ pub fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
             let en_tid = i64_get(enum_at(s, eid), 32)
             if !compute_enum_layout(s, eid) { return 0 }
             return en_tid
+        }
+        let aid = alias_lookup(s, noff, nlen)
+        if aid == -2 {
+            diag_err(s, "E089", "type alias is private to its module (add 'pub' to export)")
+            return 0
+        }
+        if aid >= 0 {
+            let ap = alias_at(s, aid)
+            let ast_st = i64_get(ap, 56)
+            if ast_st == 1 {
+                diag_at(s, "E104", "cyclic type alias definition", i64_get(ap, 40), i64_get(ap, 48))
+                return 0
+            }
+            if ast_st == 2 { return i64_get(ap, 16) }
+            i64_set(ap, 56, 1)
+            let saved_m = gget(s, 1232)
+            gset(s, 1232, i64_get(ap, 24))
+            let rt = resolve_type(s, i64_get(ap, 16), depth + 1)
+            gset(s, 1232, saved_m)
+            if rt == 0 { return 0 }
+            i64_set(ap, 16, rt)
+            i64_set(ap, 56, 2)
+            return rt
         }
         diag_err(s, "E071", "unknown struct or enum type")
         return 0
@@ -2272,13 +2784,48 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
     } else if k == 9 {
         let sid = sym_lookup_active(s, i64_get(p, 32), i64_get(p, 24))
         if sid < 0 {
-            diag_at(s, "E023", "undeclared variable", ln, cl)
-            return 0
+            let cid = const_lookup(s, i64_get(p, 32), i64_get(p, 24))
+            if cid == -2 {
+                diag_at(s, "E089", "const is private to its module (add 'pub' to export)", ln, cl)
+                return 0
+            }
+            if cid < 0 {
+                diag_at(s, "E023", "undeclared variable", ln, cl)
+                return 0
+            }
+            if !eval_const_decl(s, cid) { return 0 }
+            let cp = const_at(s, cid)
+            ty = i64_get(cp, 16)
+            let cv = i64_get(cp, 24)
+            let caux = i64_get(cp, 32)
+            if ty == 14 {
+                i64_set(p, 0, 5)
+                i64_set(p, 24, caux)
+                i64_set(p, 32, cv)
+            } else if ty == 12 {
+                i64_set(p, 0, 7)
+                i64_set(p, 24, cv)
+                i64_set(p, 40, 12)
+            } else if ty == 13 {
+                i64_set(p, 0, 8)
+                i64_set(p, 24, cv)
+                i64_set(p, 40, 13)
+            } else if ty_is_float(ty) {
+                i64_set(p, 0, 24)
+                i64_set(p, 24, cv)
+                i64_set(p, 40, ty)
+            } else {
+                i64_set(p, 0, 6)
+                i64_set(p, 24, 0)
+                i64_set(p, 32, cv)
+                i64_set(p, 40, ty)
+            }
+        } else {
+            if !check_not_moved(s, sid, ln, cl) { return 0 }
+            ty = i64_get(sym_at(s, sid), 16)
+            i64_set(p, 40, sid)
+            i64_set(p, 48, ty)
         }
-        if !check_not_moved(s, sid, ln, cl) { return 0 }
-        ty = i64_get(sym_at(s, sid), 16)
-        i64_set(p, 40, sid)
-        i64_set(p, 48, ty)
     } else if k == 25 {
         let astart = i64_get(p, 24)
         let cnt = i64_get(p, 32)
@@ -2469,6 +3016,23 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
     } else if k == 49 {
         ty = check_gcall_expr(s, idx, false)
         if ty == 0 { return 0 }
+    } else if k == 50 {
+        let astart = i64_get(p, 24)
+        let pcnt = i64_get(p, 32)
+        let ca = gget(s, 136)
+        mut pi: i64 = 0
+        while pi < pcnt {
+            let pex = i64_get(ca, __bit_shl(astart + pi, 3))
+            let pty = check_expr(s, pex, 0)
+            if pty == 0 { return 0 }
+            if pty != 14 && !ty_is_int(pty) && !ty_is_float(pty) && pty != 12 && pty != 13 {
+                let pp = ast_at(s, pex)
+                diag_at(s, "E105", "expression type cannot be formatted in f-string", i64_get(pp, 8), i64_get(pp, 16))
+                return 0
+            }
+            pi = pi + 1
+        }
+        ty = 14
     } else {
         return 0
     }
@@ -2530,18 +3094,25 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
                     diag_at(s, "E026", "cannot declare a variable of type 'void'", i64_get(p, 8), i64_get(p, 16))
                     ok = false
                 } else if ok {
-                    let ty = check_expr(s, i64_get(p, 56), annot)
-                    if ty == 0 { ok = false }
-                    else {
-                        maybe_move_expr(s, i64_get(p, 56), ty, i64_get(p, 8))
-                        if gget(s, 464) != 0 { ok = false }
+                    if __bit_and(flags, 2) != 0 {
+                        let ov = __mem_alloc(8)
+                        let oa = __mem_alloc(8)
+                        if eval_const_expr(s, i64_get(p, 56), annot, ov, oa) == 0 { ok = false }
+                    }
+                    if ok {
+                        let ty = check_expr(s, i64_get(p, 56), annot)
+                        if ty == 0 { ok = false }
                         else {
-                            let sid = sym_add(s, noff, nlen, ty, __bit_and(flags, 1), i64_get(p, 8), i64_get(p, 16))
-                            if sid < 0 { ok = false }
+                            maybe_move_expr(s, i64_get(p, 56), ty, i64_get(p, 8))
+                            if gget(s, 464) != 0 { ok = false }
                             else {
-                                bind_ref_borrow(s, sid, i64_get(p, 56), ty, i64_get(p, 8))
-                                i64_set(p, 40, sid)
-                                i64_set(p, 48, __bit_or(flags, __bit_shl(ty, 32)))
+                                let sid = sym_add(s, noff, nlen, ty, __bit_and(flags, 1), i64_get(p, 8), i64_get(p, 16))
+                                if sid < 0 { ok = false }
+                                else {
+                                    bind_ref_borrow(s, sid, i64_get(p, 56), ty, i64_get(p, 8))
+                                    i64_set(p, 40, sid)
+                                    i64_set(p, 48, __bit_or(flags, __bit_shl(ty, 32)))
+                                }
                             }
                         }
                     }
@@ -2626,7 +3197,11 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
         } else if k == 4 {
             let sid = sym_lookup_active(s, i64_get(p, 32), i64_get(p, 24))
             if sid < 0 {
-                diag_at(s, "E023", "undeclared variable", i64_get(p, 8), i64_get(p, 16))
+                if const_lookup(s, i64_get(p, 32), i64_get(p, 24)) >= 0 {
+                    diag_at(s, "E020", "cannot assign to constant", i64_get(p, 8), i64_get(p, 16))
+                } else {
+                    diag_at(s, "E023", "undeclared variable", i64_get(p, 8), i64_get(p, 16))
+                }
                 ok = false
             } else {
                 let sp = sym_at(s, sid)
@@ -2841,7 +3416,76 @@ pub fn sem_check(s: i64) -> bool {
         ei = ei + 1
     }
 
-    // Pass 1b: Resolve all struct & enum field/payload types & compute sizes
+    // Pass 1b: Resolve type aliases, constants, and struct & enum layouts
+    let acnt = gget(s, 1576)
+    mut ai: i64 = 0
+    while ai < acnt {
+        let ap = alias_at(s, ai)
+        let am = i64_get(ap, 24)
+        let alen = i64_get(ap, 8)
+        let aoff = i64_get(ap, 0)
+        gset(s, 1232, am)
+        mut aj: i64 = 0
+        while aj < ai {
+            let jp = alias_at(s, aj)
+            if i64_get(jp, 24) == am && i64_get(jp, 8) == alen && mem_eq(src + i64_get(jp, 0), src + aoff, alen) {
+                diag_at(s, "E070", "duplicate type alias declaration", i64_get(ap, 40), i64_get(ap, 48))
+                return false
+            }
+            aj = aj + 1
+        }
+        if i64_get(ap, 56) == 0 {
+            i64_set(ap, 56, 1)
+            let rt = resolve_type(s, i64_get(ap, 16), 0)
+            if rt == 0 { return false }
+            i64_set(ap, 16, rt)
+            i64_set(ap, 56, 2)
+        }
+        ai = ai + 1
+    }
+
+    let ccnt = gget(s, 1560)
+    mut ci: i64 = 0
+    while ci < ccnt {
+        let cp = const_at(s, ci)
+        let cm = __bit_and(i64_get(cp, 48), 65535)
+        let clen = i64_get(cp, 8)
+        let coff = i64_get(cp, 0)
+        let meta = i64_get(cp, 56)
+        gset(s, 1232, cm)
+        mut cj: i64 = 0
+        while cj < ci {
+            let jp = const_at(s, cj)
+            if __bit_and(i64_get(jp, 48), 65535) == cm && i64_get(jp, 8) == clen && mem_eq(src + i64_get(jp, 0), src + coff, clen) {
+                diag_at(s, "E050", "duplicate const declaration", __bit_and(meta, 4294967295), __bit_and(__bit_shr(meta, 32), 268435455))
+                return false
+            }
+            cj = cj + 1
+        }
+        if !eval_const_decl(s, ci) { return false }
+        ci = ci + 1
+    }
+
+    // Pre-resolve trait_id and concrete owner_ty for trait impls so generic bounds on struct fields see them
+    let ticnt_pre = gget(s, 1624)
+    mut tipre: i64 = 0
+    while tipre < ticnt_pre {
+        let tip = timpl_at(s, tipre)
+        let saved_m = gget(s, 1232)
+        gset(s, 1232, i64_get(tip, 24))
+        let tr_id = trait_lookup(s, i64_get(tip, 0), i64_get(tip, 8))
+        let raw_o = i64_get(tip, 16)
+        if tr_id >= 0 && raw_o > 0 {
+            let ot = resolve_type(s, raw_o, 0)
+            if ot != 0 {
+                i64_set(tip, 16, ot)
+                i64_set(tip, 48, tr_id)
+            }
+        }
+        gset(s, 1232, saved_m)
+        tipre = tipre + 1
+    }
+
     si = 0
     while si < scnt {
         if !compute_struct_layout(s, si) { return false }
@@ -2865,7 +3509,7 @@ pub fn sem_check(s: i64) -> bool {
         if owner_ty != 0 {
             owner_ty = resolve_type(s, owner_ty, 0)
             if owner_ty == 0 { return false }
-            if !ty_is_struct(s, owner_ty) && !ty_is_enum(s, owner_ty) {
+            if !ty_is_struct(s, owner_ty) && !ty_is_enum(s, owner_ty) && !fn_in_timpl(s, i) {
                 diag_at(s, "E071", "impl block target must be a struct or enum type", i64_get(fp, 56), i64_get(fp, 64))
                 return false
             }
@@ -2919,6 +3563,14 @@ pub fn sem_check(s: i64) -> bool {
     if gget(s, 512) == 0 {
         diag_err(s, "E010", "missing required 'fn main()' entry point")
         return false
+    }
+
+    // Pass 1d: Validate all concrete trait impl blocks (and inject default trait methods)
+    let ticnt = gget(s, 1624)
+    mut tii: i64 = 0
+    while tii < ticnt {
+        if !validate_trait_impl(s, tii) { return false }
+        tii = tii + 1
     }
 
     i = 0

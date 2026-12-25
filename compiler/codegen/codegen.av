@@ -276,6 +276,8 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
             }
         } else if op == 34 && i64_get(p, 16) == 6 {
             i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
+        } else if op == 52 {
+            i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
         }
         i = i + 1
     }
@@ -481,6 +483,10 @@ pub fn codegen_x64(s: i64) -> bool {
     gset(s, 1152, 0)
     gset(s, 1312, 0)
     gset(s, 1336, 0)
+    gset(s, 1648, 0)
+    gset(s, 1664, 0)
+    gset(s, 1680, 0)
+    gset(s, 1696, 0)
     mem_zero(gget(s, 672), 512)
 
     let ir = gget(s, 232)
@@ -499,6 +505,14 @@ pub fn codegen_x64(s: i64) -> bool {
         else if op == 47 { gset(s, 1152, 1) }
         else if op == 48 { if i64_get(p, 16) >= 0 { gset(s, 1096, 1); gset(s, 1312, 1); gset(s, 584, 1) } }
         else if op == 49 { gset(s, 1336, 1); gset(s, 1312, 1); gset(s, 584, 1) }
+        else if op == 52 {
+            gset(s, 584, 1)
+            let tty = i64_get(p, 24)
+            if tty == 13 { gset(s, 1696, 1) }
+            else if tty == 16 { gset(s, 1680, 1) }
+            else if ty_is_unsigned(tty) { gset(s, 1664, 1) }
+            else { gset(s, 1648, 1) }
+        }
         else if op == 34 {
             let sop = i64_get(p, 16)
             if sop == 1 || sop == 2 { gset(s, 848, 1) }
@@ -1016,6 +1030,19 @@ pub fn codegen_x64(s: i64) -> bool {
                 store_rax(s, doff)
                 store_rdx(s, doff - 8)
             }
+        } else if op == 52 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let soff = loc_off(s, i64_get(p, 16))
+            let tty = i64_get(p, 24)
+            load_rax(s, soff)
+            if tty != 16 { emit_ext_rax(s, tty) }
+            ehex(s, "4889C1")
+            if tty == 13 { ecall(s, 59, 0) }
+            else if tty == 16 { ecall(s, 58, 0) }
+            else if ty_is_unsigned(tty) { ecall(s, 57, 0) }
+            else { ecall(s, 56, 0) }
+            store_rax(s, doff)
+            store_rdx(s, doff - 8)
         } else if op == 35 {
             let meta = i64_get(p, 16)
             let dty = __bit_shr(meta, 32)
@@ -1223,6 +1250,26 @@ pub fn codegen_x64(s: i64) -> bool {
         gset(s, 920, b)
         add_fix(s, b + 71, b + 75, 18, 0)
     }
+    if gget(s, 1648) != 0 {
+        let b = ehex(s, "53565741544883EC48488D7C243F4889C831DB4885C00F8908000000BB0100000048F7D841BA0A0000004885C00F850B000000C6073048FFCFE91600000031D249F7F280C230881748FFCF4885C00F85EAFFFFFF85DB0F8406000000C6072D48FFCF488D77014C8D6424404929F431C94C89E241B80030000041B904000000FF15000000004889C74C89E1F3A44C89E24883C448415C5F5E5BC3")
+        gset(s, 1656, b)
+        add_fix(s, b + 129, b + 133, 18, 0)
+    }
+    if gget(s, 1664) != 0 {
+        let b = ehex(s, "565741544883EC40488D7C243F4889C841BA0A0000004885C00F850B000000C6073048FFCFE91600000031D249F7F280C230881748FFCF4885C00F85EAFFFFFF488D77014C8D6424404929F431C94C89E241B80030000041B904000000FF15000000004889C74C89E1F3A44C89E24883C440415C5F5EC3")
+        gset(s, 1672, b)
+        add_fix(s, b + 95, b + 99, 18, 0)
+    }
+    if gget(s, 1680) != 0 {
+        let b = ehex(s, "5356574154415541564881EC880000004989CD488D7C24304C89E848C1E83481E0FF07000081F8FF0700000F856B0000004C89E848B9FFFFFFFFFFFF0F004821C84885C00F8416000000C6074EC6470161C647024E41BC03000000E9C90100004C89E84885C00F891A000000C6072DC6470169C647026EC647036641BC04000000E9A3010000C60769C647016EC647026641BC03000000E98D01000031DB4D85ED0F8912000000BB0100000048B9FFFFFFFFFFFFFF7F4921CD66490F6EC5F24C0F2CF048B800000000000000804939C60F8418010000F2490F2ACEF20F5CC148B80000000080842E4166480F6EC8F20F59C148B8000000000000E03F66480F6EC8F20F58C1F2480F2CF04881FE40420F000F820A00000049FFC64881EE40420F004989F885DB0F840700000041C6002D49FFC04C8D4C247E4D89CB4C89F041BA0A0000004885C00F850C00000041C6013049FFC9E91C0000004885C00F841300000031D249F7F280C23041881149FFC9E9E4FFFFFF49FFC14D39D90F8711000000418A0141880049FFC049FFC1E9E6FFFFFF41C6002E49FFC04889F04D8D48054D89CB41BA0A0000004D39C10F821300000031D249F7F280C23041881149FFC9E9E4FFFFFF4D39C30F861200000041803B300F850800000049FFCBE9E5FFFFFF49FFC34D89DC4929FCE93B00000085DB0F841E000000C6072DC6470168C6470275C6470367C647046541BC05000000E915000000C60768C6470175C6470267C647036541BC040000004889FE31C94C89E241B80030000041B904000000FF15000000004889C74C89E1F3A44C89E24881C488000000415E415D415C5F5E5BC3")
+        gset(s, 1688, b)
+        add_fix(s, b + 575, b + 579, 18, 0)
+    }
+    if gget(s, 1696) != 0 {
+        let b = ehex(s, "534883EC2089CB31C9BA0100000041B80030000041B904000000FF15000000008818BA010000004883C4205BC3")
+        gset(s, 1704, b)
+        add_fix(s, b + 28, b + 32, 18, 0)
+    }
     if gget(s, 568) != 0 {
         gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow"))
         gset(s, 632, gget(s, 400))
@@ -1358,6 +1405,10 @@ pub fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 49 { tgt = 4096 + gget(s, 1320) }
         else if kind == 50 { tgt = rdata_rva + gget(s, 1328) }
         else if kind == 51 { tgt = 4096 + gget(s, 1344) }
+        else if kind == 56 { tgt = 4096 + gget(s, 1656) }
+        else if kind == 57 { tgt = 4096 + gget(s, 1672) }
+        else if kind == 58 { tgt = 4096 + gget(s, 1688) }
+        else if kind == 59 { tgt = 4096 + gget(s, 1704) }
         u32_set(code, off, w64_sub(tgt, 4096 + nxt))
         i = i + 1
     }

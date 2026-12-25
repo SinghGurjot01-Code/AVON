@@ -1,9 +1,9 @@
-﻿# AVON v0.4.1 Release Packager (Windows x86-64)
+﻿# AVON v0.5.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.4.1"
+$Version = "0.5.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -52,10 +52,10 @@ $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
 
 ## Highlights
-- **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`):** Compiler split into 11 clean pure-AVON modules (`types`, `lexer`, `ast`, `parser`, `semantic`, `ir`, `optimizer`, `codegen`, `linker/pe_writer`, `linker/elf_writer`, `main`) with verified 3-generation SHA-256 self-hosting fixpoint.
-- **Native Linux x86-64 Static ELF64 Backend (`--target linux-x64`):** Cross-compile `.av` programs directly to standalone static Linux x86-64 ELF64 executables (`ET_EXEC`, `EM_X86_64`, direct Linux `syscall` trampolines — zero libc, zero `ld`, zero LLVM), live-verified on Ubuntu Linux in CI with exact Windows/Linux parity.
-- **`impl` Methods & User-Defined Generics:** `impl Type`, `Self`, `struct Name<T>`, `enum Name<T>`, `fn f<T>`, `impl<T> Name<T>`, turbofish, inference, and full RAII/borrow checking.
-- **Standard Library & Tooling:** `std.io` (`read_line`, `eprintln`), `std.env`, `std.time`, `std.fs`, `std.path`, `std.collections` (`impl` methods + `Stack<T>`), `std.math`, `std.string`, `std.array`, `av fmt`, `av new`, `av test`, and bundled VS Code extension (`editors/vscode/`).
+- **Traits, Default Methods & Generic Bounds:** `[pub] trait Name { fn ... }`, `impl Trait for Type` (structs, enums & primitives), generic `impl<T: Trait> Trait for Struct<T>`, and `<T: A + B>` compile-time bound checking (`E100`–`E103`).
+- **`const` & `type` Aliases:** Top-level `[pub] const` + local `const` compile-time evaluation (`E104`), and `[pub] type Name = Target` aliases with cycle detection.
+- **`f"..."` Interpolated Strings & Native `to_str` Runtime:** `f"Hello, {name}! x={a + b}"` with `{{}}` escapes, native x86-64 `i64`/`u64`/`f64`/`char` formatters, and `std.string` (`int_to_str`, `uint_to_str`, `float_to_str`, `bool_to_str`).
+- **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`) & Live-Verified Linux ELF64:** 11 pure-AVON modules with verified 3-gen SHA-256 fixpoint, Windows PE32+ & static zero-libc Linux ELF64 (`--target linux-x64`) live-verified on Ubuntu Linux in CI.
 
 ## Verified Checksums (SHA-256)
 - `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`

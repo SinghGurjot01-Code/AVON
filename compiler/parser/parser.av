@@ -779,6 +779,139 @@ pub fn parse_primary(s: i64) -> i64 {
         tok_adv(s)
         return idx
     }
+    if k == 68 {
+        let raw_len = i64_get(t, 24)
+        let raw_off = i64_get(t, 32)
+        tok_adv(s)
+        let src = gget(s, 0)
+        let sraw = gget(s, 40)
+        let sp0 = gget(s, 160)
+        let tmp = gget(s, 152)
+        mut pos: i64 = raw_off
+        let end = raw_off + raw_len
+        mut lit_start = gget(s, 48)
+        mut rpos = lit_start
+        while pos < end {
+            let ch = u8_get(src, pos)
+            if ch == 92 {
+                let esc = decode_escape(u8_get(src, pos + 1))
+                if esc < 0 {
+                    diag_at(s, "E003", "invalid escape sequence in literal", ln, cl)
+                    gset(s, 160, sp0)
+                    return -1
+                }
+                u8_set(sraw, rpos, esc)
+                rpos = rpos + 1
+                pos = pos + 2
+            } else if ch == 123 && pos + 1 < end && u8_get(src, pos + 1) == 123 {
+                u8_set(sraw, rpos, 123)
+                rpos = rpos + 1
+                pos = pos + 2
+            } else if ch == 125 && pos + 1 < end && u8_get(src, pos + 1) == 125 {
+                u8_set(sraw, rpos, 125)
+                rpos = rpos + 1
+                pos = pos + 2
+            } else if ch == 123 {
+                if rpos > lit_start {
+                    gset(s, 48, rpos)
+                    let lidx = ast_alloc(s, 5, ln, cl)
+                    if lidx < 0 { gset(s, 160, sp0); return -1 }
+                    let lp = ast_at(s, lidx)
+                    i64_set(lp, 24, rpos - lit_start)
+                    i64_set(lp, 32, lit_start)
+                    let sp = gget(s, 160)
+                    if sp >= 2048 { diag_err(s, "E013", "f-string buffer exceeded"); gset(s, 160, sp0); return -1 }
+                    i64_set(tmp, __bit_shl(sp, 3), lidx)
+                    gset(s, 160, sp + 1)
+                }
+                let expr_start = pos + 1
+                pos = pos + 1
+                mut bdepth: i64 = 1
+                mut in_q: i64 = 0
+                while pos < end && bdepth > 0 {
+                    let c2 = u8_get(src, pos)
+                    if in_q != 0 {
+                        if c2 == 92 && pos + 1 < end { pos = pos + 2 }
+                        else if c2 == in_q { in_q = 0; pos = pos + 1 }
+                        else { pos = pos + 1 }
+                    } else if c2 == 34 || c2 == 39 {
+                        in_q = c2; pos = pos + 1
+                    } else if c2 == 123 {
+                        bdepth = bdepth + 1; pos = pos + 1
+                    } else if c2 == 125 {
+                        bdepth = bdepth - 1; pos = pos + 1
+                    } else {
+                        pos = pos + 1
+                    }
+                }
+                let expr_len = (pos - 1) - expr_start
+                if expr_len <= 0 {
+                    diag_at(s, "E105", "empty interpolation '{}' in f-string", ln, cl)
+                    gset(s, 160, sp0)
+                    return -1
+                }
+                let saved_pos = gget(s, 752)
+                let saved_cnt = gget(s, 32)
+                let saved_al = gget(s, 1056)
+                gset(s, 1056, 1)
+                if !lex_range(s, expr_start, expr_len) {
+                    gset(s, 752, saved_pos); gset(s, 32, saved_cnt); gset(s, 1056, saved_al); gset(s, 160, sp0)
+                    return -1
+                }
+                gset(s, 752, saved_cnt)
+                let ex = parse_expr(s)
+                let rem_k = cur_kind(s)
+                gset(s, 752, saved_pos)
+                gset(s, 32, saved_cnt)
+                gset(s, 1056, saved_al)
+                if ex < 0 { gset(s, 160, sp0); return -1 }
+                if rem_k != 0 {
+                    diag_at(s, "E105", "unexpected token inside f-string interpolation", ln, cl)
+                    gset(s, 160, sp0)
+                    return -1
+                }
+                let sp = gget(s, 160)
+                if sp >= 2048 { diag_err(s, "E013", "f-string buffer exceeded"); gset(s, 160, sp0); return -1 }
+                i64_set(tmp, __bit_shl(sp, 3), ex)
+                gset(s, 160, sp + 1)
+                lit_start = gget(s, 48)
+                rpos = lit_start
+            } else {
+                u8_set(sraw, rpos, ch)
+                rpos = rpos + 1
+                pos = pos + 1
+            }
+        }
+        if rpos > lit_start {
+            gset(s, 48, rpos)
+            let lidx = ast_alloc(s, 5, ln, cl)
+            if lidx < 0 { gset(s, 160, sp0); return -1 }
+            let lp = ast_at(s, lidx)
+            i64_set(lp, 24, rpos - lit_start)
+            i64_set(lp, 32, lit_start)
+            let sp = gget(s, 160)
+            if sp >= 2048 { diag_err(s, "E013", "f-string buffer exceeded"); gset(s, 160, sp0); return -1 }
+            i64_set(tmp, __bit_shl(sp, 3), lidx)
+            gset(s, 160, sp + 1)
+        }
+        let pcnt = gget(s, 160) - sp0
+        let astart = gget(s, 144)
+        if astart + pcnt > 131072 { diag_err(s, "E013", "call arg buffer exceeded"); gset(s, 160, sp0); return -1 }
+        mut pi: i64 = 0
+        while pi < pcnt {
+            i64_set(gget(s, 136), __bit_shl(astart + pi, 3), i64_get(tmp, __bit_shl(sp0 + pi, 3)))
+            pi = pi + 1
+        }
+        gset(s, 144, astart + pcnt)
+        gset(s, 160, sp0)
+        let fidx = ast_alloc(s, 50, ln, cl)
+        if fidx < 0 { return -1 }
+        let fp = ast_at(s, fidx)
+        i64_set(fp, 24, astart)
+        i64_set(fp, 32, pcnt)
+        i64_set(fp, 40, 14)
+        return fidx
+    }
     if k == 14 {
         let idx = ast_alloc(s, 6, ln, cl)
         if idx < 0 { return -1 }
@@ -1393,9 +1526,10 @@ pub fn parse_block(s: i64) -> i64 {
         } else if k == 0 {
             diag_at(s, "E006", "expected '}' to close block", i64_get(t, 8), i64_get(t, 16))
             return -1
-        } else if k == 10 || k == 11 {
+        } else if k == 10 || k == 11 || k == 65 {
             mut is_mut: i64 = 0
             if k == 11 { is_mut = 1 }
+            else if k == 65 { is_mut = 2 }
             tok_adv(s)
             let id = cur_tok(s)
             if i64_get(id, 0) != 1 {
@@ -1412,6 +1546,10 @@ pub fn parse_block(s: i64) -> i64 {
                 tok_adv(s)
                 annot = parse_type_tok(s)
                 if annot == 0 { return -1 }
+            } else if k == 65 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected ': Type' in const declaration", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
             }
             if cur_kind(s) != 17 {
                 let t2 = cur_tok(s)
@@ -2073,6 +2211,27 @@ pub fn parse_tparam_list(s: i64, out_cnt_p: i64) -> i64 {
         gset(s, 1448, pid + 1)
         cnt = cnt + 1
         tok_adv(s)
+        if cur_kind(s) == 16 {
+            tok_adv(s)
+            loop {
+                let bt = cur_tok(s)
+                if i64_get(bt, 0) != 1 {
+                    diag_at(s, "E006", "expected trait name in generic bound", i64_get(bt, 8), i64_get(bt, 16))
+                    return -1
+                }
+                let bid = gget(s, 1640)
+                if bid >= 2048 { diag_err(s, "E013", "trait bound table exceeded"); return -1 }
+                let bp = tbound_at(s, bid)
+                i64_set(bp, 0, pid)
+                i64_set(bp, 8, i64_get(bt, 32))
+                i64_set(bp, 16, i64_get(bt, 24))
+                i64_set(bp, 24, __bit_or(i64_get(bt, 8), __bit_shl(i64_get(bt, 16), 32)))
+                gset(s, 1640, bid + 1)
+                tok_adv(s)
+                if cur_kind(s) == 19 { tok_adv(s) }
+                else { break }
+            }
+        }
         if cur_kind(s) == 43 { tok_adv(s) }
         else { break }
     }
@@ -2434,8 +2593,193 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             if parse_enum_body(s, eoff, elen, eln, ecl, mid, is_pub, -1) < 0 { return false }
             continue
         }
+        if i64_get(td, 0) == 65 {
+            // [pub] const NAME: Type = Expr
+            tok_adv(s)
+            let nt = cur_tok(s)
+            if i64_get(nt, 0) != 1 {
+                diag_at(s, "E006", "expected constant name identifier", i64_get(nt, 8), i64_get(nt, 16))
+                return false
+            }
+            let cln = i64_get(nt, 8)
+            let ccl = i64_get(nt, 16)
+            let clen = i64_get(nt, 24)
+            let coff = i64_get(nt, 32)
+            tok_adv(s)
+            if cur_kind(s) != 16 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected ':' after const name", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let cty = parse_type_tok(s)
+            if cty == 0 { return false }
+            if cur_kind(s) != 17 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected '=' in const declaration", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let cexpr = parse_expr(s)
+            if cexpr < 0 { return false }
+            if !need_stmt_sep(s) { return false }
+            let cid = gget(s, 1560)
+            if cid >= 512 { diag_err(s, "E013", "const table exceeded"); return false }
+            let cp = const_at(s, cid)
+            i64_set(cp, 0, coff)
+            i64_set(cp, 8, clen)
+            i64_set(cp, 16, cty)
+            i64_set(cp, 24, 0)
+            i64_set(cp, 32, 0)
+            i64_set(cp, 40, cexpr)
+            i64_set(cp, 48, __bit_or(mid, __bit_shl(is_pub, 32)))
+            i64_set(cp, 56, __bit_or(cln, __bit_shl(ccl, 32)))
+            gset(s, 1560, cid + 1)
+            continue
+        }
+        if i64_get(td, 0) == 66 {
+            // [pub] type Name = TargetType
+            tok_adv(s)
+            let nt = cur_tok(s)
+            if i64_get(nt, 0) != 1 {
+                diag_at(s, "E006", "expected type alias name identifier", i64_get(nt, 8), i64_get(nt, 16))
+                return false
+            }
+            let aln = i64_get(nt, 8)
+            let acl = i64_get(nt, 16)
+            let alen = i64_get(nt, 24)
+            let aoff = i64_get(nt, 32)
+            tok_adv(s)
+            if cur_kind(s) != 17 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected '=' in type alias declaration", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let tgt_ty = parse_type_tok(s)
+            if tgt_ty == 0 { return false }
+            if !need_stmt_sep(s) { return false }
+            let aid = gget(s, 1576)
+            if aid >= 512 { diag_err(s, "E013", "type alias table exceeded"); return false }
+            let ap = alias_at(s, aid)
+            i64_set(ap, 0, aoff)
+            i64_set(ap, 8, alen)
+            i64_set(ap, 16, tgt_ty)
+            i64_set(ap, 24, mid)
+            i64_set(ap, 32, is_pub)
+            i64_set(ap, 40, aln)
+            i64_set(ap, 48, acl)
+            i64_set(ap, 56, 0)
+            gset(s, 1576, aid + 1)
+            continue
+        }
+        if i64_get(td, 0) == 67 {
+            // [pub] trait Name { fn m(&self) -> T; fn d(&self) -> T { ... } }
+            tok_adv(s)
+            let nt = cur_tok(s)
+            if i64_get(nt, 0) != 1 {
+                diag_at(s, "E006", "expected trait name identifier", i64_get(nt, 8), i64_get(nt, 16))
+                return false
+            }
+            let trln = i64_get(nt, 8)
+            let trcl = i64_get(nt, 16)
+            let trlen = i64_get(nt, 24)
+            let troff = i64_get(nt, 32)
+            tok_adv(s)
+            skip_nl(s)
+            if cur_kind(s) != 6 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected '{' in trait declaration", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let mstart = gget(s, 1608)
+            mut mcnt: i64 = 0
+            loop {
+                while cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
+                let mt = cur_tok(s)
+                let mk = i64_get(mt, 0)
+                if mk == 7 { tok_adv(s); break }
+                if mk == 0 {
+                    diag_at(s, "E006", "expected '}' to close trait declaration", i64_get(mt, 8), i64_get(mt, 16))
+                    return false
+                }
+                if mk == 63 { tok_adv(s); skip_nl(s) }
+                if cur_kind(s) != 2 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E005", "expected 'fn' inside trait declaration", i64_get(t2, 8), i64_get(t2, 16))
+                    return false
+                }
+                tok_adv(s)
+                let mnt = cur_tok(s)
+                if i64_get(mnt, 0) != 1 {
+                    diag_at(s, "E006", "expected method name in trait declaration", i64_get(mnt, 8), i64_get(mnt, 16))
+                    return false
+                }
+                let mln = i64_get(mnt, 8)
+                let mcl = i64_get(mnt, 16)
+                let mlen = i64_get(mnt, 24)
+                let moff = i64_get(mnt, 32)
+                tok_adv(s)
+                let sig_pos = gget(s, 752)
+                if cur_kind(s) != 4 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected '(' in trait method signature", i64_get(t2, 8), i64_get(t2, 16))
+                    return false
+                }
+                tok_adv(s)
+                mut pdepth: i64 = 1
+                while pdepth > 0 && cur_kind(s) != 0 {
+                    let pk = cur_kind(s)
+                    if pk == 4 { pdepth = pdepth + 1 }
+                    else if pk == 5 { pdepth = pdepth - 1 }
+                    tok_adv(s)
+                }
+                if cur_kind(s) == 44 {
+                    tok_adv(s)
+                    let dummy_r = parse_type_tok(s)
+                    if dummy_r == 0 { return false }
+                }
+                skip_nl(s)
+                mut has_def: i64 = 0
+                if cur_kind(s) == 6 {
+                    has_def = 1
+                    if !skip_balanced_braces(s) { return false }
+                } else if cur_kind(s) == 8 {
+                    tok_adv(s)
+                }
+                let tmid = gget(s, 1608)
+                if tmid >= 1024 { diag_err(s, "E013", "trait method table exceeded"); return false }
+                let tmp2 = tmethod_at(s, tmid)
+                i64_set(tmp2, 0, moff)
+                i64_set(tmp2, 8, mlen)
+                i64_set(tmp2, 16, sig_pos)
+                i64_set(tmp2, 24, has_def)
+                i64_set(tmp2, 32, sig_pos)
+                i64_set(tmp2, 40, 0)
+                i64_set(tmp2, 48, 0)
+                i64_set(tmp2, 56, __bit_or(mln, __bit_shl(mcl, 32)))
+                gset(s, 1608, tmid + 1)
+                mcnt = mcnt + 1
+            }
+            let tid = gget(s, 1592)
+            if tid >= 256 { diag_err(s, "E013", "trait table exceeded"); return false }
+            let trp = trait_at(s, tid)
+            i64_set(trp, 0, troff)
+            i64_set(trp, 8, trlen)
+            i64_set(trp, 16, mstart)
+            i64_set(trp, 24, mcnt)
+            i64_set(trp, 32, mid)
+            i64_set(trp, 40, is_pub)
+            i64_set(trp, 48, trln)
+            i64_set(trp, 56, trcl)
+            gset(s, 1592, tid + 1)
+            continue
+        }
         if i64_get(td, 0) == 64 {
-            // impl [<T, ...>] Type[<T, ...>] { [pub] fn ... }
+            // impl [<T, ...>] [Trait for] Type[<T, ...>] { [pub] fn ... }
+            let impl_ln = i64_get(td, 8)
+            let impl_cl = i64_get(td, 16)
             tok_adv(s)
             if cur_kind(s) == 25 {
                 let cnt_p = __mem_alloc(8)
@@ -2444,12 +2788,28 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 let tpc = i64_get(cnt_p, 0)
                 let nt = cur_tok(s)
                 if i64_get(nt, 0) != 1 {
-                    diag_at(s, "E006", "expected type name in generic impl block", i64_get(nt, 8), i64_get(nt, 16))
+                    diag_at(s, "E006", "expected type or trait name in generic impl block", i64_get(nt, 8), i64_get(nt, 16))
                     return false
                 }
-                let tlen = i64_get(nt, 24)
-                let toff = i64_get(nt, 32)
+                mut tlen = i64_get(nt, 24)
+                mut toff = i64_get(nt, 32)
+                mut tr_off: i64 = 0
+                mut tr_len: i64 = 0
                 tok_adv(s)
+                if cur_kind(s) == 36 {
+                    // Generic trait impl: impl<T[: Bound]> Trait for Type<T> { ... }
+                    tr_off = toff
+                    tr_len = tlen
+                    tok_adv(s)
+                    let nt2 = cur_tok(s)
+                    if i64_get(nt2, 0) != 1 {
+                        diag_at(s, "E006", "expected target type name after 'for' in generic impl", i64_get(nt2, 8), i64_get(nt2, 16))
+                        return false
+                    }
+                    tlen = i64_get(nt2, 24)
+                    toff = i64_get(nt2, 32)
+                    tok_adv(s)
+                }
                 if cur_kind(s) == 25 {
                     let dummy_c = __mem_alloc(8)
                     if parse_tparam_list(s, dummy_c) < 0 { return false }
@@ -2466,8 +2826,22 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 i64_set(gp, 24, tpc)
                 i64_set(gp, 32, tpos)
                 i64_set(gp, 40, mid)
+                i64_set(gp, 48, tr_off)
+                i64_set(gp, 56, tr_len)
                 gset(s, 1432, giid + 1)
                 continue
+            }
+            mut is_trait_impl = false
+            mut tr_off: i64 = 0
+            mut tr_len: i64 = 0
+            let saved_p = gget(s, 752)
+            if cur_kind(s) == 1 && saved_p + 1 < gget(s, 32) && i64_get(tok_at(s, saved_p + 1), 0) == 36 {
+                is_trait_impl = true
+                let trt = cur_tok(s)
+                tr_off = i64_get(trt, 32)
+                tr_len = i64_get(trt, 24)
+                tok_adv(s)
+                tok_adv(s) // consume 'for'
             }
             let owner_ty = parse_type_tok(s)
             if owner_ty == 0 { return false }
@@ -2480,6 +2854,7 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             tok_adv(s)
             let saved_impl = gget(s, 1384)
             gset(s, 1384, owner_ty)
+            let fn_start = gget(s, 112)
             loop {
                 skip_nl(s)
                 let mt = cur_tok(s)
@@ -2491,6 +2866,7 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     return false
                 }
                 mut m_pub: i64 = 0
+                if is_trait_impl { m_pub = 1 }
                 if mk == 63 {
                     m_pub = 1
                     tok_adv(s)
@@ -2508,7 +2884,22 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     return false
                 }
             }
+            let fn_end = gget(s, 112)
             gset(s, 1384, saved_impl)
+            if is_trait_impl {
+                let tiid = gget(s, 1624)
+                if tiid >= 1024 { diag_err(s, "E013", "trait impl table exceeded"); return false }
+                let tip = timpl_at(s, tiid)
+                i64_set(tip, 0, tr_off)
+                i64_set(tip, 8, tr_len)
+                i64_set(tip, 16, owner_ty)
+                i64_set(tip, 24, mid)
+                i64_set(tip, 32, fn_start)
+                i64_set(tip, 40, fn_end)
+                i64_set(tip, 48, -1)
+                i64_set(tip, 56, __bit_or(impl_ln, __bit_shl(impl_cl, 32)))
+                gset(s, 1624, tiid + 1)
+            }
             continue
         }
         if i64_get(td, 0) != 2 {
