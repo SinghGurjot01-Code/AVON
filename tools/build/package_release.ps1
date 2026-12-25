@@ -46,21 +46,21 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 ) | Set-Content -Encoding ASCII $SumsPath
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
-@"
-# AVON v$Version — Windows x86-64 Release
+@'
+# AVON v__VERSION__ — Windows x86-64 Release
 
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
 
 ## Highlights
 - **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`):** Compiler split into 11 clean pure-AVON modules (`types`, `lexer`, `ast`, `parser`, `semantic`, `ir`, `optimizer`, `codegen`, `linker/pe_writer`, `linker/elf_writer`, `main`) with verified 3-generation SHA-256 self-hosting fixpoint.
-- **Native Linux x86-64 Static ELF64 Backend (`--target linux-x64`):** Cross-compile `.av` programs directly to standalone static Linux x86-64 ELF64 executables (`ET_EXEC`, `EM_X86_64`, direct Linux `syscall` trampolines — zero libc, zero `ld`, zero LLVM).
+- **Native Linux x86-64 Static ELF64 Backend (`--target linux-x64`):** Cross-compile `.av` programs directly to standalone static Linux x86-64 ELF64 executables (`ET_EXEC`, `EM_X86_64`, direct Linux `syscall` trampolines — zero libc, zero `ld`, zero LLVM), live-verified on Ubuntu Linux in CI with exact Windows/Linux parity.
 - **`impl` Methods & User-Defined Generics:** `impl Type`, `Self`, `struct Name<T>`, `enum Name<T>`, `fn f<T>`, `impl<T> Name<T>`, turbofish, inference, and full RAII/borrow checking.
 - **Standard Library & Tooling:** `std.io` (`read_line`, `eprintln`), `std.env`, `std.time`, `std.fs`, `std.path`, `std.collections` (`impl` methods + `Stack<T>`), `std.math`, `std.string`, `std.array`, `av fmt`, `av new`, `av test`, and bundled VS Code extension (`editors/vscode/`).
 
 ## Verified Checksums (SHA-256)
-- ``$ZipName`` ($ZipSize bytes): ``$ZipHash``
-- ``bin/av.exe`` ($AvSize bytes): ``$AvHash``
-"@ | Set-Content -Encoding UTF8 $NotesPath
+- `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`
+- `bin/av.exe` (__AV_SIZE__ bytes): `__AV_HASH__`
+'@.Replace("__VERSION__", $Version).Replace("__ZIP_NAME__", $ZipName).Replace("__ZIP_SIZE__", "$ZipSize").Replace("__ZIP_HASH__", $ZipHash).Replace("__AV_SIZE__", "$AvSize").Replace("__AV_HASH__", $AvHash) | Set-Content -Encoding UTF8 $NotesPath
 
 Write-Host "[AVON] Created: $ZipPath ($ZipSize bytes)"
 Write-Host "[AVON] ZIP SHA256: $ZipHash"

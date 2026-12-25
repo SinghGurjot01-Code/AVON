@@ -48,10 +48,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $zip = (Get-ChildItem dist\releases\avon-*-windows-x86_64.zip | Select-Object -First 1).FullName
+          $zip = (Resolve-Path "dist\releases\avon-$tag-windows-x86_64.zip").Path
           $sums = (Resolve-Path dist\releases\SHA256SUMS.txt).Path
-          $notes = (Get-ChildItem dist\releases\RELEASE_NOTES_*.md | Select-Object -First 1).FullName
-          if (-not $zip -or -not $notes) { throw "Release artifacts missing under dist\releases" }
+          $notes = (Resolve-Path "dist\releases\RELEASE_NOTES_$tag.md").Path
+          if (-not $zip -or -not $notes) { throw "Release artifacts missing under dist\releases for $tag" }
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {

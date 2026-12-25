@@ -10,6 +10,6 @@ NestedInstallerFiles:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/SinghGurjot01-Code/AVON/releases/download/v0.4.1/avon-v0.4.1-windows-x86_64.zip
-    InstallerSha256: 79BB4989D4EC60B975B0C215AAF9CD7908BCB0444C50B5CB4DAFA8A5035E8A38
+    InstallerSha256: 63A78FB5E000087D629AEE06D2F72B9F487456D48EC1882B091629B3CF1254B9
 ManifestType: installer
 ManifestVersion: 1.6.0
