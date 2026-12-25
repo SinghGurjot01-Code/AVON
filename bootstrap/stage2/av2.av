@@ -165,8 +165,8 @@ fn put_esc_bytes(s: i64, p: i64, n: i64) {
 
 fn state_init() -> i64 {
     let s = __mem_alloc(4096)
-    gset(s, 0, __mem_alloc(2097152))      // src 2 MiB
-    gset(s, 16, 2097152)
+    gset(s, 0, __mem_alloc(4194304))      // src 4 MiB (multi-module arena)
+    gset(s, 16, 4194304)
     gset(s, 24, __mem_alloc(8388608))     // tok 131072 * 64B (or 40B -> use 64B slots = 8 qwords!)
     gset(s, 40, __mem_alloc(2097152))     // str_raw 2 MiB
     gset(s, 56, __mem_alloc(8388608))     // ast 131072 * 64B (8 qwords/node -> super simple!)
@@ -221,6 +221,16 @@ fn state_init() -> i64 {
     gset(s, 1056, 1)                      // allow_struct_lit
     gset(s, 1088, 0)                      // pending_gt for '>>' in nested generics
     gset(s, 1176, __mem_alloc(131072))    // ptr_sym_moved (16384 * 8B)
+    gset(s, 1184, __mem_alloc(16384))     // ptr_mod (256 * 64B)
+    gset(s, 1192, 0)                      // mod_count
+    gset(s, 1200, __mem_alloc(16384))     // ptr_mod_imp (2048 * 8B)
+    gset(s, 1208, 0)                      // mod_imp_count
+    gset(s, 1216, __mem_alloc(65536))     // ptr_mod_paths (64 KiB)
+    gset(s, 1224, 0)                      // mod_paths_len
+    gset(s, 1232, 0)                      // cur_mod_id
+    gset(s, 1240, 0)                      // flag_release
+    gset(s, 1248, __mem_alloc(4096))      // ptr_struct_vis (512 * 8B)
+    gset(s, 1256, __mem_alloc(4096))      // ptr_enum_vis (512 * 8B)
     return s
 }
 
@@ -237,11 +247,20 @@ fn diag_err(s: i64, code: str, msg: str) {
 }
 
 fn diag_excerpt(s: i64, line: i64, col: i64) {
-    let src = gget(s, 0)
-    let slen = gget(s, 8)
+    mut src = gget(s, 0)
+    mut slen = gget(s, 8)
+    mut fpath = gget(s, 432)
+    mut fplen = gget(s, 440)
+    if gget(s, 1192) > 0 {
+        let mp = gget(s, 1184) + __bit_shl(gget(s, 1232), 6)
+        src = gget(s, 0) + i64_get(mp, 16)
+        slen = i64_get(mp, 24)
+        fpath = gget(s, 1216) + i64_get(mp, 0)
+        fplen = i64_get(mp, 8)
+    }
     if slen == 0 || line <= 0 { return }
     put_str(1, "  --> ")
-    put_bytes(1, gget(s, 432), gget(s, 440))
+    put_bytes(1, fpath, fplen)
     put_str(1, ":")
     put_u64(s, 1, line)
     put_str(1, ":")
@@ -448,27 +467,72 @@ fn arm_at(s: i64, id: i64) -> i64 { return gget(s, 1008) + __bit_shl(id, 6) }
 fn bind_at(s: i64, id: i64) -> i64 { return gget(s, 1024) + __bit_shl(id, 5) }
 fn fin_at(s: i64, id: i64) -> i64 { return gget(s, 1040) + __bit_shl(id, 5) }
 
+fn mod_at(s: i64, id: i64) -> i64 { return gget(s, 1184) + __bit_shl(id, 6) }
+
+fn mod_imports(s: i64, mid: i64, target: i64) -> bool {
+    if mid == target { return true }
+    let mp = mod_at(s, mid)
+    let istart = i64_get(mp, 40)
+    let icnt = i64_get(mp, 48)
+    let ibuf = gget(s, 1200)
+    mut i: i64 = 0
+    while i < icnt {
+        if i64_get(ibuf, __bit_shl(istart + i, 3)) == target { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn struct_owner(s: i64, sid: i64) -> i64 { return __bit_and(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 65535) }
+fn struct_is_pub(s: i64, sid: i64) -> i64 { return __bit_shr(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 32) }
+fn enum_owner(s: i64, eid: i64) -> i64 { return __bit_and(i64_get(gget(s, 1256), __bit_shl(eid, 3)), 65535) }
+fn enum_is_pub(s: i64, eid: i64) -> i64 { return __bit_shr(i64_get(gget(s, 1256), __bit_shl(eid, 3)), 32) }
+
 fn struct_lookup(s: i64, off: i64, len: i64) -> i64 {
     let src = gget(s, 0)
     let cnt = gget(s, 936)
+    let cm = gget(s, 1232)
     mut i: i64 = 0
     while i < cnt {
         let p = struct_at(s, i)
-        if i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        if struct_owner(s, i) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
         i = i + 1
     }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = struct_at(s, i)
+        if mod_imports(s, cm, struct_owner(s, i)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if struct_is_pub(s, i) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
     return -1
 }
 
 fn enum_lookup(s: i64, off: i64, len: i64) -> i64 {
     let src = gget(s, 0)
     let cnt = gget(s, 968)
+    let cm = gget(s, 1232)
     mut i: i64 = 0
     while i < cnt {
         let p = enum_at(s, i)
-        if i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        if enum_owner(s, i) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
         i = i + 1
     }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = enum_at(s, i)
+        if mod_imports(s, cm, enum_owner(s, i)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if enum_is_pub(s, i) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
     return -1
 }
 
@@ -936,6 +1000,8 @@ fn kw_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "struct") { return 56 }
     if str_eq_buf(p, n, "enum") { return 57 }
     if str_eq_buf(p, n, "match") { return 58 }
+    if str_eq_buf(p, n, "import") { return 62 }
+    if str_eq_buf(p, n, "pub") { return 63 }
     return 1
 }
 
@@ -966,13 +1032,11 @@ fn decode_escape(ch: i64) -> i64 {
     return -1
 }
 
-fn lex_all(s: i64) -> bool {
+fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
     let src = gget(s, 0)
-    let slen = gget(s, 8)
+    let slen = start_off + range_len
     let sraw = gget(s, 40)
-    gset(s, 32, 0)
-    gset(s, 48, 0)
-    mut i: i64 = 0
+    mut i: i64 = start_off
     mut line: i64 = 1
     mut col: i64 = 1
 
@@ -1283,6 +1347,12 @@ fn lex_all(s: i64) -> bool {
         }
     }
     return tok_emit(s, 0, line, col, 0, 0)
+}
+
+fn lex_all(s: i64) -> bool {
+    gset(s, 32, 0)
+    gset(s, 48, 0)
+    return lex_range(s, 0, gget(s, 8))
 }
 
 fn emit_tokens(s: i64) {
@@ -2908,29 +2978,189 @@ fn parse_block(s: i64) -> i64 {
     return bidx
 }
 
-fn parse_program(s: i64) -> bool {
-    gset(s, 64, 0)
-    gset(s, 80, 0)
-    gset(s, 96, 0)
-    gset(s, 112, 0)
-    gset(s, 128, 0)
-    gset(s, 144, 0)
-    gset(s, 160, 0)
-    gset(s, 752, 0)
-    gset(s, 936, 0)
-    gset(s, 952, 0)
-    gset(s, 968, 0)
-    gset(s, 984, 0)
-    gset(s, 1000, 0)
-    gset(s, 1016, 0)
-    gset(s, 1032, 0)
-    gset(s, 1048, 0)
-    gset(s, 1056, 1)
+fn mod_find_path(s: i64, p: i64, n: i64) -> i64 {
+    let paths = gget(s, 1216)
+    let cnt = gget(s, 1192)
+    mut i: i64 = 0
+    while i < cnt {
+        let mp = mod_at(s, i)
+        if i64_get(mp, 8) == n && mem_eq(paths + i64_get(mp, 0), p, n) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn mod_dir_len(p: i64, n: i64) -> i64 {
+    mut i = n
+    while i > 0 {
+        i = i - 1
+        let ch = u8_get(p, i)
+        if ch == 92 || ch == 47 { return i + 1 }
+    }
+    return 0
+}
+
+fn load_and_parse_mod(s: i64, p_ptr: i64, p_len: i64, ln: i64, cl: i64) -> i64 {
+    let existing = mod_find_path(s, p_ptr, p_len)
+    if existing >= 0 {
+        let st = i64_get(mod_at(s, existing), 32)
+        if st == 1 {
+            diag_at(s, "E088", "circular import detected", ln, cl)
+            return -1
+        }
+        return existing
+    }
+    let mid = gget(s, 1192)
+    if mid >= 256 {
+        diag_err(s, "E013", "module table capacity exceeded")
+        return -1
+    }
+    let poff = gget(s, 1224)
+    if poff + p_len + 1 > 65536 {
+        diag_err(s, "E013", "module path buffer exceeded")
+        return -1
+    }
+    __mem_copy(gget(s, 1216) + poff, p_ptr, p_len)
+    gset(s, 1224, poff + p_len + 1)
+
+    let src_start = gget(s, 8)
+    let avail = gget(s, 16) - src_start - 2
+    if avail <= 0 {
+        diag_err(s, "E013", "source arena capacity exceeded")
+        return -1
+    }
+    let rlen = __file_read(p_ptr, p_len, gget(s, 0) + src_start, avail)
+    if rlen < 0 {
+        if mid == 0 { diag_err(s, "E009", "unable to read input source file") }
+        else { diag_at(s, "E087", "imported module not found", ln, cl) }
+        return -1
+    }
+    u8_set(gget(s, 0), src_start + rlen, 0)
+    gset(s, 8, src_start + rlen + 1)
+
+    let mp = mod_at(s, mid)
+    i64_set(mp, 0, poff)
+    i64_set(mp, 8, p_len)
+    i64_set(mp, 16, src_start)
+    i64_set(mp, 24, rlen)
+    i64_set(mp, 32, 1)
+    i64_set(mp, 40, 0)
+    i64_set(mp, 48, 0)
+    gset(s, 1192, mid + 1)
+
+    let prev_mod = gget(s, 1232)
+    let saved_pos = gget(s, 752)
+    gset(s, 1232, mid)
+    let tok_start = gget(s, 32)
+    if !lex_range(s, src_start, rlen) {
+        gset(s, 1232, prev_mod)
+        gset(s, 752, saved_pos)
+        return -1
+    }
+    if mid == 0 && gget(s, 704) != 0 { emit_tokens(s) }
+    gset(s, 752, tok_start)
+    if !parse_module_decls(s, mid) {
+        gset(s, 1232, prev_mod)
+        gset(s, 752, saved_pos)
+        return -1
+    }
+    i64_set(mp, 32, 2)
+    gset(s, 1232, prev_mod)
+    gset(s, 752, saved_pos)
+    return mid
+}
+
+fn parse_module_decls(s: i64, mid: i64) -> bool {
+    let local_imps = __mem_alloc(512)
+    mut local_icnt: i64 = 0
     loop {
         skip_nl(s)
         let t = cur_tok(s)
-        if i64_get(t, 0) == 0 { return true }
-        if i64_get(t, 0) == 56 {
+        if i64_get(t, 0) == 0 { break }
+        if i64_get(t, 0) == 62 {
+            // import seg1[.seg2...]
+            let iln = i64_get(t, 8)
+            let icl = i64_get(t, 16)
+            tok_adv(s)
+            let seg_offs = __mem_alloc(128)
+            let seg_lens = __mem_alloc(128)
+            mut scnt: i64 = 0
+            loop {
+                let st = cur_tok(s)
+                if i64_get(st, 0) != 1 {
+                    diag_at(s, "E006", "expected module name after 'import'", i64_get(st, 8), i64_get(st, 16))
+                    return false
+                }
+                if scnt >= 16 { diag_err(s, "E013", "import path too deep"); return false }
+                i64_set(seg_offs, __bit_shl(scnt, 3), i64_get(st, 32))
+                i64_set(seg_lens, __bit_shl(scnt, 3), i64_get(st, 24))
+                scnt = scnt + 1
+                tok_adv(s)
+                if cur_kind(s) == 49 { tok_adv(s) } else { break }
+            }
+            if !need_stmt_sep(s) { return false }
+            let pbuf = __mem_alloc(1024)
+            mut plen: i64 = 0
+            let src = gget(s, 0)
+            let s0_off = i64_get(seg_offs, 0)
+            let s0_len = i64_get(seg_lens, 0)
+            if str_eq_buf(src + s0_off, s0_len, "std") && scnt >= 2 {
+                let s1_off = i64_get(seg_offs, 8)
+                let s1_len = i64_get(seg_lens, 8)
+                let pfx = "D:\\AVON\\std\\"
+                __mem_copy(pbuf, __str_ptr(pfx), 12)
+                plen = 12
+                if str_eq_buf(src + s1_off, s1_len, "io") {
+                    let sub = "io\\io.av"
+                    __mem_copy(pbuf + plen, __str_ptr(sub), 8); plen = plen + 8
+                } else if str_eq_buf(src + s1_off, s1_len, "math") {
+                    let sub = "math\\math.av"
+                    __mem_copy(pbuf + plen, __str_ptr(sub), 12); plen = plen + 12
+                } else if str_eq_buf(src + s1_off, s1_len, "string") {
+                    let sub = "strings\\string.av"
+                    __mem_copy(pbuf + plen, __str_ptr(sub), 17); plen = plen + 17
+                } else if str_eq_buf(src + s1_off, s1_len, "array") {
+                    let sub = "array\\array.av"
+                    __mem_copy(pbuf + plen, __str_ptr(sub), 14); plen = plen + 14
+                } else {
+                    __mem_copy(pbuf + plen, src + s1_off, s1_len); plen = plen + s1_len
+                    u8_set(pbuf, plen, 92); plen = plen + 1
+                    __mem_copy(pbuf + plen, src + s1_off, s1_len); plen = plen + s1_len
+                    __mem_copy(pbuf + plen, __str_ptr(".av"), 3); plen = plen + 3
+                }
+            } else {
+                let mp = mod_at(s, mid)
+                let cur_p = gget(s, 1216) + i64_get(mp, 0)
+                let dlen = mod_dir_len(cur_p, i64_get(mp, 8))
+                if dlen > 0 { __mem_copy(pbuf, cur_p, dlen); plen = dlen }
+                mut k: i64 = 0
+                while k < scnt {
+                    if k > 0 { u8_set(pbuf, plen, 92); plen = plen + 1 }
+                    let so = i64_get(seg_offs, __bit_shl(k, 3))
+                    let sl = i64_get(seg_lens, __bit_shl(k, 3))
+                    __mem_copy(pbuf + plen, src + so, sl)
+                    plen = plen + sl
+                    k = k + 1
+                }
+                __mem_copy(pbuf + plen, __str_ptr(".av"), 3)
+                plen = plen + 3
+            }
+            let cmid = load_and_parse_mod(s, pbuf, plen, iln, icl)
+            if cmid < 0 { return false }
+            if local_icnt < 64 {
+                i64_set(local_imps, __bit_shl(local_icnt, 3), cmid)
+                local_icnt = local_icnt + 1
+            }
+            continue
+        }
+        mut is_pub: i64 = 0
+        if i64_get(t, 0) == 63 {
+            is_pub = 1
+            tok_adv(s)
+            skip_nl(s)
+        }
+        let td = cur_tok(s)
+        if i64_get(td, 0) == 56 {
             // struct Name { field: Type, ... }
             tok_adv(s)
             let nt = cur_tok(s)
@@ -3000,10 +3230,11 @@ fn parse_program(s: i64) -> bool {
             i64_set(sp, 40, 0)
             i64_set(sp, 48, sln)
             i64_set(sp, 56, scl)
+            i64_set(gget(s, 1248), __bit_shl(sid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
             gset(s, 936, sid + 1)
             continue
         }
-        if i64_get(t, 0) == 57 {
+        if i64_get(td, 0) == 57 {
             // enum Name { Unit, Tuple(T0, T1), ... }
             tok_adv(s)
             let nt = cur_tok(s)
@@ -3095,11 +3326,12 @@ fn parse_program(s: i64) -> bool {
             i64_set(ep, 40, 0)
             i64_set(ep, 48, eln)
             i64_set(ep, 56, ecl)
+            i64_set(gget(s, 1256), __bit_shl(eid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
             gset(s, 968, eid + 1)
             continue
         }
-        if i64_get(t, 0) != 2 {
-            diag_at(s, "E005", "expected 'fn', 'struct', or 'enum' declaration at top level", i64_get(t, 8), i64_get(t, 16))
+        if i64_get(td, 0) != 2 {
+            diag_at(s, "E005", "expected 'fn', 'struct', or 'enum' declaration at top level", i64_get(td, 8), i64_get(td, 16))
             return false
         }
         tok_adv(s)
@@ -3202,9 +3434,50 @@ fn parse_program(s: i64) -> bool {
         i64_set(fp, 72, 0)
         i64_set(fp, 80, 0)
         i64_set(fp, 88, 0)
+        i64_set(fp, 96, mid)
+        i64_set(fp, 104, is_pub)
         gset(s, 112, fid + 1)
     }
+    let istart = gget(s, 1208)
+    if istart + local_icnt > 2048 { diag_err(s, "E013", "module import list exceeded"); return false }
+    mut ii: i64 = 0
+    while ii < local_icnt {
+        i64_set(gget(s, 1200), __bit_shl(istart + ii, 3), i64_get(local_imps, __bit_shl(ii, 3)))
+        ii = ii + 1
+    }
+    gset(s, 1208, istart + local_icnt)
+    let mp = mod_at(s, mid)
+    i64_set(mp, 40, istart)
+    i64_set(mp, 48, local_icnt)
     return true
+}
+
+fn parse_program(s: i64) -> bool {
+    gset(s, 8, 0)
+    gset(s, 32, 0)
+    gset(s, 48, 0)
+    gset(s, 64, 0)
+    gset(s, 80, 0)
+    gset(s, 96, 0)
+    gset(s, 112, 0)
+    gset(s, 128, 0)
+    gset(s, 144, 0)
+    gset(s, 160, 0)
+    gset(s, 752, 0)
+    gset(s, 936, 0)
+    gset(s, 952, 0)
+    gset(s, 968, 0)
+    gset(s, 984, 0)
+    gset(s, 1000, 0)
+    gset(s, 1016, 0)
+    gset(s, 1032, 0)
+    gset(s, 1048, 0)
+    gset(s, 1056, 1)
+    gset(s, 1192, 0)
+    gset(s, 1208, 0)
+    gset(s, 1224, 0)
+    gset(s, 1232, 0)
+    return load_and_parse_mod(s, gget(s, 432), gget(s, 440), 1, 1) >= 0
 }
 
 fn emit_ast(s: i64) {
@@ -3233,14 +3506,26 @@ fn sym_at(s: i64, sid: i64) -> i64 { return gget(s, 168) + __bit_shl(sid, 6) }
 fn fn_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
     let src = gget(s, 0)
     let cnt = gget(s, 112)
+    let cm = gget(s, 1232)
     mut i: i64 = 0
     while i < cnt {
         let fp = fn_at(s, i)
-        if i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+        if i64_get(fp, 96) == cm && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
             return i
         }
         i = i + 1
     }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let fp = fn_at(s, i)
+        if mod_imports(s, cm, i64_get(fp, 96)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+            if i64_get(fp, 104) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
     return -1
 }
 
@@ -3415,6 +3700,10 @@ fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
         return 14
     }
     let fid = fn_lookup(s, coff, clen)
+    if fid == -2 {
+        diag_at(s, "E089", "function is private to its module (add 'pub' to export)", ln, cl)
+        return 0
+    }
     mut ret_ty: i64 = 0
     mut tag: i64 = 0
     if fid >= 0 {
@@ -3617,12 +3906,20 @@ fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
         let noff = i64_get(p, 8)
         let nlen = i64_get(p, 16)
         let sid = struct_lookup(s, noff, nlen)
+        if sid == -2 {
+            diag_err(s, "E089", "struct is private to its module (add 'pub' to export)")
+            return 0
+        }
         if sid >= 0 {
             let st_tid = i64_get(struct_at(s, sid), 32)
             if !compute_struct_layout(s, sid) { return 0 }
             return st_tid
         }
         let eid = enum_lookup(s, noff, nlen)
+        if eid == -2 {
+            diag_err(s, "E089", "enum is private to its module (add 'pub' to export)")
+            return 0
+        }
         if eid >= 0 {
             let en_tid = i64_get(enum_at(s, eid), 32)
             if !compute_enum_layout(s, eid) { return 0 }
@@ -3699,6 +3996,8 @@ fn compute_struct_layout(s: i64, sid: i64) -> bool {
         return false
     }
     u8_set(st_arr, sid, 1)
+    let prev_m = gget(s, 1232)
+    gset(s, 1232, struct_owner(s, sid))
     let fs = i64_get(sp, 16)
     let fc = i64_get(sp, 24)
     let src = gget(s, 0)
@@ -3711,14 +4010,16 @@ fn compute_struct_layout(s: i64, sid: i64) -> bool {
             let jp = field_at(s, fs + j)
             if i64_get(jp, 8) == i64_get(fp, 8) && mem_eq(src + i64_get(jp, 0), src + i64_get(fp, 0), i64_get(fp, 8)) {
                 diag_at(s, "E070", "duplicate struct field name", i64_get(fp, 32), i64_get(fp, 40))
+                gset(s, 1232, prev_m)
                 return false
             }
             j = j + 1
         }
         let rty = resolve_type(s, i64_get(fp, 16), 0)
-        if rty == 0 { return false }
+        if rty == 0 { gset(s, 1232, prev_m); return false }
         if rty == 1 {
             diag_at(s, "E026", "struct field cannot have type 'void'", i64_get(fp, 32), i64_get(fp, 40))
+            gset(s, 1232, prev_m)
             return false
         }
         i64_set(fp, 16, rty)
@@ -3731,6 +4032,7 @@ fn compute_struct_layout(s: i64, sid: i64) -> bool {
     let tid = i64_get(sp, 32)
     i64_set(gget(s, 792) + __bit_shl(tid, 5), 16, off)
     u8_set(st_arr, sid, 2)
+    gset(s, 1232, prev_m)
     return true
 }
 
@@ -3744,6 +4046,8 @@ fn compute_enum_layout(s: i64, eid: i64) -> bool {
         return false
     }
     u8_set(en_arr, eid, 1)
+    let prev_m = gget(s, 1232)
+    gset(s, 1232, enum_owner(s, eid))
     let vs = i64_get(ep, 16)
     let vc = i64_get(ep, 24)
     let src = gget(s, 0)
@@ -3756,6 +4060,7 @@ fn compute_enum_layout(s: i64, eid: i64) -> bool {
             let jp = variant_at(s, vs + j)
             if i64_get(jp, 8) == i64_get(vp, 8) && mem_eq(src + i64_get(jp, 0), src + i64_get(vp, 0), i64_get(vp, 8)) {
                 diag_at(s, "E070", "duplicate enum variant name", i64_get(vp, 40), i64_get(vp, 48))
+                gset(s, 1232, prev_m)
                 return false
             }
             j = j + 1
@@ -3767,9 +4072,10 @@ fn compute_enum_layout(s: i64, eid: i64) -> bool {
         while p < pc {
             let pp = pay_at(s, ps + p)
             let rty = resolve_type(s, i64_get(pp, 0), 0)
-            if rty == 0 { return false }
+            if rty == 0 { gset(s, 1232, prev_m); return false }
             if rty == 1 {
                 diag_at(s, "E026", "enum payload cannot have type 'void'", i64_get(vp, 40), i64_get(vp, 48))
+                gset(s, 1232, prev_m)
                 return false
             }
             i64_set(pp, 0, rty)
@@ -3785,6 +4091,7 @@ fn compute_enum_layout(s: i64, eid: i64) -> bool {
     let tid = i64_get(ep, 32)
     i64_set(gget(s, 792) + __bit_shl(tid, 5), 16, total)
     u8_set(en_arr, eid, 2)
+    gset(s, 1232, prev_m)
     return true
 }
 
@@ -4754,10 +5061,12 @@ fn sem_check(s: i64) -> bool {
         let sp = struct_at(s, si)
         let soff = i64_get(sp, 0)
         let slen = i64_get(sp, 8)
+        let sm = struct_owner(s, si)
+        gset(s, 1232, sm)
         mut j: i64 = 0
         while j < si {
             let jp = struct_at(s, j)
-            if i64_get(jp, 8) == slen && mem_eq(src + i64_get(jp, 0), src + soff, slen) {
+            if struct_owner(s, j) == sm && i64_get(jp, 8) == slen && mem_eq(src + i64_get(jp, 0), src + soff, slen) {
                 diag_at(s, "E070", "duplicate struct declaration", i64_get(sp, 48), i64_get(sp, 56))
                 return false
             }
@@ -4771,14 +5080,21 @@ fn sem_check(s: i64) -> bool {
         let ep = enum_at(s, ei)
         let eoff = i64_get(ep, 0)
         let elen = i64_get(ep, 8)
-        if struct_lookup(s, eoff, elen) >= 0 {
-            diag_at(s, "E070", "enum name conflicts with existing struct", i64_get(ep, 48), i64_get(ep, 56))
-            return false
+        let em = enum_owner(s, ei)
+        gset(s, 1232, em)
+        mut k_s: i64 = 0
+        while k_s < scnt {
+            let sp = struct_at(s, k_s)
+            if struct_owner(s, k_s) == em && i64_get(sp, 8) == elen && mem_eq(src + i64_get(sp, 0), src + eoff, elen) {
+                diag_at(s, "E070", "enum name conflicts with existing struct", i64_get(ep, 48), i64_get(ep, 56))
+                return false
+            }
+            k_s = k_s + 1
         }
         mut j: i64 = 0
         while j < ei {
             let jp = enum_at(s, j)
-            if i64_get(jp, 8) == elen && mem_eq(src + i64_get(jp, 0), src + eoff, elen) {
+            if enum_owner(s, j) == em && i64_get(jp, 8) == elen && mem_eq(src + i64_get(jp, 0), src + eoff, elen) {
                 diag_at(s, "E070", "duplicate enum declaration", i64_get(ep, 48), i64_get(ep, 56))
                 return false
             }
@@ -4806,14 +5122,16 @@ fn sem_check(s: i64) -> bool {
         let fp = fn_at(s, i)
         let foff = i64_get(fp, 0)
         let flen = i64_get(fp, 8)
+        let fm = i64_get(fp, 96)
+        gset(s, 1232, fm)
         let r_resolved = resolve_type(s, i64_get(fp, 32), 0)
         if r_resolved == 0 { return false }
         i64_set(fp, 32, r_resolved)
-        let is_main = str_eq_buf(src + foff, flen, "main")
+        let is_main = fm == 0 && str_eq_buf(src + foff, flen, "main")
         mut j: i64 = 0
         while j < i {
             let jp = fn_at(s, j)
-            if i64_get(jp, 8) == flen && mem_eq(src + i64_get(jp, 0), src + foff, flen) {
+            if i64_get(jp, 96) == fm && i64_get(jp, 8) == flen && mem_eq(src + i64_get(jp, 0), src + foff, flen) {
                 if is_main {
                     diag_at(s, "E011", "duplicate 'fn main()' declaration", i64_get(fp, 56), i64_get(fp, 64))
                 } else {
@@ -4859,6 +5177,7 @@ fn sem_check(s: i64) -> bool {
     i = 0
     while i < fcnt {
         let fp = fn_at(s, i)
+        gset(s, 1232, i64_get(fp, 96))
         gset(s, 472, i)
         gset(s, 480, i64_get(fp, 32))
         gset(s, 488, 0)
@@ -7752,21 +8071,70 @@ fn make_default_out(s: i64) {
     gset(s, 456, stem + 4)
 }
 
+fn parse_av_toml(s: i64, has_out: bool) -> bool {
+    let tbuf = __mem_alloc(8192)
+    let tname = "av.toml"
+    let tlen = __file_read(__str_ptr(tname), 7, tbuf, 8190)
+    if tlen < 0 { return false }
+    mut got_entry = false
+    mut got_name = false
+    let nbuf = __mem_alloc(256)
+    mut nlen: i64 = 0
+    mut i: i64 = 0
+    while i < tlen {
+        while i < tlen && (u8_get(tbuf, i) == 32 || u8_get(tbuf, i) == 9 || u8_get(tbuf, i) == 13 || u8_get(tbuf, i) == 10) { i = i + 1 }
+        let ls = i
+        while i < tlen && u8_get(tbuf, i) != 10 && u8_get(tbuf, i) != 13 { i = i + 1 }
+        let le = i
+        // Look for key = "value"
+        mut ks = ls
+        mut ke = ks
+        while ke < le && u8_get(tbuf, ke) != 61 && u8_get(tbuf, ke) != 32 && u8_get(tbuf, ke) != 9 { ke = ke + 1 }
+        mut q1 = ke
+        while q1 < le && u8_get(tbuf, q1) != 34 { q1 = q1 + 1 }
+        if q1 < le {
+            let vs = q1 + 1
+            mut q2 = vs
+            while q2 < le && u8_get(tbuf, q2) != 34 { q2 = q2 + 1 }
+            if q2 < le {
+                let vl = q2 - vs
+                if str_eq_buf(tbuf + ks, ke - ks, "entry") {
+                    __mem_copy(gget(s, 432), tbuf + vs, vl)
+                    gset(s, 440, vl)
+                    got_entry = true
+                } else if str_eq_buf(tbuf + ks, ke - ks, "name") && vl < 240 {
+                    __mem_copy(nbuf, tbuf + vs, vl)
+                    nlen = vl
+                    got_name = true
+                }
+            }
+        }
+    }
+    if !got_entry { return false }
+    if got_name && !has_out && gget(s, 728) == 0 && gget(s, 736) == 0 {
+        let outp = gget(s, 448)
+        __mem_copy(outp, nbuf, nlen)
+        __mem_copy(outp + nlen, __str_ptr(".exe"), 4)
+        gset(s, 456, nlen + 4)
+    }
+    return true
+}
+
 fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Stage 2 Compiler v0.0.8 (self-hosted in AVON)\nUsage: av2 build|run|check <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Stage 2 Compiler v0.0.9 (self-hosted in AVON)\nUsage: av2 build|run|check [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        put_str(0, "avon 0.0.8 (x86_64-windows-pe32+, stage2-self-hosted)\n")
+        put_str(0, "avon 0.0.9 (x86_64-windows-pe32+, stage2-self-hosted)\n")
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.0.8 (self-hosted Stage 2)\nUsage:\n  av build <file.av> [-o <out.exe>] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   <file.av>\n  av check <file.av>\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v0.0.9 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "check") { gset(s, 728, 1) }
@@ -7793,6 +8161,7 @@ fn main() {
                 i = i + 1
                 continue
             }
+            if str_eq_buf(tmp, alen, "--release") { gset(s, 1240, 1); i = i + 1; continue }
             if str_eq_buf(tmp, alen, "--emit-tokens") { gset(s, 704, 1); i = i + 1; continue }
             if str_eq_buf(tmp, alen, "--emit-ast") { gset(s, 712, 1); i = i + 1; continue }
             if str_eq_buf(tmp, alen, "--emit-ir") { gset(s, 720, 1); i = i + 1; continue }
@@ -7811,8 +8180,11 @@ fn main() {
     }
 
     if gget(s, 440) == 0 {
-        diag_err(s, "E001", "missing input .av source file")
-        __exit(1)
+        if !parse_av_toml(s, has_out) {
+            diag_err(s, "E001", "missing input .av source file (and no av.toml found)")
+            __exit(1)
+        }
+        if gget(s, 456) != 0 { has_out = true }
     }
     if !has_av_ext(gget(s, 432), gget(s, 440)) {
         diag_err(s, "E001", "input file must have the '.av' extension")
@@ -7826,15 +8198,6 @@ fn main() {
         make_default_out(s)
     }
 
-    let rlen = __file_read(gget(s, 432), gget(s, 440), gget(s, 0), gget(s, 16))
-    if rlen < 0 {
-        diag_err(s, "E009", "unable to read input source file")
-        __exit(1)
-    }
-    gset(s, 8, rlen)
-
-    if !lex_all(s) { __exit(1) }
-    if gget(s, 704) != 0 { emit_tokens(s) }
     if !parse_program(s) { __exit(1) }
     if gget(s, 712) != 0 { emit_ast(s) }
     if !sem_check(s) { __exit(1) }
@@ -7848,6 +8211,9 @@ fn main() {
 
     if !ir_lower(s) { __exit(1) }
     if !opt_run(s) { __exit(1) }
+    if gget(s, 1240) != 0 {
+        if !opt_run(s) { __exit(1) }
+    }
     if gget(s, 720) != 0 { emit_ir(s) }
     if !codegen_x64(s) { __exit(1) }
     if !pe_build(s) { __exit(1) }

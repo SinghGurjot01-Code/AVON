@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.0.8-0D0E12">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.0.9-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-2%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-186%2F186%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-189%2F189%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
   <img alt="Target" src="https://img.shields.io/badge/target-Windows%20x86--64-0D0E12">
@@ -29,7 +29,7 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.0.8` (self-hosted Stage 2 `av2.av`)** — verified byte-for-byte fixpoint (`186/186` tests passing on `av2_gen2.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.0.9` (self-hosted Stage 2 `av2.av`)** — verified byte-for-byte fixpoint (`189/189` tests passing on `av2_gen2.exe`, `113/113` on `av1`)
 - **Project root:** `D:\AVON`
 
 ## Quick Start (Self-Hosted `av2`)

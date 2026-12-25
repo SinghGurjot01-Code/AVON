@@ -3,6 +3,25 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.9] — 2026-12-25 (Modules `import`, `pub` Visibility, Pure-AVON Core Stdlib, `av.toml` & `--release`)
+
+### Added
+- **Multi-file module system (`bootstrap/stage2/av2.av`):**
+  - `import std.<mod>` and relative `import foo` / `import a.b` module loading into a 4 MiB multi-module source arena with per-module source excerpts in diagnostics.
+  - `pub` visibility modifier on top-level `fn`, `struct`, and `enum` declarations (private by default); private helpers with the same name in different modules coexist cleanly.
+  - DAG cycle detection (`E088`), missing-module error (`E087`), and private-access error (`E089`).
+- **Pure-AVON Core Standard Library (`D:\AVON\std\`):**
+  - [std/io/io.av](std/io/io.av) (`import std.io`): `println`, `print_i64`, `print_f64`, `print_bool`.
+  - [std/math/math.av](std/math/math.av) (`import std.math`): `abs_i32`/`abs_i64`/`abs_f64`, `min_*`/`max_*`, `clamp_*`, `pow_i64`, `gcd`, Newton-Raphson `sqrt_f64`.
+  - [std/strings/string.av](std/strings/string.av) (`import std.string`): `is_empty`, `concat`, `concat3`, `eq`, `count_byte`, `index_of_byte`.
+  - [std/array/array.av](std/array/array.av) (`import std.array`): `sum_i32`/`sum_i64`/`sum_f64`, `arr_min_i32`, `arr_max_i32`, `contains_i32`, `find_i32`.
+- **Minimal `av.toml` project support & `--release`:** `av build`, `av run`, `av check` read `[package]` (`name`, `entry`) from `./av.toml` when no `.av` file is specified; `--release` runs an extra A-IR optimization pass while keeping checked integer overflow ON.
+- Added multi-file project showcase [examples/project_demo/](examples/project_demo/av.toml) and expanded `tools/test/run_tests.py` to **189 tests** on `v0.0.9` (`av2_gen2.exe`) while keeping `113/113` passing on `av1`.
+- **Verified `v0.0.9` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av2.exe` (by `av1`): `692,736 B`, SHA-256 `69D37BBE12135CB4B61FC83D5A5124333C0511126E02CF8FD0C78B3B8B5E1BE4`
+  - `av2_gen2.exe` (by `av2.exe`): `693,248 B`, SHA-256 `2663B5536C4D83044AA0608189990BF0AF9EA9C0035A4C9FA561CDD4B295E811`
+  - `av2_gen3.exe` (by `av2_gen2.exe`): `693,248 B`, SHA-256 `2663B5536C4D83044AA0608189990BF0AF9EA9C0035A4C9FA561CDD4B295E811`
+
 ## [0.0.8] — 2026-12-25 (Memory & Errors Foundation: `Option<T>`, `Result<T, E>`, `?`, `Box<T>`, Move Tracking & `panic`/`assert` — Built in Pure AVON)
 
 ### Added

@@ -1,0 +1,13 @@
+// Private helper (not visible outside helpers.av)
+fn secret_bonus() -> i32 {
+    return 10
+}
+
+pub struct Score {
+    label: str,
+    points: i32,
+}
+
+pub fn make_score(label: str, base: i32) -> Score {
+    return Score { label: label, points: base + secret_bonus() }
+}

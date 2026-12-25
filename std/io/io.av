@@ -1,0 +1,17 @@
+// AVON Standard Library — std.io (v0.0.9+)
+
+pub fn println(s: str) {
+    print(s)
+}
+
+pub fn print_i64(n: i64) {
+    print(n)
+}
+
+pub fn print_f64(x: f64) {
+    print(x)
+}
+
+pub fn print_bool(b: bool) {
+    print(b)
+}

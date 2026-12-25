@@ -1,0 +1,4 @@
+[package]
+name = "project_demo"
+version = "0.0.9"
+entry = "src/main.av"

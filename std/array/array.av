@@ -1,0 +1,60 @@
+// AVON Standard Library — std.array (v0.0.9+)
+
+pub fn sum_i32(xs: [i32]) -> i32 {
+    mut total: i32 = 0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+pub fn sum_i64(xs: [i64]) -> i64 {
+    mut total: i64 = 0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+pub fn sum_f64(xs: [f64]) -> f64 {
+    mut total: f64 = 0.0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+pub fn arr_min_i32(xs: [i32]) -> Option<i32> {
+    if xs.len() == 0 { return None }
+    mut best = xs[0]
+    for x in xs {
+        if x < best { best = x }
+    }
+    return Some(best)
+}
+
+pub fn arr_max_i32(xs: [i32]) -> Option<i32> {
+    if xs.len() == 0 { return None }
+    mut best = xs[0]
+    for x in xs {
+        if x > best { best = x }
+    }
+    return Some(best)
+}
+
+pub fn contains_i32(xs: [i32], target: i32) -> bool {
+    for x in xs {
+        if x == target { return true }
+    }
+    return false
+}
+
+pub fn find_i32(xs: [i32], target: i32) -> Option<usize> {
+    mut i: usize = 0
+    let n = xs.len()
+    while i < n {
+        if xs[i] == target { return Some(i) }
+        i = i + 1
+    }
+    return None
+}

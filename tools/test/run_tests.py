@@ -164,7 +164,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V008 = "avon 0.0.8" in _ver_out or "avon 0.0.9" in _ver_out or "avon 0.1.0" in _ver_out
+    IS_V009 = "avon 0.0.9" in _ver_out or "avon 0.1.0" in _ver_out
+    IS_V008 = IS_V009 or ("avon 0.0.8" in _ver_out)
     IS_V007 = IS_V008 or ("avon 0.0.7" in _ver_out)
     IS_V006 = IS_V007 or ("avon 0.0.6" in _ver_out)
 
@@ -1633,6 +1634,94 @@ fn main() {
         ]
         for n, src, code, sub in v008_negs:
             test(f"v008/err_{n}", make_inline_neg(f"v008_{n}", src, code, sub))
+
+    # 20. v0.0.9 Modules (import), Visibility (pub), Core Stdlib (std.*), av.toml & --release
+    if IS_V009:
+        def t_v009_project_demo_toml_and_release():
+            proj = os.path.join(ROOT, "examples", "project_demo")
+            r_chk = run([AV_EXE, "check"], cwd=proj)
+            assert r_chk.returncode == 0 and "(OK)" in r_chk.stdout, r_chk.stdout + r_chk.stderr
+            r_run = run([AV_EXE, "run"], cwd=proj)
+            assert r_run.returncode == 0, r_run.stderr
+            expected = "AVON score = ok\n42\n100\n6\n1024\n12.0\n22\n9\n3\n"
+            assert r_run.stdout == expected, f"got {r_run.stdout!r} want {expected!r}"
+            out_rel = os.path.join(OUT_DIR, "project_demo_rel.exe")
+            r_bld = run([AV_EXE, "build", "--release", "-o", out_rel], cwd=proj)
+            assert r_bld.returncode == 0, r_bld.stderr
+            r_exe = run([out_rel])
+            assert r_exe.returncode == 0 and r_exe.stdout == expected, repr(r_exe.stdout)
+            return "av.toml check/run/build --release + 4 std.* + helpers ok"
+
+        def t_v009_stdlib_all_modules():
+            src = os.path.join(OUT_DIR, "v009_stdlib.av")
+            code = """import std.io
+import std.math
+import std.string
+import std.array
+
+fn main() {
+    print_i64(abs_i64(-42))
+    print_i64(clamp_i64(150, 0, 100))
+    print_f64(abs_f64(-3.5))
+    print_bool(is_empty(""))
+    print_bool(eq(concat("ab", "cd"), "abcd"))
+    print(index_of_byte("hello", 108 as u8).unwrap())
+    print(index_of_byte("hello", 122 as u8).is_none())
+    let xs = [5, 1, 9, 3]
+    print(arr_min_i32(xs).unwrap())
+    print(contains_i32(xs, 9))
+    print(find_i32(xs, 3).unwrap())
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v009_stdlib")
+            assert e.returncode == 0, e.stderr
+            expected = "42\n100\n3.5\ntrue\ntrue\n2\ntrue\n1\ntrue\n3\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "std.io, std.math, std.string, std.array all ok"
+
+        def t_v009_circular_and_visibility_errors():
+            mdir = os.path.join(OUT_DIR, "mod_err")
+            os.makedirs(mdir, exist_ok=True)
+            # E087: missing module
+            f_miss = os.path.join(mdir, "miss.av")
+            with open(f_miss, "w", encoding="utf-8") as f:
+                f.write("import does_not_exist\nfn main() {}\n")
+            r = run([AV_EXE, "check", f_miss])
+            assert r.returncode != 0 and "error[E087]:" in r.stderr, r.stderr
+
+            # E088: circular import A -> B -> A
+            f_a = os.path.join(mdir, "cyc_a.av")
+            f_b = os.path.join(mdir, "cyc_b.av")
+            with open(f_a, "w", encoding="utf-8") as f:
+                f.write("import cyc_b\nfn main() {}\n")
+            with open(f_b, "w", encoding="utf-8") as f:
+                f.write("import cyc_a\npub fn f() {}\n")
+            r = run([AV_EXE, "check", f_a])
+            assert r.returncode != 0 and "error[E088]:" in r.stderr, r.stderr
+
+            # E089: private fn access
+            f_lib = os.path.join(mdir, "priv_lib.av")
+            f_use = os.path.join(mdir, "priv_use.av")
+            with open(f_lib, "w", encoding="utf-8") as f:
+                f.write("fn hidden() -> i32 { return 1 }\nstruct Secret { x: i32 }\n")
+            with open(f_use, "w", encoding="utf-8") as f:
+                f.write("import priv_lib\nfn main() { print(hidden()) }\n")
+            r = run([AV_EXE, "check", f_use])
+            assert r.returncode != 0 and "error[E089]:" in r.stderr, r.stderr
+
+            # E089: private struct access
+            f_use2 = os.path.join(mdir, "priv_use2.av")
+            with open(f_use2, "w", encoding="utf-8") as f:
+                f.write("import priv_lib\nfn main() { let s = Secret { x: 1 } }\n")
+            r = run([AV_EXE, "check", f_use2])
+            assert r.returncode != 0 and "error[E089]:" in r.stderr, r.stderr
+            return "E087 missing, E088 circular, E089 private fn/struct ok"
+
+        test("v009/project_demo_toml_release", t_v009_project_demo_toml_and_release)
+        test("v009/stdlib_all_4_modules", t_v009_stdlib_all_modules)
+        test("v009/err_E087_E088_E089", t_v009_circular_and_visibility_errors)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

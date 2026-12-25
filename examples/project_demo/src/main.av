@@ -1,0 +1,23 @@
+import std.io
+import std.math
+import std.string
+import std.array
+import helpers
+
+fn secret_bonus() -> i32 {
+    return 100
+}
+
+fn main() {
+    let sc = make_score("AVON", 32)
+    println(concat3(sc.label, " score = ", "ok"))
+    print(sc.points)
+    print(secret_bonus())
+    print(gcd(48, 18))
+    print(pow_i64(2, 10))
+    print(sqrt_f64(144.0))
+    let xs = [4, 9, 2, 7]
+    print(sum_i32(xs))
+    print(arr_max_i32(xs).unwrap())
+    print(count_byte("banana", 97 as u8))
+}
