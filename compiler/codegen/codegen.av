@@ -259,7 +259,7 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
             i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, 14)
         } else if op == 14 {
             i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, i64_get(p, 24))
-        } else if op == 26 && i64_get(p, 8) >= 0 {
+        } else if (op == 26 || op == 54) && i64_get(p, 8) >= 0 {
             let rty = __bit_shr(i64_get(p, 24), 32)
             if ty_is_pair(s, rty) || ty_is_agg(s, rty) {
                 i64_set(lm + __bit_shl(i64_get(p, 8), 4), 8, rty)
@@ -698,6 +698,65 @@ pub fn codegen_x64(s: i64) -> bool {
                 }
                 ecall(s, 16, fid)
             }
+            if dst >= 0 && sret_sh == 0 {
+                let doff = loc_off(s, dst)
+                if ty_is_float(rty) { movq_rax_xmm(s, 0) }
+                store_rax(s, doff)
+                if ty_is_pair(s, rty) { store_rdx(s, doff - 8) }
+            }
+        } else if op == 53 {
+            ehex(s, "488D05")
+            erip(s, 14, i64_get(p, 16))
+            store_rax(s, loc_off(s, i64_get(p, 8)))
+        } else if op == 54 {
+            let dst = i64_get(p, 8)
+            let meta = i64_get(p, 16)
+            let cty = __bit_shr(meta, 32)
+            let argc = __bit_and(meta, 65535)
+            let meta2 = i64_get(p, 24)
+            let rty = __bit_shr(meta2, 32)
+            let ir_as = __bit_and(meta2, 4294967295)
+            let ft_tid = i64_get(ir_args, __bit_shl(ir_as, 3))
+            mut sret_sh: i64 = 0
+            if ty_is_agg(s, rty) { sret_sh = 1 }
+            let ps = ty_fn_pstart(s, cty)
+            mut a: i64 = 0
+            while a < argc {
+                let eff = a + sret_sh
+                if eff >= 4 {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1 + a, 3)))
+                    let pty = i64_get(pay_at(s, ps + a), 0)
+                    if ty_is_pair(s, pty) || ty_is_agg(s, pty) { lea_rax(s, aoff) } else { load_rax(s, aoff) }
+                    store_rsp_pos_rax(s, 32 + (eff - 4) * 8)
+                }
+                a = a + 1
+            }
+            a = 0
+            while a < argc {
+                let eff = a + sret_sh
+                if eff < 4 {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1 + a, 3)))
+                    let pty = i64_get(pay_at(s, ps + a), 0)
+                    if ty_is_float(pty) {
+                        load_rax(s, aoff)
+                        movq_xmm_rax(s, eff)
+                    } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) {
+                        if eff == 0 { lea_rcx(s, aoff) }
+                        else if eff == 1 { lea_rdx(s, aoff) }
+                        else if eff == 2 { lea_r8(s, aoff) }
+                        else { lea_r9(s, aoff) }
+                    } else {
+                        if eff == 0 { load_rcx(s, aoff) }
+                        else if eff == 1 { load_rdx(s, aoff) }
+                        else if eff == 2 { load_r8(s, aoff) }
+                        else { load_r9(s, aoff) }
+                    }
+                }
+                a = a + 1
+            }
+            if sret_sh != 0 { lea_rcx(s, loc_off(s, dst)) }
+            load_rax(s, loc_off(s, ft_tid))
+            ehex(s, "FFD0")
             if dst >= 0 && sret_sh == 0 {
                 let doff = loc_off(s, dst)
                 if ty_is_float(rty) { movq_rax_xmm(s, 0) }

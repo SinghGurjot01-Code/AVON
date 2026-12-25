@@ -247,6 +247,15 @@ pub fn state_init() -> i64 {
     gset(s, 1712, 0)                      // unsafe_depth
     gset(s, 1720, __mem_alloc(16384))     // ptr_fn_unsafe (2048 * 8B)
     mem_zero(gget(s, 1720), 16384)
+    gset(s, 1728, __mem_alloc(32768))     // ptr_drop_fn (4096 * 8B): ty -> drop_fid + 1
+    mem_zero(gget(s, 1728), 32768)
+    gset(s, 1736, __mem_alloc(65536))     // ptr_drop_flag (8192 * 8B): drop stack runtime flag temp
+    mem_zero(gget(s, 1736), 65536)
+    gset(s, 1744, 0)                      // lambda_counter
+    gset(s, 1752, __mem_alloc(16384))     // ptr_fn_checked (2048 * 8B)
+    mem_zero(gget(s, 1752), 16384)
+    gset(s, 1760, __mem_alloc(16384))     // ptr_fn_is_lam (2048 * 8B)
+    mem_zero(gget(s, 1760), 16384)
     return s
 }
 
@@ -442,8 +451,35 @@ pub fn ty_is_vec(s: i64, t: i64) -> bool {
     return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 12
 }
 
+pub fn ty_is_fn(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 16
+}
+
+pub fn ty_fn_pstart(s: i64, t: i64) -> i64 {
+    if t < 17 { return 0 }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 8)
+}
+
+pub fn ty_fn_ret(s: i64, t: i64) -> i64 {
+    if t < 17 { return 0 }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 16)
+}
+
+pub fn ty_fn_pcnt(s: i64, t: i64) -> i64 {
+    if t < 17 { return 0 }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 24)
+}
+
+pub fn ty_drop_fid(s: i64, t: i64) -> i64 {
+    if t < 0 || t >= 4096 { return -1 }
+    return i64_get(gget(s, 1728), __bit_shl(t, 3)) - 1
+}
+
 pub fn ty_needs_drop_d(s: i64, t: i64, d: i64) -> bool {
-    if t < 17 || d > 16 { return false }
+    if d > 16 { return false }
+    if ty_drop_fid(s, t) >= 0 { return true }
+    if t < 17 { return false }
     let p = gget(s, 792) + __bit_shl(t, 5)
     let k = i64_get(p, 0)
     if k == 9 || k == 12 { return true }
@@ -479,7 +515,9 @@ pub fn ty_res_err(s: i64, t: i64) -> i64 {
 }
 
 pub fn ty_is_move_d(s: i64, t: i64, d: i64) -> bool {
-    if t < 17 || d > 16 { return false }
+    if d > 16 { return false }
+    if ty_drop_fid(s, t) >= 0 { return true }
+    if t < 17 { return false }
     let p = gget(s, 792) + __bit_shl(t, 5)
     let k = i64_get(p, 0)
     if k == 9 || k == 11 || k == 12 { return true }
@@ -809,7 +847,7 @@ pub fn ty_is_unit_enum(s: i64, t: i64) -> bool {
 pub fn ty_intern(s: i64, kind: i64, elem_ty: i64, n: i64) -> i64 {
     let tb = gget(s, 792)
     let cnt = gget(s, 800)
-    if kind != 3 && kind != 4 && kind != 5 && kind != 8 {
+    if kind != 3 && kind != 4 && kind != 5 && kind != 8 && kind != 16 {
         mut i: i64 = 17
         while i < cnt {
             let p = tb + __bit_shl(i, 5)
@@ -899,6 +937,32 @@ pub fn ty_intern_tuple(s: i64, pstart: i64, pcnt: i64) -> i64 {
         j = j + 1
     }
     let tid = ty_intern(s, 5, pstart, sz)
+    if tid != 0 { i64_set(tb + __bit_shl(tid, 5), 24, pcnt) }
+    return tid
+}
+
+pub fn ty_intern_fn(s: i64, pstart: i64, pcnt: i64, ret_ty: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    mut i: i64 = 17
+    while i < cnt {
+        let p = tb + __bit_shl(i, 5)
+        if i64_get(p, 0) == 16 && i64_get(p, 16) == ret_ty && i64_get(p, 24) == pcnt {
+            let ps0 = i64_get(p, 8)
+            mut same = true
+            mut j: i64 = 0
+            while j < pcnt {
+                if i64_get(pay_at(s, ps0 + j), 0) != i64_get(pay_at(s, pstart + j), 0) {
+                    same = false
+                    break
+                }
+                j = j + 1
+            }
+            if same { return i }
+        }
+        i = i + 1
+    }
+    let tid = ty_intern(s, 16, pstart, ret_ty)
     if tid != 0 { i64_set(tb + __bit_shl(tid, 5), 24, pcnt) }
     return tid
 }

@@ -172,7 +172,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V060 = "avon 0.6." in _ver_out
+    IS_V065 = "avon 0.6.5" in _ver_out
+    IS_V060 = IS_V065 or ("avon 0.6." in _ver_out)
     IS_V050 = IS_V060 or ("avon 0.5." in _ver_out)
     IS_V040 = IS_V050 or ("avon 0.4." in _ver_out)
     IS_V030 = IS_V040 or ("avon 0.3.0" in _ver_out)
@@ -3103,6 +3104,250 @@ fn main() {
                         test("v060/std_memory_arena_and_rc", t_v060_std_memory_arena_and_rc)
                         test("v060/std_process_and_fs_read_dir", t_v060_std_process_and_fs_read_dir)
                         test("v060/example_unsafe_memory_arena_rc", t_v060_example_and_linux_elf64)
+
+                        if IS_V065:
+                            def t_v065_user_drop_raii_and_move_safety():
+                                src = os.path.join(OUT_DIR, "v065_drop.av")
+                                with open(src, "w", encoding="utf-8") as f:
+                                    f.write("""import std.memory
+
+struct Track {
+    id: i32,
+}
+
+impl Drop for Track {
+    fn drop(&mut self) {
+        print(f"D{self.id}")
+    }
+}
+
+struct Wrap {
+    inner: Track,
+}
+
+fn take_it(t: Track) {
+    print(f"T{t.id}")
+}
+
+fn make_track(n: i32) -> Track {
+    let t = Track { id: n }
+    return t
+}
+
+fn main() {
+    // LIFO drop order + move into fn (no double drop) + return-by-value + reassignment + break
+    {
+        let a = Track { id: 1 }
+        let b = Track { id: 2 }
+        take_it(a)
+        let c = make_track(3)
+        mut d = Track { id: 4 }
+        d = Track { id: 5 }
+        let w = Wrap { inner: Track { id: 6 } }
+        mut i = 0
+        while i < 2 {
+            let lp = Track { id: 7 }
+            if i == 0 { break }
+            i = i + 1
+        }
+    }
+    // Arena & Rc<T> automatic Drop (no manual .destroy() / .release())
+    {
+        mut ar = Arena::new(128)
+        let p = ar.alloc_i64(88)
+        print(unsafe { *p })
+        let r1: Rc<i32> = Rc::new(11)
+        let r2 = r1.clone()
+        print(r2.strong_count())
+    }
+}
+""")
+                                _, e, _ = compile_and_run(src, "v065_drop_ok")
+                                assert e.returncode == 0, e.stderr
+                                expected = "T1\nD1\nD4\nD7\nD6\nD5\nD3\nD2\n88\n2\n"
+                                assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+
+                                # Negative 1: use-after-move of Drop type -> E080
+                                ddir = os.path.join(OUT_DIR, "v065_err")
+                                os.makedirs(ddir, exist_ok=True)
+                                f1 = os.path.join(ddir, "drop_uam.av")
+                                with open(f1, "w", encoding="utf-8") as f:
+                                    f.write("struct S { x: i32 }\nimpl Drop for S { fn drop(&mut self) {} }\nfn take(s: S) {}\nfn main() { let a = S { x: 1 }\n take(a)\n print(a.x) }\n")
+                                r = run([AV_EXE, "check", f1])
+                                assert r.returncode != 0 and "E080" in r.stderr, r.stderr
+
+                                # Negative 2: invalid Drop::drop signature -> E101
+                                f2 = os.path.join(ddir, "drop_sig.av")
+                                with open(f2, "w", encoding="utf-8") as f:
+                                    f.write("struct S { x: i32 }\nimpl Drop for S { fn drop(&self) {} }\nfn main() {}\n")
+                                r = run([AV_EXE, "check", f2])
+                                assert r.returncode != 0 and "E101" in r.stderr, r.stderr
+                                return "Drop LIFO/move/return/reassign/break/nested/Arena/Rc + E080/E101 ok"
+
+                            def t_v065_fn_pointers_and_lambdas():
+                                src = os.path.join(OUT_DIR, "v065_fnptr.av")
+                                with open(src, "w", encoding="utf-8") as f:
+                                    f.write("""fn square(x: i32) -> i32 { return x * x }
+
+fn apply(f: fn(i32) -> i32, v: i32) -> i32 {
+    return f(v)
+}
+
+fn pick(add_mode: bool) -> fn(i32, i32) -> i32 {
+    if add_mode {
+        return |a: i32, b: i32| a + b
+    }
+    return |a: i32, b: i32| -> i32 { return a * b }
+}
+
+fn run_cb(cb: fn(i32), x: i32) {
+    cb(x)
+}
+
+fn main() {
+    let f1: fn(i32) -> i32 = square
+    let f2: fn(i32) -> i32 = |x: i32| x + 10
+    let f0: fn() -> i32 = || 42
+    print(apply(f1, 5))
+    print(apply(f2, 5))
+    print(f0())
+    let op_add = pick(true)
+    let op_mul = pick(false)
+    print(op_add(3, 4))
+    print(op_mul(3, 4))
+    let logger: fn(i32) = |n: i32| { print(f"cb={n}") }
+    run_cb(logger, 99)
+}
+""")
+                                _, e, _ = compile_and_run(src, "v065_fnptr_ok")
+                                assert e.returncode == 0, e.stderr
+                                assert e.stdout == "25\n15\n42\n7\n12\ncb=99\n", repr(e.stdout)
+
+                                # Negative: capturing outer local -> E112
+                                ddir = os.path.join(OUT_DIR, "v065_err")
+                                os.makedirs(ddir, exist_ok=True)
+                                f1 = os.path.join(ddir, "lam_cap.av")
+                                with open(f1, "w", encoding="utf-8") as f:
+                                    f.write("fn main() { let k = 5\n let f: fn(i32) -> i32 = |x: i32| x + k\n print(f(1)) }\n")
+                                r = run([AV_EXE, "check", f1])
+                                assert r.returncode != 0 and "E112" in r.stderr, r.stderr
+                                return "fn pointers, expr/block/0-arg lambdas, HOF return, void cb + E112 ok"
+
+                            def t_v065_unsafe_expr_form():
+                                src = os.path.join(OUT_DIR, "v065_uexpr.av")
+                                with open(src, "w", encoding="utf-8") as f:
+                                    f.write("""unsafe fn read_add(p: *const i32, d: i32) -> i32 {
+    return *p + d
+}
+
+fn main() {
+    let x: i32 = 30
+    let p: *const i32 = &x as *const i32
+    let a = unsafe { *p }
+    let b = unsafe { read_add(p, 12) }
+    print(a)
+    print(b)
+}
+""")
+                                _, e, _ = compile_and_run(src, "v065_uexpr_ok")
+                                assert e.returncode == 0, e.stderr
+                                assert e.stdout == "30\n42\n", repr(e.stdout)
+
+                                ddir = os.path.join(OUT_DIR, "v065_err")
+                                os.makedirs(ddir, exist_ok=True)
+                                f1 = os.path.join(ddir, "uexpr_outside.av")
+                                with open(f1, "w", encoding="utf-8") as f:
+                                    f.write("fn main() { let x = 1\n let p: *const i32 = &x as *const i32\n let a = unsafe { *p }\n let b = *p\n print(a + b) }\n")
+                                r = run([AV_EXE, "check", f1])
+                                assert r.returncode != 0 and "E110" in r.stderr, r.stderr
+                                return "unsafe { expr } + post-expr E110 restoration ok"
+
+                            def t_v065_generic_map_and_set_hash_eq():
+                                src = os.path.join(OUT_DIR, "v065_map_set.av")
+                                with open(src, "w", encoding="utf-8") as f:
+                                    f.write("""import std.collections
+
+struct Key {
+    a: i32,
+    b: i32,
+}
+
+impl Hash for Key {
+    fn hash(&self) -> i64 {
+        return ((self.a as i64) * 31) ^ (self.b as i64)
+    }
+}
+
+impl Eq for Key {
+    fn eq(&self, other: &Key) -> bool {
+        return self.a == other.a && self.b == other.b
+    }
+}
+
+fn main() {
+    mut m: Map<i32, str> = Map::new()
+    mut i: i32 = 0
+    while i < 25 {
+        m.insert(i, f"v{i}")
+        i = i + 1
+    }
+    print(m.len())
+    print(m.get(0).unwrap())
+    print(m.get(24).unwrap())
+    m.insert(10, "updated")
+    print(m.get(10).unwrap())
+    print(m.remove(10).unwrap())
+    print(m.contains(10))
+    print(m.len())
+
+    mut s: Set<Key> = Set::new()
+    print(s.insert(Key { a: 1, b: 2 }))
+    print(s.insert(Key { a: 1, b: 2 }))
+    print(s.insert(Key { a: 3, b: 4 }))
+    print(s.contains(Key { a: 1, b: 2 }))
+    print(s.remove(Key { a: 1, b: 2 }))
+    print(s.contains(Key { a: 1, b: 2 }))
+    print(s.len())
+}
+""")
+                                _, e, _ = compile_and_run(src, "v065_map_set_ok")
+                                assert e.returncode == 0, e.stderr
+                                expected = "25\nv0\nv24\nupdated\nupdated\nfalse\n24\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\n1\n"
+                                assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+
+                                # Negative: Map<NoHash, i32> violates Hash + Eq bound -> E103
+                                ddir = os.path.join(OUT_DIR, "v065_err")
+                                os.makedirs(ddir, exist_ok=True)
+                                f1 = os.path.join(ddir, "map_bound.av")
+                                with open(f1, "w", encoding="utf-8") as f:
+                                    f.write("import std.collections\nstruct NoHash { x: i32 }\nfn main() { let m: Map<NoHash, i32> = Map::new()\n print(m.len()) }\n")
+                                r = run([AV_EXE, "check", f1])
+                                assert r.returncode != 0 and "E103" in r.stderr, r.stderr
+                                return "Map<K,V> (25-item rehash/update/remove) + Set<CustomHashEq> + E103 ok"
+
+                            def t_v065_example_and_linux_elf64():
+                                ex = os.path.join(ROOT, "examples", "basics", "drop_fnptr_map_set.av")
+                                _, e, _ = compile_and_run(ex, "v065_example")
+                                assert e.returncode == 0, e.stderr
+                                expected = (
+                                    "consumed Guard #1\ndrop Guard #1\ndrop Guard #2\n"
+                                    "arena_val=77\nrc=99 count=2\n"
+                                    "triple2=18 add5_2=20 mul=43\n"
+                                    "map_len=2 alice=99\nset_len=2 has20=true\n"
+                                )
+                                assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+                                out_elf = os.path.join(OUT_DIR, "v065_example_linux")
+                                c = run([AV_EXE, "build", "--target", "linux-x64", ex, "-o", out_elf])
+                                assert c.returncode == 0, c.stderr
+                                elf = parse_elf64(out_elf)
+                                assert elf["entry"] == 0x401000
+                                return f"examples/basics/drop_fnptr_map_set.av Win + Linux ELF64 ({elf['size']}B) ok"
+
+                            test("v065/user_drop_raii_and_move_safety", t_v065_user_drop_raii_and_move_safety)
+                            test("v065/fn_pointers_and_lambdas", t_v065_fn_pointers_and_lambdas)
+                            test("v065/unsafe_expr_form", t_v065_unsafe_expr_form)
+                            test("v065/generic_map_and_set_hash_eq", t_v065_generic_map_and_set_hash_eq)
+                            test("v065/example_drop_fnptr_map_set", t_v065_example_and_linux_elf64)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

@@ -96,7 +96,7 @@ pub fn ast_expr_ty(s: i64, idx: i64) -> i64 {
     if k == 32 { return i64_get(p, 24) }
     if k == 33 { return i64_get(p, 40) }
     if k == 35 { return i64_get(p, 56) }
-    if k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 41 || k == 42 || k == 44 || k == 45 || k == 46 || k == 47 || k == 48 { return i64_get(p, 40) }
+    if k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 41 || k == 42 || k == 44 || k == 45 || k == 46 || k == 47 || k == 48 || k == 51 || k == 52 || k == 53 { return i64_get(p, 40) }
     if k == 50 { return 14 }
     return 0
 }

@@ -1,0 +1,86 @@
+// AVON v0.6.5 Showcase — User-Defined Drop RAII, Function Pointers, Lambdas,
+// unsafe { expr }, and Generic Map<K, V> / Set<T> on Hash + Eq.
+
+import std.memory
+import std.collections
+
+struct Guard {
+    id: i32,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        print(f"drop Guard #{self.id}")
+    }
+}
+
+fn consume_guard(g: Guard) {
+    print(f"consumed Guard #{g.id}")
+}
+
+fn apply_twice(f: fn(i32) -> i32, x: i32) -> i32 {
+    return f(f(x))
+}
+
+fn triple(x: i32) -> i32 {
+    return x * 3
+}
+
+struct Tag {
+    code: i32,
+}
+
+impl Hash for Tag {
+    fn hash(&self) -> i64 {
+        return (self.code as i64) * 2654435761
+    }
+}
+
+impl Eq for Tag {
+    fn eq(&self, other: &Tag) -> bool {
+        return self.code == other.code
+    }
+}
+
+fn main() {
+    // 1. User-defined Drop RAII + move-safety (no double drop!)
+    {
+        let g1 = Guard { id: 1 }
+        let g2 = Guard { id: 2 }
+        consume_guard(g1)
+    }
+
+    // 2. Arena & Rc<T> automatic Drop (no manual .destroy() or .release()!)
+    {
+        mut arena = Arena::new(1024)
+        let p = arena.alloc_i64(77)
+        let v = unsafe { *p }
+        print(f"arena_val={v}")
+        let r1: Rc<i32> = Rc::new(99)
+        let r2 = r1.clone()
+        print(f"rc={r1.get()} count={r2.strong_count()}")
+    }
+
+    // 3. Function pointers & non-capturing lambdas
+    let f1: fn(i32) -> i32 = triple
+    let f2: fn(i32) -> i32 = |x: i32| x + 5
+    let f3: fn(i32, i32) -> i32 = |a: i32, b: i32| -> i32 {
+        return a * b + 1
+    }
+    print(f"triple2={apply_twice(f1, 2)} add5_2={apply_twice(f2, 10)} mul={f3(6, 7)}")
+
+    // 4. Generic Map<K, V> & Set<T> with built-in and custom Hash + Eq types
+    mut scores: Map<str, i32> = Map::new()
+    scores.insert("alice", 95)
+    scores.insert("bob", 88)
+    scores.insert("alice", 99)
+    let alice = scores.get("alice").unwrap()
+    print(f"map_len={scores.len()} alice={alice}")
+
+    mut tags: Set<Tag> = Set::new()
+    tags.insert(Tag { code: 10 })
+    tags.insert(Tag { code: 20 })
+    tags.insert(Tag { code: 10 })
+    let has20 = tags.contains(Tag { code: 20 })
+    print(f"set_len={tags.len()} has20={has20}")
+}

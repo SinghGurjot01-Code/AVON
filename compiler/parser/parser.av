@@ -7,6 +7,64 @@ import ast.ast
 pub fn parse_type_tok(s: i64) -> i64 {
     let t = cur_tok(s)
     let k = i64_get(t, 0)
+    if k == 2 {
+        let bln = i64_get(t, 8)
+        let bcl = i64_get(t, 16)
+        tok_adv(s)
+        if cur_kind(s) != 4 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected '(' after 'fn' in function pointer type", i64_get(t2, 8), i64_get(t2, 16))
+            return 0
+        }
+        tok_adv(s)
+        skip_nl(s)
+        let tmp_tys = __mem_alloc(512)
+        mut pcnt: i64 = 0
+        if cur_kind(s) != 5 {
+            loop {
+                skip_nl(s)
+                let pt = parse_type_tok(s)
+                if pt == 0 { return 0 }
+                if pt == 1 {
+                    diag_at(s, "E026", "function pointer parameter cannot have type 'void'", bln, bcl)
+                    return 0
+                }
+                if pcnt >= 64 { diag_err(s, "E013", "function pointer arity exceeded"); return 0 }
+                i64_set(tmp_tys, __bit_shl(pcnt, 3), pt)
+                pcnt = pcnt + 1
+                skip_nl(s)
+                if cur_kind(s) == 43 {
+                    tok_adv(s)
+                    skip_nl(s)
+                    if cur_kind(s) == 5 { break }
+                } else if cur_kind(s) == 5 {
+                    break
+                } else {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected ',' or ')' in function pointer type", i64_get(t2, 8), i64_get(t2, 16))
+                    return 0
+                }
+            }
+        }
+        tok_adv(s)
+        mut ret_ty: i64 = 1
+        if cur_kind(s) == 44 {
+            tok_adv(s)
+            ret_ty = parse_type_tok(s)
+            if ret_ty == 0 { return 0 }
+        }
+        let pstart = gget(s, 1000)
+        if pstart + pcnt > 8192 { diag_err(s, "E013", "payload table exceeded"); return 0 }
+        mut i: i64 = 0
+        while i < pcnt {
+            let pp = pay_at(s, pstart + i)
+            i64_set(pp, 0, i64_get(tmp_tys, __bit_shl(i, 3)))
+            i64_set(pp, 8, 0)
+            i = i + 1
+        }
+        gset(s, 1000, pstart + pcnt)
+        return ty_intern_fn(s, pstart, pcnt, ret_ty)
+    }
     if k == 20 {
         let bln = i64_get(t, 8)
         let bcl = i64_get(t, 16)
@@ -780,6 +838,162 @@ pub fn parse_primary(s: i64) -> i64 {
     }
     if k == 58 {
         return parse_match(s, true)
+    }
+    if k == 69 {
+        tok_adv(s)
+        skip_nl(s)
+        if cur_kind(s) != 6 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected '{' after 'unsafe' in expression", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        skip_nl(s)
+        let saved_al = gget(s, 1056)
+        gset(s, 1056, 1)
+        let ex = parse_expr(s)
+        gset(s, 1056, saved_al)
+        if ex < 0 { return -1 }
+        skip_nl(s)
+        if cur_kind(s) != 7 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected '}' to close unsafe expression", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        let idx = ast_alloc(s, 53, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, ex)
+        i64_set(p, 40, 0)
+        return idx
+    }
+    if k == 51 || k == 30 {
+        let pstart = gget(s, 128)
+        mut pcnt: i64 = 0
+        if k == 30 {
+            tok_adv(s)
+        } else {
+            tok_adv(s)
+            skip_nl(s)
+            if cur_kind(s) != 51 {
+                loop {
+                    skip_nl(s)
+                    let pt = cur_tok(s)
+                    let pk = i64_get(pt, 0)
+                    if pk != 1 {
+                        diag_at(s, "E006", "expected parameter name in lambda", i64_get(pt, 8), i64_get(pt, 16))
+                        return -1
+                    }
+                    let pln = i64_get(pt, 8)
+                    let pcl = i64_get(pt, 16)
+                    let plen = i64_get(pt, 24)
+                    let poff = i64_get(pt, 32)
+                    tok_adv(s)
+                    if cur_kind(s) != 16 {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E006", "expected ':' before lambda parameter type", i64_get(t2, 8), i64_get(t2, 16))
+                        return -1
+                    }
+                    tok_adv(s)
+                    let pty = parse_type_tok(s)
+                    if pty == 0 { return -1 }
+                    let pidx = gget(s, 128)
+                    if pidx >= 8192 {
+                        diag_err(s, "E013", "parameter buffer capacity exceeded")
+                        return -1
+                    }
+                    let pp = gget(s, 120) + __bit_shl(pidx, 6)
+                    i64_set(pp, 0, poff)
+                    i64_set(pp, 8, plen)
+                    i64_set(pp, 16, pty)
+                    i64_set(pp, 24, pln)
+                    i64_set(pp, 32, pcl)
+                    i64_set(pp, 40, 0)
+                    gset(s, 128, pidx + 1)
+                    pcnt = pcnt + 1
+                    skip_nl(s)
+                    if cur_kind(s) == 43 { tok_adv(s) }
+                    else if cur_kind(s) == 51 { break }
+                    else {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E006", "expected ',' or '|' in lambda parameter list", i64_get(t2, 8), i64_get(t2, 16))
+                        return -1
+                    }
+                }
+            }
+            tok_adv(s)
+        }
+        mut ret_ty: i64 = 0
+        if cur_kind(s) == 44 {
+            tok_adv(s)
+            ret_ty = parse_type_tok(s)
+            if ret_ty == 0 { return -1 }
+        }
+        skip_nl(s)
+        let saved_al = gget(s, 1056)
+        gset(s, 1056, 1)
+        mut body: i64 = -1
+        mut expr_node: i64 = -1
+        if cur_kind(s) == 6 {
+            if ret_ty == 0 { ret_ty = 1 }
+            body = parse_block(s)
+        } else {
+            expr_node = parse_expr(s)
+            if expr_node < 0 { gset(s, 1056, saved_al); return -1 }
+            let rnode = ast_alloc(s, 22, ln, cl)
+            if rnode < 0 { gset(s, 1056, saved_al); return -1 }
+            i64_set(ast_at(s, rnode), 24, expr_node)
+            let sls = gget(s, 80)
+            if sls >= 131072 { diag_err(s, "E013", "statement list capacity exceeded"); gset(s, 1056, saved_al); return -1 }
+            i64_set(gget(s, 72), __bit_shl(sls, 3), rnode)
+            gset(s, 80, sls + 1)
+            body = ast_alloc(s, 13, ln, cl)
+            if body < 0 { gset(s, 1056, saved_al); return -1 }
+            i64_set(ast_at(s, body), 24, 1)
+            i64_set(ast_at(s, body), 32, sls)
+        }
+        gset(s, 1056, saved_al)
+        if body < 0 { return -1 }
+        let fid = gget(s, 112)
+        if fid >= 2048 {
+            diag_err(s, "E013", "function table capacity exceeded")
+            return -1
+        }
+        let aidx = ast_alloc(s, 1, ln, cl)
+        if aidx < 0 { return -1 }
+        let ap = ast_at(s, aidx)
+        i64_set(ap, 24, 0)
+        i64_set(ap, 32, 0)
+        i64_set(ap, 40, fid)
+        i64_set(ap, 48, body)
+        let fp = gget(s, 104) + __bit_shl(fid, 7)
+        i64_set(fp, 0, 0)
+        i64_set(fp, 8, 0)
+        i64_set(fp, 16, pstart)
+        i64_set(fp, 24, pcnt)
+        i64_set(fp, 32, ret_ty)
+        i64_set(fp, 40, aidx)
+        i64_set(fp, 48, body)
+        i64_set(fp, 56, ln)
+        i64_set(fp, 64, cl)
+        i64_set(fp, 72, 0)
+        i64_set(fp, 80, 0)
+        i64_set(fp, 88, 0)
+        i64_set(fp, 96, gget(s, 1232))
+        i64_set(fp, 104, 0)
+        i64_set(fp, 112, 0)
+        i64_set(fp, 120, 0)
+        gset(s, 112, fid + 1)
+        gset(s, 1744, gget(s, 1744) + 1)
+        i64_set(gget(s, 1760), __bit_shl(fid, 3), 1)
+        let idx = ast_alloc(s, 51, ln, cl)
+        if idx < 0 { return -1 }
+        let p = ast_at(s, idx)
+        i64_set(p, 24, fid)
+        i64_set(p, 32, expr_node)
+        i64_set(p, 40, 0)
+        return idx
     }
     if k == 46 {
         let idx = ast_alloc(s, 24, ln, cl)

@@ -1,9 +1,9 @@
-﻿# AVON v0.6.0 Release Packager (Windows x86-64)
+﻿# AVON v0.6.5 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.6.0"
+$Version = "0.6.5"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -61,9 +61,9 @@ $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
 
 ## Highlights
-- **`unsafe` Blocks, `unsafe fn` & Raw Pointers (`*const T` / `*mut T`):** Explicit unsafe boundaries (`E110`), raw pointer `as` casts, `is_null()`, `add(n)`/`sub(n)`, `Box.into_raw()`, and cross-platform `__mem_free` (`VirtualFree` / Linux `sys_munmap`).
-- **Pure-AVON `std.memory` & `std.process`:** `Arena` bump allocator (`new`, `alloc_bytes`, `alloc_i64`, `alloc_str`, `reset`, `destroy`), generic `Rc<T>` reference-counted smart pointer (`new`, `clone`, `strong_count`, `as_ptr`, `get`, `release`), `std.process` (`run_command`, `exit`), and `std.fs::read_dir`.
-- **Traits, Generics, `const`, `type` Aliases & `f"..."` Strings:** Full `trait` / `impl Trait for Type` / `<T: A + B>` bounds, compile-time `const`, `type` aliases, and native `f"..."` interpolation.
+- **User-Defined `Drop` RAII:** `impl Drop for Type { fn drop(&mut self) }` with move-safe runtime drop flags, LIFO scope-exit / early-return / break / reassignment cleanup, and automatic `Arena` & `Rc<T>` RAII in `std.memory`.
+- **Function Pointers & Non-Capturing Lambdas:** First-class `fn(A, B) -> R` types, named functions as values, single-expression / block / zero-arg non-capturing lambdas (`|x: i32| x + 1`, `|| 42`, `E112`), and native indirect calls (`IR 53`/`54`).
+- **`unsafe { expr }` & Generic `Map<K, V>` / `Set<T>`:** Scoped `unsafe { expr }` expression form, plus `pub trait Hash` & `pub trait Eq` and open-addressed generic `Map<K: Hash + Eq, V>` / `Set<T: Hash + Eq>` in `std.collections`.
 - **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`) & Live-Verified Linux ELF64:** 11 pure-AVON modules with verified 3-gen SHA-256 fixpoint, Windows PE32+ & static zero-libc Linux ELF64 (`--target linux-x64`) live-verified on Ubuntu Linux in CI.
 
 ## Verified Checksums (SHA-256)

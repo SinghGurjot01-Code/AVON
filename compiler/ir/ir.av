@@ -62,6 +62,46 @@ pub fn emit_zero_owned(s: i64, lid: i64, ty: i64, boff: i64) {
     }
 }
 
+pub fn ty_has_custom_drop_d(s: i64, t: i64, d: i64) -> bool {
+    if d > 16 { return false }
+    if ty_drop_fid(s, t) >= 0 { return true }
+    if t < 17 { return false }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            if ty_has_custom_drop_d(s, i64_get(field_at(s, fs + i), 16), d + 1) { return true }
+            i = i + 1
+        }
+    } else if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            if ty_has_custom_drop_d(s, i64_get(pay_at(s, ps + i), 0), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+pub fn drop_find_flag(s: i64, lid: i64) -> i64 {
+    mut sp = gget(s, 1368)
+    let lids = gget(s, 1352)
+    let flags = gget(s, 1736)
+    while sp > 0 {
+        sp = sp - 1
+        if i64_get(lids, __bit_shl(sp, 3)) == lid {
+            return i64_get(flags, __bit_shl(sp, 3))
+        }
+    }
+    return -1
+}
+
 pub fn lower_zero_moved(s: i64, ex: i64, ty: i64) {
     if !ty_needs_drop(s, ty) { return }
     mut cur = ex
@@ -71,7 +111,12 @@ pub fn lower_zero_moved(s: i64, ex: i64, ty: i64) {
         let ek = i64_get(ep, 0)
         if ek == 9 {
             let sp = sym_at(s, i64_get(ep, 40))
-            emit_zero_owned(s, i64_get(sp, 48), ty, boff)
+            let lid = i64_get(sp, 48)
+            if boff == 0 {
+                let ft = drop_find_flag(s, lid)
+                if ft >= 0 { ir_emit(s, 8, 12, ft, 0) }
+            }
+            emit_zero_owned(s, lid, ty, boff)
             return
         }
         if ek == 30 {
@@ -87,6 +132,23 @@ pub fn lower_zero_moved(s: i64, ex: i64, ty: i64) {
 
 pub fn emit_drop_owned(s: i64, lid: i64, ty: i64, boff: i64) {
     if !ty_needs_drop(s, ty) { return }
+    let dfid = ty_drop_fid(s, ty)
+    if dfid >= 0 {
+        let pt = alloc_temp(s)
+        ir_emit(s, 28, pt, lid, ty)
+        mut arg_t = pt
+        if boff != 0 {
+            arg_t = alloc_temp(s)
+            ir_emit(s, 37, arg_t, pt, boff)
+        }
+        let ir_as = gget(s, 256)
+        if ir_as < 131072 {
+            i64_set(gget(s, 248), __bit_shl(ir_as, 3), arg_t)
+            gset(s, 256, ir_as + 1)
+            ir_emit(s, 26, -1, __bit_or(__bit_shl(dfid, 32), 1), __bit_or(__bit_shl(1, 32), ir_as))
+        }
+    }
+    if ty < 17 { return }
     let p = gget(s, 792) + __bit_shl(ty, 5)
     let k = i64_get(p, 0)
     if k == 9 || k == 12 {
@@ -115,22 +177,43 @@ pub fn emit_drop_owned(s: i64, lid: i64, ty: i64, boff: i64) {
     }
 }
 
+pub fn emit_drop_owned_flagged(s: i64, lid: i64, ty: i64, boff: i64, flag_t: i64) {
+    if flag_t >= 0 {
+        let lskip = alloc_label(s)
+        let fv = alloc_temp(s)
+        ir_emit(s, 14, fv, flag_t, 12)
+        ir_emit(s, 22, lskip, fv, 0)
+        emit_drop_owned(s, lid, ty, boff)
+        ir_emit(s, 20, lskip, 0, 0)
+    } else {
+        emit_drop_owned(s, lid, ty, boff)
+    }
+}
+
 pub fn emit_drops_down_to(s: i64, target_sp: i64) {
     mut sp = gget(s, 1368)
     let lids = gget(s, 1352)
     let tys = gget(s, 1360)
+    let flags = gget(s, 1736)
     while sp > target_sp {
         sp = sp - 1
-        emit_drop_owned(s, i64_get(lids, __bit_shl(sp, 3)), i64_get(tys, __bit_shl(sp, 3)), 0)
+        emit_drop_owned_flagged(s, i64_get(lids, __bit_shl(sp, 3)), i64_get(tys, __bit_shl(sp, 3)), 0, i64_get(flags, __bit_shl(sp, 3)))
     }
 }
 
 pub fn push_drop_local(s: i64, lid: i64, ty: i64) {
     if !ty_needs_drop(s, ty) { return }
+    mut flag_t: i64 = -1
+    if ty_has_custom_drop_d(s, ty, 0) {
+        flag_t = alloc_temp(s)
+        ir_emit(s, 7, flag_t, 12, 0)
+        ir_emit(s, 8, 12, flag_t, 1)
+    }
     let sp = gget(s, 1368)
     if sp < 8192 {
         i64_set(gget(s, 1352), __bit_shl(sp, 3), lid)
         i64_set(gget(s, 1360), __bit_shl(sp, 3), ty)
+        i64_set(gget(s, 1736), __bit_shl(sp, 3), flag_t)
         gset(s, 1368, sp + 1)
     }
 }
@@ -1449,6 +1532,70 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
         }
         return acc
     }
+    if k == 53 {
+        return lower_expr(s, i64_get(p, 24))
+    }
+    if k == 51 {
+        let t = alloc_temp(s)
+        if !ir_emit(s, 53, t, i64_get(p, 24), 0) { return -1 }
+        return t
+    }
+    if k == 52 {
+        let csid = i64_get(p, 24)
+        let cty = i64_get(p, 32)
+        let rty = i64_get(p, 40)
+        let ameta = i64_get(p, 48)
+        let astart = __bit_and(ameta, 4294967295)
+        let argc = __bit_shr(ameta, 32)
+        let sp = sym_at(s, csid)
+        let ft = alloc_temp(s)
+        if !ir_emit(s, 14, ft, i64_get(sp, 48), cty) { return -1 }
+        let ps = ty_fn_pstart(s, cty)
+        let tmp_a = __mem_alloc(512)
+        mut i: i64 = 0
+        while i < argc {
+            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+            let pty = i64_get(pay_at(s, ps + i), 0)
+            let aty = ast_expr_ty(s, aex)
+            mut at: i64 = -1
+            if ty_is_slice(s, pty) && ty_is_array(s, aty) {
+                at = lower_to_pair(s, aex, aty)
+            } else {
+                at = lower_expr(s, aex)
+                if at >= 0 && pty == 16 && aty == 15 {
+                    let cv = alloc_temp(s)
+                    if !ir_emit(s, 35, cv, __bit_or(__bit_shl(16, 32), 15), at) { return -1 }
+                    at = cv
+                }
+            }
+            if at < 0 { return -1 }
+            i64_set(tmp_a, __bit_shl(i, 3), at)
+            i = i + 1
+        }
+        let ir_as = gget(s, 256)
+        if ir_as + argc + 1 > 131072 {
+            diag_err(s, "E013", "IR call arg buffer capacity exceeded")
+            return -1
+        }
+        i64_set(gget(s, 248), __bit_shl(ir_as, 3), ft)
+        i = 0
+        while i < argc {
+            i64_set(gget(s, 248), __bit_shl(ir_as + 1 + i, 3), i64_get(tmp_a, __bit_shl(i, 3)))
+            i = i + 1
+        }
+        gset(s, 256, ir_as + argc + 1)
+        mut rt_tmp: i64 = -1
+        if rty != 1 { rt_tmp = alloc_temp(s) }
+        if !ir_emit(s, 54, rt_tmp, __bit_or(__bit_shl(cty, 32), argc), __bit_or(__bit_shl(rty, 32), ir_as)) { return -1 }
+        i = 0
+        while i < argc {
+            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+            let pty = i64_get(pay_at(s, ps + i), 0)
+            lower_zero_moved(s, aex, pty)
+            i = i + 1
+        }
+        return rt_tmp
+    }
     return -1
 }
 
@@ -1637,8 +1784,10 @@ pub fn lower_block(s: i64, blk: i64) -> bool {
                 let tmp = lower_expr(s, rhs)
                 if tmp < 0 { return false }
                 lower_zero_moved(s, rhs, sty)
-                emit_drop_owned(s, lid, sty, 0)
+                let ft = drop_find_flag(s, lid)
+                emit_drop_owned_flagged(s, lid, sty, 0, ft)
                 if !ir_emit(s, 15, sty, lid, tmp) { return false }
+                if ft >= 0 { ir_emit(s, 8, 12, ft, 1) }
             } else {
                 if !lower_store_expr(s, lid, sty, rhs) { return false }
             }

@@ -1,5 +1,5 @@
-// AVON Standard Library — std.memory (v0.6.0)
-// Pure-AVON Arena bump allocator and Rc<T> reference-counted smart pointer.
+// AVON Standard Library — std.memory (v0.6.5)
+// Pure-AVON Arena bump allocator and Rc<T> reference-counted smart pointer with automatic Drop RAII.
 
 pub struct Arena {
     base: i64,
@@ -61,6 +61,12 @@ impl Arena {
     }
 }
 
+impl Drop for Arena {
+    fn drop(&mut self) {
+        self.destroy()
+    }
+}
+
 pub struct Rc<T> {
     count_ptr: *mut i64,
     val_ptr: *mut T,
@@ -87,9 +93,7 @@ impl<T> Rc<T> {
 
     pub fn strong_count(&self) -> i64 {
         if self.count_ptr.is_null() { return 0 }
-        mut c: i64 = 0
-        unsafe { c = *self.count_ptr }
-        return c
+        return unsafe { *self.count_ptr }
     }
 
     pub fn as_ptr(&self) -> *const T {
@@ -97,11 +101,7 @@ impl<T> Rc<T> {
     }
 
     pub fn get(&self) -> T {
-        return Self::read_raw(self.val_ptr as *const T)
-    }
-
-    fn read_raw(p: *const T) -> T {
-        unsafe { return *p }
+        return unsafe { *self.val_ptr }
     }
 
     pub fn release(&mut self) {
@@ -118,5 +118,11 @@ impl<T> Rc<T> {
             self.count_ptr = 0 as *mut i64
             self.val_ptr = 0 as *mut T
         }
+    }
+}
+
+impl<T> Drop for Rc<T> {
+    fn drop(&mut self) {
+        self.release()
     }
 }

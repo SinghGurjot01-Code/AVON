@@ -145,7 +145,7 @@ pub fn opt_run(s: i64) -> bool {
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
         let op = i64_get(p, 0)
-        if op == 20 || op == 1 || op == 26 || op == 25 {
+        if op == 20 || op == 1 || op == 26 || op == 25 || op == 54 {
             if max_c > 0 { mem_zero(isc, max_c) }
             max_c = 0
         } else if op == 13 {

@@ -3,6 +3,28 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.6.5] — 2026-12-26 (User-Defined `Drop` RAII, Function Pointers & Lambdas, `unsafe { expr }`, Generic `Map<K, V>` & `Set<T>`)
+
+### Added
+- **User-Defined `Drop` RAII (`impl Drop for Type { fn drop(&mut self) }`):**
+  - Built-in `Drop` trait automatically makes implementing types move-only (`E080` on use-after-move) and invokes `drop(&mut self)` in LIFO order on scope exit, early `return`, `break`, `continue`, and reassignment.
+  - Per-local runtime drop flags prevent double-drop after moves or return-by-value; nested structs containing `Drop` fields drop cleanly.
+  - Upgraded `Arena` and `Rc<T>` in [std/memory/memory.av](std/memory/memory.av) to implement `Drop` (automatic RAII cleanup with idempotent `.destroy()` / `.release()`).
+- **Function Pointers (`fn(A, B) -> R`) & Non-Capturing Lambdas:**
+  - First-class function pointer types `fn(P...) -> R` and `fn(P...)`, named functions as values, single-expression (`|x: i32| x + 1`), block (`|a: i32, b: i32| -> i32 { ... }`), and zero-arg (`|| 42`) non-capturing lambdas with `E112` rejecting outer local captures.
+  - Native A-IR (`IR 53` `FN_ADDR`, `IR 54` `CALL_INDIRECT`) and Win64/Linux x86-64 indirect call codegen (`lea rax, [rip+fn]` / `call rax`).
+- **`unsafe { expr }` Expression Form:**
+  - Expressions like `let v = unsafe { *p }` evaluate inside a scoped unsafe boundary and restore safety enforcement (`E110`) immediately after.
+- **Generic `Map<K: Hash + Eq, V>` & `Set<T: Hash + Eq>` ([std/collections/collections.av](std/collections/collections.av)):**
+  - Added `pub trait Hash` and `pub trait Eq` with built-in impls for `i32`, `i64`, `u64`, `usize`, `bool`, `char`, and `str`, plus open-addressed generic `Map<K, V>` (`new`, `insert`, `get`, `contains`, `remove`, `len`, `is_empty`, automatic rehashing) and `Set<T>` (`new`, `insert`, `contains`, `remove`, `len`, `is_empty`).
+  - Enabled cross-module trait impl method dispatch in `impl_fn_lookup` so user-defined `Hash + Eq` structs work seamlessly with `std.collections::Map` / `Set`.
+- **Examples, CI, Roadmap & Tests:**
+  - Added [examples/basics/drop_fnptr_map_set.av](examples/basics/drop_fnptr_map_set.av) and wired it into live Windows + Ubuntu CI parity execution ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+  - Locked unified roadmap (`v0.6.5` -> `v0.7.0` -> `v0.8.0` -> `v0.9.0` -> `v1.0.0`) in [ROADMAP.md](ROADMAP.md).
+  - Expanded `tools/test/run_tests.py` to **248/248 passed** (`113/113` on `av1`).
+- **Verified `v0.6.5` 3-generation Stage 3 modular self-hosting fixpoint:**
+  - `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,196,544 B`, SHA-256 `340D421F957C84B3BCCBF21FEA38B04BB8E81E270DA59CFF6692A57EF13A97D4`
+
 ## [0.6.0] — 2026-12-25 (`unsafe` & Raw Pointers, `std.memory` `Arena` & `Rc<T>`, `std.process` & `std.fs::read_dir`)
 
 ### Added
