@@ -67,7 +67,8 @@ jobs:
             @{ name = "memory_and_errors";      src = "examples\basics\memory_and_errors.av" },
             @{ name = "borrowing_and_memory";   src = "examples\basics\borrowing_and_memory.av" },
             @{ name = "generics_impl_env_time"; src = "examples\basics\generics_impl_env_time.av" },
-            @{ name = "traits_consts_fstrings"; src = "examples\basics\traits_consts_fstrings.av" }
+            @{ name = "traits_consts_fstrings"; src = "examples\basics\traits_consts_fstrings.av" },
+            @{ name = "unsafe_memory_arena_rc"; src = "examples\basics\unsafe_memory_arena_rc.av" }
           )
 
           foreach ($c in $cases) {
@@ -139,7 +140,7 @@ jobs:
           chmod +x linux_ci/hello linux_ci/variables_and_types linux_ci/expressions \
             linux_ci/control_flow linux_ci/functions linux_ci/floats_strings_arrays \
             linux_ci/data_structures linux_ci/memory_and_errors linux_ci/borrowing_and_memory \
-            linux_ci/generics_impl_env_time linux_ci/traits_consts_fstrings linux_ci/linux_fs_smoke
+            linux_ci/generics_impl_env_time linux_ci/traits_consts_fstrings linux_ci/unsafe_memory_arena_rc linux_ci/linux_fs_smoke
 
           file_out=$(file linux_ci/hello)
           echo "$file_out"
@@ -157,7 +158,7 @@ jobs:
           set -euo pipefail
           for name in hello variables_and_types expressions control_flow functions \
                       floats_strings_arrays data_structures memory_and_errors \
-                      borrowing_and_memory generics_impl_env_time traits_consts_fstrings; do
+                      borrowing_and_memory generics_impl_env_time traits_consts_fstrings unsafe_memory_arena_rc; do
             echo "=== Running linux_ci/$name ==="
             "./linux_ci/$name" > "/tmp/out_$name.txt"
             diff -u "linux_ci/expected/$name.txt" "/tmp/out_$name.txt"

@@ -244,6 +244,9 @@ pub fn state_init() -> i64 {
     gset(s, 1688, 0)                      // off_rt_f64_str
     gset(s, 1696, 0)                      // need_rt_char_str
     gset(s, 1704, 0)                      // off_rt_char_str
+    gset(s, 1712, 0)                      // unsafe_depth
+    gset(s, 1720, __mem_alloc(16384))     // ptr_fn_unsafe (2048 * 8B)
+    mem_zero(gget(s, 1720), 16384)
     return s
 }
 
@@ -416,6 +419,22 @@ pub fn ty_is_ref(s: i64, t: i64) -> bool {
     if t < 17 { return false }
     let k = i64_get(gget(s, 792) + __bit_shl(t, 5), 0)
     return k == 10 || k == 11
+}
+
+pub fn ty_is_const_ptr(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 14
+}
+
+pub fn ty_is_mut_ptr(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 15
+}
+
+pub fn ty_is_ptr(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    let k = i64_get(gget(s, 792) + __bit_shl(t, 5), 0)
+    return k == 14 || k == 15
 }
 
 pub fn ty_is_vec(s: i64, t: i64) -> bool {
@@ -794,7 +813,7 @@ pub fn ty_intern(s: i64, kind: i64, elem_ty: i64, n: i64) -> i64 {
         mut i: i64 = 17
         while i < cnt {
             let p = tb + __bit_shl(i, 5)
-            if i64_get(p, 0) == kind && i64_get(p, 8) == elem_ty && (kind == 7 || kind == 9 || kind == 10 || kind == 11 || kind == 12 || i64_get(p, 16) == n) {
+            if i64_get(p, 0) == kind && i64_get(p, 8) == elem_ty && (kind == 7 || kind == 9 || kind == 10 || kind == 11 || kind == 12 || kind == 14 || kind == 15 || i64_get(p, 16) == n) {
                 return i
             }
             i = i + 1
@@ -898,6 +917,9 @@ pub fn ty_compat(s: i64, src: i64, dst: i64) -> bool {
         return true
     }
     if ty_is_mut_ref(s, src) && ty_is_imm_ref(s, dst) && ty_elem(s, src) == ty_elem(s, dst) {
+        return true
+    }
+    if ty_is_mut_ptr(s, src) && ty_is_const_ptr(s, dst) && ty_elem(s, src) == ty_elem(s, dst) {
         return true
     }
     return false
@@ -1008,19 +1030,20 @@ pub fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__cwd_get") { return 31 }
     if str_eq_buf(p, n, "__time_now_ms") { return 32 }
     if str_eq_buf(p, n, "__time_sleep_ms") { return 33 }
+    if str_eq_buf(p, n, "__mem_free") { return 34 }
     return 0
 }
 
 pub fn intr_argc(id: i64) -> i64 {
     if id == 14 || id == 32 { return 0 }
-    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 { return 1 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 { return 1 }
     if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 { return 2 }
     if id == 17 || id == 18 || id == 26 || id == 30 { return 4 }
     return 3
 }
 
 pub fn intr_ret_ty(id: i64) -> i64 {
-    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 { return 1 }
+    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 || id == 34 { return 1 }
     if id == 28 { return 14 }
     return 5
 }
@@ -1031,7 +1054,7 @@ pub fn intr_param_ty(id: i64, idx: i64) -> i64 {
 }
 
 pub fn intr_is_sys(id: i64) -> bool {
-    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 33)
+    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34)
 }
 
 pub fn intr_is_arg(id: i64) -> bool {

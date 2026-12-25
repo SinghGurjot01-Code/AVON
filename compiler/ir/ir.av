@@ -921,7 +921,7 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
             if !ir_emit(s, 20, lend, 0, 0) { return -1 }
             return res
         }
-        if mid >= 17 && mid <= 22 {
+        if (mid >= 17 && mid <= 22) || mid == 33 {
             mut bty = rty
             mut bptr: i64 = -1
             if ty_is_ref(s, rty) {
@@ -966,6 +966,10 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
                 if !ir_emit(s, 45, 0, bptr, 0) { return -1 }
                 lower_zero_moved(s, recv, bty)
                 return res
+            }
+            if mid == 33 {
+                lower_zero_moved(s, recv, bty)
+                return bptr
             }
             return bptr
         }
@@ -1150,6 +1154,29 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
             if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 16), zt) { return -1 }
             lower_zero_moved(s, recv, vty)
             return 0
+        }
+        if mid >= 34 && mid <= 36 {
+            let pt = lower_expr(s, recv)
+            if pt < 0 { return -1 }
+            if mid == 34 {
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 11, 0) { return -1 }
+                let res = alloc_temp(s)
+                if !ir_emit(s, 17, res, __bit_or(__bit_shl(6, 32), 11), __bit_or(__bit_shl(pt, 32), zt)) { return -1 }
+                return res
+            }
+            let nt = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+            if nt < 0 { return -1 }
+            let esz = ty_size(s, ty_elem(s, rty))
+            let st = alloc_temp(s)
+            if !ir_emit(s, 13, st, 11, esz) { return -1 }
+            let bt = alloc_temp(s)
+            if !ir_emit(s, 17, bt, __bit_or(__bit_shl(3, 32), 11), __bit_or(__bit_shl(nt, 32), st)) { return -1 }
+            mut bop: i64 = 1
+            if mid == 36 { bop = 2 }
+            let res = alloc_temp(s)
+            if !ir_emit(s, 17, res, __bit_or(__bit_shl(bop, 32), 11), __bit_or(__bit_shl(pt, 32), bt)) { return -1 }
+            return res
         }
         let pair_t = lower_to_pair(s, recv, rty)
         if pair_t < 0 { return -1 }

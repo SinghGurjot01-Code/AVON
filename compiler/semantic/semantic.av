@@ -200,13 +200,13 @@ pub fn expr_place_is_mut(s: i64, idx: i64) -> bool {
         }
         if k == 46 {
             let op_ty = ast_expr_ty(s, i64_get(p, 24))
-            return ty_is_mut_ref(s, op_ty)
+            return ty_is_mut_ref(s, op_ty) || ty_is_mut_ptr(s, op_ty)
         }
         if k == 30 || k == 26 {
             let b = i64_get(p, 24)
             let bty = ast_expr_ty(s, b)
-            if ty_is_mut_ref(s, bty) { return true }
-            if ty_is_imm_ref(s, bty) { return false }
+            if ty_is_mut_ref(s, bty) || ty_is_mut_ptr(s, bty) { return true }
+            if ty_is_imm_ref(s, bty) || ty_is_const_ptr(s, bty) { return false }
             cur = b
         } else {
             return false
@@ -448,6 +448,10 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
     mut ret_ty: i64 = 0
     mut tag: i64 = 0
     if resolved_fid >= 0 {
+        if i64_get(gget(s, 1720), __bit_shl(resolved_fid, 3)) != 0 && gget(s, 1712) == 0 {
+            diag_at(s, "E110", "call to unsafe function requires an 'unsafe' block", ln, cl)
+            return 0
+        }
         let fp = fn_at(s, resolved_fid)
         if argc != i64_get(fp, 24) {
             diag_at(s, "E051", "wrong number of arguments in function call", ln, cl)
@@ -667,6 +671,11 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
             if ty_is_ref(s, raw_rty) { diag_at(s, "E095", "cannot move out of borrowed Box", ln, cl); return 0 }
             maybe_move_expr(s, recv, rty, ln)
             mid = 20; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "into_raw") {
+            if argc != 0 { diag_at(s, "E051", "Box.into_raw() takes 0 arguments", ln, cl); return 0 }
+            if ty_is_ref(s, raw_rty) { diag_at(s, "E095", "cannot move out of borrowed Box", ln, cl); return 0 }
+            maybe_move_expr(s, recv, rty, ln)
+            mid = 33; ret_ty = ty_intern(s, 15, inner, 0)
         } else if str_eq_buf(mp, mlen, "as_ref") {
             if argc != 0 { diag_at(s, "E051", "Box.as_ref() takes 0 arguments", ln, cl); return 0 }
             let rsid = expr_root_sym(s, recv)
@@ -759,6 +768,23 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
             diag_at(s, "E063", "unknown method on Vec<T>", ln, cl)
             return 0
         }
+    } else if ty_is_ptr(s, rty) {
+        if str_eq_buf(mp, mlen, "is_null") {
+            if argc != 0 { diag_at(s, "E051", "ptr.is_null() takes 0 arguments", ln, cl); return 0 }
+            mid = 34; ret_ty = 12
+        } else if str_eq_buf(mp, mlen, "add") {
+            if argc != 1 { diag_at(s, "E051", "ptr.add(n) takes 1 argument", ln, cl); return 0 }
+            let it = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if it == 0 { return 0 }
+            if !ty_is_int(it) { diag_at(s, "E021", "ptr.add(n) offset must be an integer", ln, cl); return 0 }
+            mid = 35; ret_ty = rty
+        } else if str_eq_buf(mp, mlen, "sub") {
+            if argc != 1 { diag_at(s, "E051", "ptr.sub(n) takes 1 argument", ln, cl); return 0 }
+            let it = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if it == 0 { return 0 }
+            if !ty_is_int(it) { diag_at(s, "E021", "ptr.sub(n) offset must be an integer", ln, cl); return 0 }
+            mid = 36; ret_ty = rty
+        }
     }
     if mid == 0 {
         mut base_ty = raw_rty
@@ -770,6 +796,10 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
         }
         if fid < 0 {
             diag_at(s, "E063", "unknown method on type", ln, cl)
+            return 0
+        }
+        if i64_get(gget(s, 1720), __bit_shl(fid, 3)) != 0 && gget(s, 1712) == 0 {
+            diag_at(s, "E110", "call to unsafe method requires an 'unsafe' block", ln, cl)
             return 0
         }
         let fp = fn_at(s, fid)
@@ -2003,7 +2033,7 @@ pub fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
         i64_set(tb + __bit_shl(ntid, 5), 16, 8)
         return ntid
     }
-    if k == 10 || k == 11 {
+    if k == 10 || k == 11 || k == 14 || k == 15 {
         let et = resolve_type(s, i64_get(p, 8), depth + 1)
         if et == 0 { return 0 }
         let ntid = ty_intern(s, k, et, 0)
@@ -2707,8 +2737,12 @@ pub fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
     } else if k == 46 {
         let ity = check_expr(s, i64_get(p, 24), 0)
         if ity == 0 { return 0 }
-        if !ty_is_ref(s, ity) {
+        if !ty_is_ref(s, ity) && !ty_is_ptr(s, ity) {
             diag_at(s, "E094", "cannot dereference non-reference value", ln, cl)
+            return 0
+        }
+        if ty_is_ptr(s, ity) && gget(s, 1712) == 0 {
+            diag_at(s, "E110", "dereferencing a raw pointer requires an 'unsafe' block", ln, cl)
             return 0
         }
         ty = ty_elem(s, ity)
@@ -2910,23 +2944,41 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
             i64_set(p, 40, 12)
         }
     } else if k == 12 {
-        let dty = i64_get(p, 24)
-        if dty == 1 || dty == 14 || dty >= 17 {
-            diag_at(s, "E028", "invalid explicit 'as' cast", ln, cl)
-            return 0
-        }
+        let dty = resolve_type(s, i64_get(p, 24), 0)
+        if dty == 0 { return 0 }
+        i64_set(p, 24, dty)
         let sty = check_expr(s, i64_get(p, 32), 0)
         if sty == 0 { return 0 }
-        if sty == 1 || sty == 14 || sty >= 17 {
-            diag_at(s, "E028", "invalid explicit 'as' cast", ln, cl)
-            return 0
+        let s_ptr = ty_is_ptr(s, sty)
+        let d_ptr = ty_is_ptr(s, dty)
+        let s_ref = ty_is_ref(s, sty)
+        if s_ptr || d_ptr {
+            mut ok_pc = false
+            if s_ptr && d_ptr { ok_pc = true }
+            else if s_ptr && ty_is_int(dty) { ok_pc = true }
+            else if ty_is_int(sty) && d_ptr { ok_pc = true }
+            else if s_ref && d_ptr {
+                if ty_is_imm_ref(s, sty) && ty_is_const_ptr(s, dty) && ty_elem(s, sty) == ty_elem(s, dty) { ok_pc = true }
+                else if ty_is_mut_ref(s, sty) && ty_elem(s, sty) == ty_elem(s, dty) { ok_pc = true }
+            }
+            if !ok_pc {
+                diag_at(s, "E028", "invalid raw pointer 'as' cast", ln, cl)
+                return 0
+            }
+            i64_set(p, 40, sty)
+            ty = dty
+        } else {
+            if dty == 1 || dty == 14 || dty >= 17 || sty == 1 || sty == 14 || sty >= 17 {
+                diag_at(s, "E028", "invalid explicit 'as' cast", ln, cl)
+                return 0
+            }
+            if (ty_is_float(sty) && (dty == 12 || dty == 13)) || (ty_is_float(dty) && (sty == 12 || sty == 13)) {
+                diag_at(s, "E028", "cannot cast between bool/char and float", ln, cl)
+                return 0
+            }
+            i64_set(p, 40, sty)
+            ty = dty
         }
-        if (ty_is_float(sty) && (dty == 12 || dty == 13)) || (ty_is_float(dty) && (sty == 12 || sty == 13)) {
-            diag_at(s, "E028", "cannot cast between bool/char and float", ln, cl)
-            return 0
-        }
-        i64_set(p, 40, sty)
-        ty = dty
     } else if k == 10 {
         let op = i64_get(p, 24)
         if op == 12 || op == 13 {
@@ -2984,7 +3036,7 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
                 return 0
             }
             if oty >= 17 {
-                if !((op == 6 || op == 7) && ty_is_unit_enum(s, oty)) {
+                if !((op == 6 || op == 7) && (ty_is_unit_enum(s, oty) || ty_is_ptr(s, oty))) {
                     diag_at(s, "E027", "invalid operand type for operator", ln, cl)
                     return 0
                 }
@@ -3067,9 +3119,11 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
     let bp = ast_at(s, blk)
     let cnt = i64_get(bp, 24)
     let st = i64_get(bp, 32)
+    let is_uns_blk = i64_get(bp, 48)
     let sl = gget(s, 72)
     let act0 = gget(s, 192)
     gset(s, 200, gget(s, 200) + 1)
+    if is_uns_blk != 0 { gset(s, 1712, gget(s, 1712) + 1) }
     mut i: i64 = 0
     mut ok = true
     while i < cnt && ok {
@@ -3126,7 +3180,15 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
                 let lk = i64_get(ast_at(s, lhs), 0)
                 if lk == 46 {
                     let op_ty = ast_expr_ty(s, i64_get(ast_at(s, lhs), 24))
-                    if !ty_is_mut_ref(s, op_ty) {
+                    if ty_is_const_ptr(s, op_ty) {
+                        diag_at(s, "E094", "cannot assign through immutable raw pointer '*const T'", i64_get(p, 8), i64_get(p, 16))
+                        ok = false
+                    } else if ty_is_mut_ptr(s, op_ty) {
+                        if gget(s, 1712) == 0 {
+                            diag_at(s, "E110", "writing through a raw pointer requires an 'unsafe' block", i64_get(p, 8), i64_get(p, 16))
+                            ok = false
+                        }
+                    } else if !ty_is_mut_ref(s, op_ty) {
                         diag_at(s, "E094", "cannot assign through immutable reference '&T'", i64_get(p, 8), i64_get(p, 16))
                         ok = false
                     }
@@ -3346,6 +3408,7 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
         i = i + 1
     }
     release_borrows_from(s, act0)
+    if is_uns_blk != 0 { gset(s, 1712, gget(s, 1712) - 1) }
     gset(s, 200, gget(s, 200) - 1)
     gset(s, 192, act0)
     return ok
@@ -3584,6 +3647,7 @@ pub fn sem_check(s: i64) -> bool {
         gset(s, 192, 0)
         gset(s, 200, 1)
         gset(s, 208, 0)
+        gset(s, 1712, i64_get(gget(s, 1720), __bit_shl(i, 3)))
         let ps = i64_get(fp, 16)
         mut p: i64 = 0
         while p < i64_get(fp, 24) {

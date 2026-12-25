@@ -1,9 +1,9 @@
-﻿# AVON v0.5.0 Release Packager (Windows x86-64)
+﻿# AVON v0.6.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.5.1"
+$Version = "0.6.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -61,9 +61,9 @@ $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
 
 ## Highlights
-- **Traits, Default Methods & Generic Bounds:** `[pub] trait Name { fn ... }`, `impl Trait for Type` (structs, enums & primitives), generic `impl<T: Trait> Trait for Struct<T>`, and `<T: A + B>` compile-time bound checking (`E100`–`E103`).
-- **`const` & `type` Aliases:** Top-level `[pub] const` + local `const` compile-time evaluation (`E104`), and `[pub] type Name = Target` aliases with cycle detection.
-- **`f"..."` Interpolated Strings & Native `to_str` Runtime:** `f"Hello, {name}! x={a + b}"` with `{{}}` escapes, native x86-64 `i64`/`u64`/`f64`/`char` formatters, and `std.string` (`int_to_str`, `uint_to_str`, `float_to_str`, `bool_to_str`).
+- **`unsafe` Blocks, `unsafe fn` & Raw Pointers (`*const T` / `*mut T`):** Explicit unsafe boundaries (`E110`), raw pointer `as` casts, `is_null()`, `add(n)`/`sub(n)`, `Box.into_raw()`, and cross-platform `__mem_free` (`VirtualFree` / Linux `sys_munmap`).
+- **Pure-AVON `std.memory` & `std.process`:** `Arena` bump allocator (`new`, `alloc_bytes`, `alloc_i64`, `alloc_str`, `reset`, `destroy`), generic `Rc<T>` reference-counted smart pointer (`new`, `clone`, `strong_count`, `as_ptr`, `get`, `release`), `std.process` (`run_command`, `exit`), and `std.fs::read_dir`.
+- **Traits, Generics, `const`, `type` Aliases & `f"..."` Strings:** Full `trait` / `impl Trait for Type` / `<T: A + B>` bounds, compile-time `const`, `type` aliases, and native `f"..."` interpolation.
 - **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`) & Live-Verified Linux ELF64:** 11 pure-AVON modules with verified 3-gen SHA-256 fixpoint, Windows PE32+ & static zero-libc Linux ELF64 (`--target linux-x64`) live-verified on Ubuntu Linux in CI.
 
 ## Verified Checksums (SHA-256)

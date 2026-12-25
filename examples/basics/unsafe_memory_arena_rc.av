@@ -1,0 +1,65 @@
+// AVON v0.6.0 Example: unsafe blocks, unsafe fn, raw pointers (*const/*mut), Arena & Rc<T>
+
+import std.memory
+
+unsafe fn write_and_add(p: *mut i64, delta: i64) -> i64 {
+    let prev = *p
+    *p = prev + delta
+    return *p
+}
+
+struct Node {
+    id: i32,
+    weight: i64,
+}
+
+fn main() {
+    // 1. Raw pointers & unsafe block + unsafe fn
+    mut x: i64 = 10
+    let p: *mut i64 = &mut x as *mut i64
+    let cp: *const i64 = p
+    print(cp.is_null())
+    let null_p: *const i64 = 0 as *const i64
+    print(null_p.is_null())
+
+    mut updated: i64 = 0
+    unsafe {
+        updated = write_and_add(p, 32)
+    }
+    print(updated)
+    print(x)
+
+    // 2. Arena bump allocator (alloc_i64, pointer arithmetic, alloc_str, reset, destroy)
+    mut arena = Arena::new(1024)
+    let a0 = arena.alloc_i64(100)
+    let a1 = arena.alloc_i64(200)
+    let next_ptr = a0.add(1)
+    print(next_ptr == a1)
+    mut sum: i64 = 0
+    unsafe {
+        sum = *a0 + *next_ptr
+    }
+    print(sum)
+    let copied = arena.alloc_str("AVON Arena")
+    print(copied)
+    print(arena.used())
+    arena.reset()
+    print(arena.used())
+    arena.destroy()
+
+    // 3. Rc<T> reference-counted heap sharing (primitives & structs)
+    mut r1 = Rc::<i64>::new(777)
+    mut r2 = r1.clone()
+    print(r1.strong_count())
+    print(r2.get())
+    r1.release()
+    print(r2.strong_count())
+    r2.release()
+
+    mut n1 = Rc::<Node>::new(Node { id: 7, weight: 99 })
+    mut n2 = n1.clone()
+    let nv = n2.get()
+    print(f"Node({nv.id}, {nv.weight}) rc={n1.strong_count()}")
+    n1.release()
+    n2.release()
+}

@@ -172,7 +172,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V050 = "avon 0.5." in _ver_out
+    IS_V060 = "avon 0.6." in _ver_out
+    IS_V050 = IS_V060 or ("avon 0.5." in _ver_out)
     IS_V040 = IS_V050 or ("avon 0.4." in _ver_out)
     IS_V030 = IS_V040 or ("avon 0.3.0" in _ver_out)
     IS_V020 = IS_V030 or ("avon 0.2.0" in _ver_out)
@@ -184,7 +185,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V050:
+        if IS_V060:
+            exp_ver = "avon 0.6."
+        elif IS_V050:
             exp_ver = "avon 0.5."
         elif IS_V040:
             exp_ver = "avon 0.4."
@@ -2955,6 +2958,151 @@ fn main() {
                     test("v050/err_trait_E100_E101_E102_E103", t_v050_trait_errors)
                     test("v050/fstring_interpolation_and_to_str", t_v050_fstring_and_to_str)
                     test("v050/example_traits_consts_fstrings", t_v050_example_and_linux_elf64)
+
+                    if IS_V060:
+                        def t_v060_unsafe_raw_pointers_and_arith():
+                            src = os.path.join(OUT_DIR, "v060_ptr.av")
+                            with open(src, "w", encoding="utf-8") as f:
+                                f.write("""unsafe fn inc_ptr(p: *mut i64) -> i64 {
+    *p = *p + 1
+    return *p
+}
+
+fn main() {
+    let b = Box::new(40 as i64)
+    let raw: *mut i64 = b.into_raw()
+    print(raw.is_null())
+    let cptr: *const i64 = raw
+    let addr: usize = cptr as usize
+    let back: *mut i64 = addr as *mut i64
+    print(back == raw)
+    mut v: i64 = 0
+    unsafe {
+        v = inc_ptr(back)
+        *back = v + 1
+        v = *cptr
+    }
+    print(v)
+    __mem_free(raw as i64)
+    let p0: *mut i32 = 1000 as *mut i32
+    let p2 = p0.add(2)
+    let p1 = p2.sub(1)
+    print((p1 as usize) - (p0 as usize))
+}
+""")
+                            _, e, _ = compile_and_run(src, "v060_ptr_ok")
+                            assert e.returncode == 0, e.stderr
+                            assert e.stdout == "false\ntrue\n42\n8\n", repr(e.stdout)
+                            return "unsafe blocks/fn, *const/*mut, Box.into_raw, add/sub, __mem_free ok"
+
+                        def t_v060_err_unsafe_E110_and_const_ptr_E094():
+                            udir = os.path.join(OUT_DIR, "v060_err")
+                            os.makedirs(udir, exist_ok=True)
+                            # 1. Deref raw ptr outside unsafe -> E110
+                            f1 = os.path.join(udir, "e110_deref.av")
+                            with open(f1, "w", encoding="utf-8") as f:
+                                f.write("fn main() { let x = 1\n let p: *const i32 = &x as *const i32\n print(*p) }\n")
+                            r = run([AV_EXE, "check", f1])
+                            assert r.returncode != 0 and "E110" in r.stderr, r.stderr
+
+                            # 2. Write raw ptr outside unsafe -> E110
+                            f2 = os.path.join(udir, "e110_write.av")
+                            with open(f2, "w", encoding="utf-8") as f:
+                                f.write("fn main() { mut x = 1\n let p: *mut i32 = &mut x as *mut i32\n *p = 2 }\n")
+                            r = run([AV_EXE, "check", f2])
+                            assert r.returncode != 0 and "E110" in r.stderr, r.stderr
+
+                            # 3. Call unsafe fn outside unsafe -> E110
+                            f3 = os.path.join(udir, "e110_call.av")
+                            with open(f3, "w", encoding="utf-8") as f:
+                                f.write("unsafe fn danger() -> i32 { return 1 }\nfn main() { print(danger()) }\n")
+                            r = run([AV_EXE, "check", f3])
+                            assert r.returncode != 0 and "E110" in r.stderr, r.stderr
+
+                            # 4. Write through *const T inside unsafe -> E094
+                            f4 = os.path.join(udir, "e094_const.av")
+                            with open(f4, "w", encoding="utf-8") as f:
+                                f.write("fn main() { let x = 1\n let p: *const i32 = &x as *const i32\n unsafe { *p = 2 } }\n")
+                            r = run([AV_EXE, "check", f4])
+                            assert r.returncode != 0 and "E094" in r.stderr, r.stderr
+                            return "E110 (deref/write/call outside unsafe) + E094 (*const write) ok"
+
+                        def t_v060_std_memory_arena_and_rc():
+                            src = os.path.join(OUT_DIR, "v060_mem.av")
+                            with open(src, "w", encoding="utf-8") as f:
+                                f.write("""import std.memory
+
+fn main() {
+    mut ar = Arena::new(128)
+    let p = ar.alloc_i64(55)
+    let s = ar.alloc_str("hi")
+    mut v: i64 = 0
+    unsafe { v = *p }
+    print(f"{s}:{v}:{ar.used()}:{ar.remaining()}")
+    ar.reset()
+    print(ar.used())
+    ar.destroy()
+
+    mut a = Rc::<i64>::new(123)
+    mut b = a.clone()
+    mut c = b.clone()
+    print(a.strong_count())
+    print(c.get())
+    a.release()
+    b.release()
+    print(c.strong_count())
+    c.release()
+    print(c.strong_count())
+}
+""")
+                            _, e, _ = compile_and_run(src, "v060_mem_ok")
+                            assert e.returncode == 0, e.stderr
+                            assert e.stdout == "hi:55:16:112\n0\n3\n123\n1\n0\n", repr(e.stdout)
+                            return "std.memory Arena + Rc<T> ok"
+
+                        def t_v060_std_process_and_fs_read_dir():
+                            hello_bin = os.path.join(ROOT, "build", "binaries", "hello.exe")
+                            if not os.path.isfile(hello_bin):
+                                hc = run([AV_EXE, "build", os.path.join(ROOT, "examples", "hello_world", "hello.av"), "-o", hello_bin])
+                                assert hc.returncode == 0, hc.stderr
+                            src = os.path.join(OUT_DIR, "v060_proc.av")
+                            with open(src, "w", encoding="utf-8") as f:
+                                f.write("""import std.process
+import std.fs
+
+fn main() {
+    let rc = run_command("build\\\\binaries\\\\hello.exe").unwrap()
+    print(rc)
+    let entries = read_dir("examples\\\\hello_world").unwrap()
+    print(entries.len() >= 1)
+}
+""")
+                            _, e, _ = compile_and_run(src, "v060_proc_ok")
+                            assert e.returncode == 0, e.stderr
+                            assert e.stdout == "Hello, World!\n0\ntrue\n", repr(e.stdout)
+                            return "std.process::run_command + std.fs::read_dir ok"
+
+                        def t_v060_example_and_linux_elf64():
+                            ex = os.path.join(ROOT, "examples", "basics", "unsafe_memory_arena_rc.av")
+                            _, e, _ = compile_and_run(ex, "v060_example")
+                            assert e.returncode == 0, e.stderr
+                            expected = (
+                                "false\ntrue\n42\n42\ntrue\n300\nAVON Arena\n32\n0\n"
+                                "2\n777\n1\nNode(7, 99) rc=2\n"
+                            )
+                            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+                            out_elf = os.path.join(OUT_DIR, "v060_example_linux")
+                            c = run([AV_EXE, "build", "--target", "linux-x64", ex, "-o", out_elf])
+                            assert c.returncode == 0, c.stderr
+                            elf = parse_elf64(out_elf)
+                            assert elf["entry"] == 0x401000
+                            return f"examples/basics/unsafe_memory_arena_rc.av Win + Linux ELF64 ({elf['size']}B) ok"
+
+                        test("v060/unsafe_raw_pointers_and_arith", t_v060_unsafe_raw_pointers_and_arith)
+                        test("v060/err_unsafe_E110_and_const_ptr_E094", t_v060_err_unsafe_E110_and_const_ptr_E094)
+                        test("v060/std_memory_arena_and_rc", t_v060_std_memory_arena_and_rc)
+                        test("v060/std_process_and_fs_read_dir", t_v060_std_process_and_fs_read_dir)
+                        test("v060/example_unsafe_memory_arena_rc", t_v060_example_and_linux_elf64)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

@@ -99,7 +99,7 @@
         },
         {
           "name": "keyword.declaration.avon",
-          "match": "\\b(fn|let|mut|const|type|trait|struct|enum|impl|import|pub)\\b"
+          "match": "\\b(fn|let|mut|const|type|trait|struct|enum|impl|import|pub|unsafe)\\b"
         },
         {
           "name": "keyword.operator.word.avon",

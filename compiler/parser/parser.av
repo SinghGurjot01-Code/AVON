@@ -7,6 +7,26 @@ import ast.ast
 pub fn parse_type_tok(s: i64) -> i64 {
     let t = cur_tok(s)
     let k = i64_get(t, 0)
+    if k == 20 {
+        let bln = i64_get(t, 8)
+        let bcl = i64_get(t, 16)
+        tok_adv(s)
+        mut pk: i64 = 0
+        if cur_kind(s) == 65 { pk = 14; tok_adv(s) }
+        else if cur_kind(s) == 11 { pk = 15; tok_adv(s) }
+        else {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected 'const' or 'mut' after '*' in raw pointer type", i64_get(t2, 8), i64_get(t2, 16))
+            return 0
+        }
+        let inner = parse_type_tok(s)
+        if inner == 0 { return 0 }
+        if inner == 1 {
+            diag_at(s, "E026", "cannot create raw pointer to 'void'", bln, bcl)
+            return 0
+        }
+        return ty_intern(s, pk, inner, 0)
+    }
     if k == 50 {
         let bln = i64_get(t, 8)
         let bcl = i64_get(t, 16)
@@ -1569,6 +1589,13 @@ pub fn parse_block(s: i64) -> i64 {
             i64_set(p, 56, init)
             if !push_stmt_tmp(s, idx) { return -1 }
             if !need_stmt_sep(s) { return -1 }
+        } else if k == 69 {
+            tok_adv(s)
+            skip_nl(s)
+            let bidx = parse_block(s)
+            if bidx < 0 { return -1 }
+            i64_set(ast_at(s, bidx), 48, 1)
+            if !push_stmt_tmp(s, bidx) { return -1 }
         } else if k == 20 {
             let nln = i64_get(t, 8)
             let ncl = i64_get(t, 16)
@@ -2458,6 +2485,12 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 } else if str_eq_buf(src + s1_off, s1_len, "time") {
                     let sub = "time\\time.av"
                     __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+                } else if str_eq_buf(src + s1_off, s1_len, "memory") {
+                    let sub = "memory\\memory.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
+                } else if str_eq_buf(src + s1_off, s1_len, "process") {
+                    let sub = "process\\process.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
                 } else {
                     __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
                     u8_set(sbuf, slen, 92); slen = slen + 1
@@ -2872,6 +2905,12 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     tok_adv(s)
                     skip_nl(s)
                 }
+                mut m_uns: i64 = 0
+                if cur_kind(s) == 69 {
+                    m_uns = 1
+                    tok_adv(s)
+                    skip_nl(s)
+                }
                 let mf = cur_tok(s)
                 if i64_get(mf, 0) != 2 {
                     gset(s, 1384, saved_impl)
@@ -2879,9 +2918,13 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     return false
                 }
                 tok_adv(s)
+                let fid_before = gget(s, 112)
                 if !parse_fn_decl(s, mid, m_pub, owner_ty) {
                     gset(s, 1384, saved_impl)
                     return false
+                }
+                if m_uns != 0 && fid_before < gget(s, 112) {
+                    i64_set(gget(s, 1720), __bit_shl(fid_before, 3), 1)
                 }
             }
             let fn_end = gget(s, 112)
@@ -2902,8 +2945,15 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             }
             continue
         }
-        if i64_get(td, 0) != 2 {
-            diag_at(s, "E005", "expected 'fn', 'struct', 'enum', or 'impl' declaration at top level", i64_get(td, 8), i64_get(td, 16))
+        mut is_uns_fn: i64 = 0
+        if i64_get(td, 0) == 69 {
+            is_uns_fn = 1
+            tok_adv(s)
+            skip_nl(s)
+        }
+        let td2 = cur_tok(s)
+        if i64_get(td2, 0) != 2 {
+            diag_at(s, "E005", "expected 'fn', 'struct', 'enum', or 'impl' declaration at top level", i64_get(td2, 8), i64_get(td2, 16))
             return false
         }
         tok_adv(s)
@@ -2940,7 +2990,9 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             gset(s, 1416, gfid + 1)
             continue
         }
-        if parse_fn_after_name(s, mid, is_pub, 0, foff, flen, fln, fcl) < 0 { return false }
+        let fn_id = parse_fn_after_name(s, mid, is_pub, 0, foff, flen, fln, fcl)
+        if fn_id < 0 { return false }
+        if is_uns_fn != 0 { i64_set(gget(s, 1720), __bit_shl(fn_id, 3), 1) }
     }
     let istart = gget(s, 1208)
     if istart + local_icnt > 2048 { diag_err(s, "E013", "module import list exceeded"); return false }

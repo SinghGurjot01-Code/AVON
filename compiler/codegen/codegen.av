@@ -330,7 +330,7 @@ pub fn emit_intr_stubs(s: i64) {
         add_fix(s, b + 41, b + 45, 19, 0)
     }
     mut id: i64 = 1
-    while id <= 33 {
+    while id <= 34 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             mut b: i64 = 0
             if id == 1 {
@@ -426,6 +426,9 @@ pub fn emit_intr_stubs(s: i64) {
             } else if id == 33 {
                 b = ehex(s, "4883EC28FF15000000004883C428C3")
                 add_fix(s, b + 6, b + 10, 55, 0)
+            } else if id == 34 {
+                b = ehex(s, "4885C90F84160000004883EC2831D241B800800000FF15000000004883C428C3")
+                add_fix(s, b + 23, b + 27, 36, 0)
             }
             i64_set(offs, __bit_shl(id, 3), b)
         }

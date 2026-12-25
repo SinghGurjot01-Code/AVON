@@ -3,6 +3,25 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.6.0] — 2026-12-25 (`unsafe` & Raw Pointers, `std.memory` `Arena` & `Rc<T>`, `std.process` & `std.fs::read_dir`)
+
+### Added
+- **`unsafe` Blocks, `unsafe fn` & Raw Pointers (`*const T` / `*mut T`):**
+  - Added `unsafe` keyword, `unsafe { ... }` blocks, `unsafe fn` / `unsafe` impl methods, and raw pointer types `*const T` and `*mut T` (8B Copy types, `*mut T` -> `*const T` coercion).
+  - Enforced compile-time safety boundary **`E110`** (raw pointer dereference, raw pointer write, and `unsafe fn` calls require `unsafe`), plus `E094` rejecting writes through `*const T`.
+  - Added explicit `as` casts between references, raw pointers, and integers (`&T as *const T`, `&mut T as *mut T`, `ptr as ptr`, `ptr as usize`, `0 as *mut T`), pointer equality (`==`/`!=`), `p.is_null()`, `p.add(n)`/`p.sub(n)`, `Box.into_raw() -> *mut T`, and intrinsic `#34` `__mem_free(ptr: i64)` (`VirtualFree` on Windows, `sys_munmap` trampoline on Linux ELF64).
+- **Pure-AVON `std.memory` ([std/memory/memory.av](std/memory/memory.av)):**
+  - `Arena` bump allocator (`Arena::new`, `alloc_bytes`, `alloc_i64`, `alloc_str`, `used`, `capacity`, `remaining`, `reset`, `destroy`).
+  - Generic `Rc<T>` reference-counted smart pointer (`Rc::<T>::new`, `clone`, `strong_count`, `as_ptr`, `get`, `release`).
+- **Pure-AVON `std.process` ([std/process/process.av](std/process/process.av)) & `std.fs::read_dir`:**
+  - `run_command(cmd: str) -> Result<i64, str>` and `exit(code: i32)`.
+  - Added `read_dir(path: str) -> Result<Vec<str>, str>` in [std/filesystem/fs.av](std/filesystem/fs.av).
+- **Examples, VS Code Grammar, CI & Tests:**
+  - Added [examples/basics/unsafe_memory_arena_rc.av](examples/basics/unsafe_memory_arena_rc.av) and wired it into live Windows + Ubuntu CI parity execution ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+  - Added `unsafe` highlighting to [editors/vscode/syntaxes/avon.tmLanguage.json](editors/vscode/syntaxes/avon.tmLanguage.json) and expanded `tools/test/run_tests.py` to **243/243 passed** (`113/113` on `av1`).
+- **Verified `v0.6.0` 3-generation Stage 3 modular self-hosting fixpoint:**
+  - `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,133,568 B`, SHA-256 `3210D9D9AA449DD3264969A730E80DCEBC67F8B24A3C1BD948EE8A772930BB34`
+
 ## [0.5.1] — 2026-12-25 (Public GitHub & npm Launch, Global Windows Installer & `.av` Icons)
 
 ### Added

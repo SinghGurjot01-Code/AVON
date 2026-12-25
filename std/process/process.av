@@ -1,0 +1,14 @@
+// AVON Standard Library — std.process (v0.6.0)
+// Child process execution and explicit process exit.
+
+pub fn run_command(cmd: str) -> Result<i64, str> {
+    let rc = __run_exe(__str_ptr(cmd), __str_len(cmd))
+    if rc < 0 {
+        return Error("failed to execute command")
+    }
+    return Ok(rc)
+}
+
+pub fn exit(code: i32) {
+    __exit(code as i64)
+}

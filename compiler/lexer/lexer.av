@@ -42,6 +42,7 @@ pub fn kw_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "const") { return 65 }
     if str_eq_buf(p, n, "type") { return 66 }
     if str_eq_buf(p, n, "trait") { return 67 }
+    if str_eq_buf(p, n, "unsafe") { return 69 }
     return 1
 }
 
