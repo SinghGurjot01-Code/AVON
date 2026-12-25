@@ -1074,6 +1074,12 @@ fn inner_x(x: i32) -> i32 {
 
     # 16. Stage 1.5 / Stage 2 bootstrap intrinsics smoke test
     def t_intrinsics_smoke():
+        bin_dir = os.path.join(ROOT, "build", "binaries")
+        os.makedirs(bin_dir, exist_ok=True)
+        hello_bin = os.path.join(bin_dir, "hello.exe")
+        if not os.path.isfile(hello_bin):
+            hc = run([AV_EXE, "build", os.path.join(ROOT, "examples", "hello_world", "hello.av"), "-o", hello_bin])
+            assert hc.returncode == 0, hc.stderr
         smoke = os.path.join(ROOT, "tests", "runtime", "intrinsics_smoke.av")
         out_exe = os.path.join(OUT_DIR, "intrinsics_smoke.exe")
         comp = run([AV_EXE, "build", smoke, "-o", out_exe])
