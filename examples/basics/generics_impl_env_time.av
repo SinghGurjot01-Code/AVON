@@ -1,0 +1,50 @@
+// AVON v0.3.0 Example: impl methods, user-defined generics, std.collections, std.env & std.time
+
+import std.io
+import std.env
+import std.time
+import std.collections
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<A, B> Pair<A, B> {
+    pub fn new(a: A, b: B) -> Self {
+        return Self { first: a, second: b }
+    }
+}
+
+fn identity<T>(x: T) -> T {
+    return x
+}
+
+fn main() {
+    // Generic struct + associated constructor + generic fn inference
+    let p = Pair::<str, i32>::new("AVON", 30)
+    println(identity(p.first))
+    print(identity(p.second))
+
+    // Generic Stack<T> from std.collections
+    mut st = Stack::<i32>::new()
+    st.push(100)
+    st.push(200)
+    print(st.peek().unwrap())
+    print(st.pop().unwrap())
+    print(st.len())
+
+    // Idiomatic impl methods on StrMap
+    mut scores = StrMap::new()
+    scores.insert("alice", 95)
+    scores.insert("bob", 88)
+    print(scores.get("alice").unwrap())
+    print(scores.len())
+
+    // std.env & std.time
+    let cwd = current_dir().unwrap()
+    print(cwd.len() > 0)
+    let t0 = now_ms()
+    sleep_ms(10)
+    print(elapsed_ms(t0) >= 0)
+}

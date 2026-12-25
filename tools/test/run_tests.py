@@ -146,7 +146,7 @@ def main() -> int:
 
     # 2. Deterministic rebuild (Stage 1 asm64 repro OR Stage 2 self-host fixpoint)
     def t_repro_av():
-        if os.environ.get("AV_COMPILER"):
+        if IS_V006:
             gen3 = os.path.join(OUT_DIR, "av2_repro_fixpoint.exe")
             r = run([AV_EXE, "build", os.path.join(ROOT, "bootstrap", "stage2", "av2.av"), "-o", gen3])
             assert r.returncode == 0, r.stderr
@@ -164,7 +164,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V020 = "avon 0.2.0" in _ver_out
+    IS_V030 = "avon 0.3.0" in _ver_out
+    IS_V020 = IS_V030 or ("avon 0.2.0" in _ver_out)
     IS_V010 = IS_V020 or ("avon 0.1.0" in _ver_out)
     IS_V009 = IS_V010 or ("avon 0.0.9" in _ver_out)
     IS_V008 = IS_V009 or ("avon 0.0.8" in _ver_out)
@@ -173,7 +174,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V020:
+        if IS_V030:
+            exp_ver = "avon 0.3.0"
+        elif IS_V020:
             exp_ver = "avon 0.2.0"
         elif "avon 0.1.0" in _ver_out:
             exp_ver = "avon 0.1.0"
@@ -1073,7 +1076,7 @@ fn inner_x(x: i32) -> i32 {
         assert res.stdout == expected, f"got {res.stdout!r} want {expected!r}"
         pe = parse_pe32plus(out_exe)
         assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
-        exp_imps = 20
+        exp_imps = 24 if IS_V006 else 20
         assert len(pe["imports"][0][1]) == exp_imps, f"got {len(pe['imports'][0][1])} imports"
         return f"22/22 intrinsics, {exp_imps} kernel32 imports, exit=42"
 
@@ -1093,7 +1096,7 @@ fn inner_x(x: i32) -> i32 {
             assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
             pe = parse_pe32plus(out_exe)
             assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
-            exp_imps = 20
+            exp_imps = 24
             assert len(pe["imports"][0][1]) == exp_imps  # str_concat pulls in VirtualAlloc
             return f"22 lines ok, {pe['size']}B PE32+, {exp_imps} imports (str_concat)"
 
@@ -2166,6 +2169,428 @@ fn main() {{
 
             test("v020/cli_fmt_check_and_idempotency", t_v020_cli_fmt)
             test("v020/cli_new_project_scaffold", t_v020_cli_new)
+
+            # ---- v0.3.0 Phase 1: impl methods & associated functions ----
+            def t_v030_impl_struct_methods():
+                src = os.path.join(OUT_DIR, "v030_impl_struct.av")
+                code = """struct Counter {
+    val: i32,
+    step: i32,
+}
+
+impl Counter {
+    pub fn new(start: i32, step: i32) -> Self {
+        return Self { val: start, step: step }
+    }
+
+    pub fn get(&self) -> i32 {
+        return self.val
+    }
+
+    pub fn inc(&mut self) {
+        self.val = self.val + self.step
+    }
+
+    pub fn add(&mut self, n: i32) -> i32 {
+        self.val = self.val + n
+        return self.val
+    }
+
+    pub fn into_val(self) -> i32 {
+        return self.val
+    }
+}
+
+fn read_via_ref(r: &Counter) -> i32 {
+    return r.get()
+}
+
+fn bump_via_mut(r: &mut Counter) {
+    r.inc()
+}
+
+fn main() {
+    mut c = Counter::new(10, 5)
+    print(c.get())
+    c.inc()
+    print(c.get())
+    print(c.add(7))
+    print(read_via_ref(&c))
+    bump_via_mut(&mut c)
+    print(c.get())
+    // Temporary rvalue &self method call
+    print(Counter::new(99, 1).get())
+    // Consuming self method
+    print(c.into_val())
+}
+"""
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                _, e, _ = compile_and_run(src, "v030_impl_struct")
+                assert e.returncode == 0, e.stderr
+                assert e.stdout == "10\n15\n22\n22\n27\n99\n27\n", repr(e.stdout)
+                return "associated Self, &self, &mut self, auto-deref, temp recv, self ok"
+
+            def t_v030_impl_enum_and_modules():
+                mdir = os.path.join(OUT_DIR, "_v030_impl_mod")
+                os.makedirs(mdir, exist_ok=True)
+                lib_av = os.path.join(mdir, "shape.av")
+                main_av = os.path.join(mdir, "main.av")
+                with open(lib_av, "w", encoding="utf-8") as f:
+                    f.write("""pub enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+}
+
+impl Shape {
+    pub fn square(side: i32) -> Self {
+        return Shape::Rect(side, side)
+    }
+
+    pub fn area(&self) -> i32 {
+        match *self {
+            Shape::Circle(r) => { return 3 * r * r }
+            Shape::Rect(w, h) => { return w * h }
+        }
+    }
+
+    fn secret(&self) -> i32 {
+        return 42
+    }
+}
+""")
+                with open(main_av, "w", encoding="utf-8") as f:
+                    f.write("""import shape
+
+fn main() {
+    let s1 = Shape::square(6)
+    let s2 = Shape::Circle(4)
+    print(s1.area())
+    print(s2.area())
+}
+""")
+                _, e, _ = compile_and_run(main_av, "v030_impl_mod")
+                assert e.returncode == 0, e.stderr
+                assert e.stdout == "36\n48\n", repr(e.stdout)
+                # Private method call across module fails E089
+                bad_av = os.path.join(mdir, "bad.av")
+                with open(bad_av, "w", encoding="utf-8") as f:
+                    f.write("""import shape
+
+fn main() {
+    let s = Shape::square(2)
+    print(s.secret())
+}
+""")
+                r = run([AV_EXE, "check", bad_av])
+                assert r.returncode != 0 and "E089" in r.stderr, r.stderr
+                return "enum impl + cross-module pub/private E089 ok"
+
+            test("v030/impl_struct_methods", t_v030_impl_struct_methods)
+            test("v030/impl_enum_and_modules", t_v030_impl_enum_and_modules)
+
+            v030_impl_negs = [
+                ("impl_mut_on_immut_E090", "struct A { x: i32 }\nimpl A { fn bump(&mut self) { self.x = self.x + 1 } }\nfn main() { let a = A { x: 1 }\na.bump() }\n", "E090", ""),
+                ("impl_mut_on_imm_ref_E090", "struct A { x: i32 }\nimpl A { fn bump(&mut self) { self.x = self.x + 1 } }\nfn f(r: &A) { r.bump() }\nfn main() { let a = A { x: 1 }\nf(&a) }\n", "E090", ""),
+                ("impl_borrow_conflict_E091", "struct A { x: i32 }\nimpl A { fn bump(&mut self) { self.x = self.x + 1 } }\nfn main() { mut a = A { x: 1 }\nlet r = &a\na.bump()\nprint(r.x) }\n", "E091", ""),
+                ("impl_move_out_of_ref_E095", "struct A { x: i32 }\nimpl A { fn take(self) -> i32 { return self.x } }\nfn f(r: &A) -> i32 { return r.take() }\nfn main() { let a = A { x: 1 }\nprint(f(&a)) }\n", "E095", ""),
+                ("impl_void_assoc_as_val_E055", "struct A { x: i32 }\nimpl A { fn noop() {} }\nfn main() { let x = A::noop() }\n", "E055", ""),
+            ]
+            for n, src, code, sub in v030_impl_negs:
+                test(f"v030/err_{n}", make_inline_neg(n, src, code, sub))
+
+            # ---- v0.3.0 Phase 2: User-defined generics & monomorphization ----
+            def t_v030_generic_struct_enum_fn():
+                src = os.path.join(OUT_DIR, "v030_generic_core.av")
+                code = """struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+enum Either<L, R> {
+    Left(L),
+    Right(R),
+}
+
+fn id<T>(x: T) -> T {
+    return x
+}
+
+fn swap<A, B>(a: A, b: B) -> Pair<B, A> {
+    return Pair { first: b, second: a }
+}
+
+fn main() {
+    let p1 = Pair::<i32, str> { first: 7, second: "avon" }
+    let p2: Pair<bool, i64> = Pair { first: true, second: 9999999999 }
+    let nested: Pair<i32, Pair<bool, str>> = Pair { first: 1, second: Pair { first: false, second: "deep" } }
+    print(p1.first)
+    print(p1.second)
+    print(p2.first)
+    print(p2.second)
+    print(nested.second.second)
+
+    let e1 = Either::<i32, str>::Left(42)
+    let e2: Either<i32, str> = Either::Right("ok")
+    match e1 {
+        Either::Left(v) => { print(v) }
+        Either::Right(s) => { print(s) }
+    }
+    match e2 {
+        Either::Left(v) => { print(v) }
+        Either::Right(s) => { print(s) }
+    }
+
+    // Generic function calls: inferred & turbofish
+    print(id(123))
+    print(id::<str>("turbo"))
+    let sw = swap(10, "ten")
+    print(sw.first)
+    print(sw.second)
+}
+"""
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                _, e, _ = compile_and_run(src, "v030_generic_core")
+                assert e.returncode == 0, e.stderr
+                expected = "7\navon\ntrue\n9999999999\ndeep\n42\nok\n123\nturbo\nten\n10\n"
+                assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+                return "Pair<A,B>, nested, Either<L,R>+match, id<T>/swap<A,B> inferred & turbofish ok"
+
+            def t_v030_generic_impl_stack():
+                src = os.path.join(OUT_DIR, "v030_generic_stack.av")
+                code = """struct Stack<T> {
+    items: Vec<T>,
+}
+
+impl<T> Stack<T> {
+    pub fn new() -> Self {
+        let v: Vec<T> = Vec::new()
+        return Self { items: v }
+    }
+
+    pub fn push(&mut self, val: T) {
+        self.items.push(val)
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        return self.items.pop()
+    }
+
+    pub fn len(&self) -> i64 {
+        return self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return self.items.is_empty()
+    }
+}
+
+fn main() {
+    mut si = Stack::<i32>::new()
+    print(si.is_empty())
+    si.push(10)
+    si.push(20)
+    si.push(30)
+    print(si.len())
+    print(si.pop().unwrap())
+    print(si.pop().unwrap())
+    print(si.len())
+
+    mut ss: Stack<str> = Stack::new()
+    ss.push("alpha")
+    ss.push("beta")
+    print(ss.pop().unwrap())
+    print(ss.pop().unwrap())
+    print(ss.is_empty())
+}
+"""
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                _, e, _ = compile_and_run(src, "v030_generic_stack")
+                assert e.returncode == 0, e.stderr
+                assert e.stdout == "true\n3\n30\n20\n1\nbeta\nalpha\ntrue\n", repr(e.stdout)
+                return "impl<T> Stack<T> instantiated for i32 & str + RAII drop ok"
+
+            def t_v030_generic_raii_and_modules():
+                mdir = os.path.join(OUT_DIR, "_v030_gen_mod")
+                os.makedirs(mdir, exist_ok=True)
+                with open(os.path.join(mdir, "wrap.av"), "w", encoding="utf-8") as f:
+                    f.write("""pub struct Wrapper<T> {
+    val: T,
+}
+
+impl<T> Wrapper<T> {
+    pub fn new(v: T) -> Self {
+        return Self { val: v }
+    }
+
+    pub fn into_inner(self) -> T {
+        return self.val
+    }
+}
+""")
+                main_av = os.path.join(mdir, "main.av")
+                with open(main_av, "w", encoding="utf-8") as f:
+                    f.write("""import wrap
+
+fn main() {
+    mut i = 0
+    while i < 200 {
+        let w = Wrapper::<Box<i32>>::new(Box::new(i))
+        let b = w.into_inner()
+        if i == 199 { print(b.get()) }
+        i = i + 1
+    }
+    let w2 = Wrapper::<Box<i32>>::new(Box::new(77))
+    print(w2.val.get())
+}
+""")
+                _, e, _ = compile_and_run(main_av, "v030_gen_raii")
+                assert e.returncode == 0, e.stderr
+                assert e.stdout == "199\n77\n", repr(e.stdout)
+                return "cross-module Wrapper<Box<i32>> + 200x RAII auto-drop ok"
+
+            test("v030/generic_struct_enum_fn", t_v030_generic_struct_enum_fn)
+            test("v030/generic_impl_stack", t_v030_generic_impl_stack)
+            test("v030/generic_raii_and_modules", t_v030_generic_raii_and_modules)
+
+            v030_gen_negs = [
+                ("gen_arity_E076", "struct Box2<A, B> { a: A, b: B }\nfn main() { let x = Box2::<i32> { a: 1, b: 2 } }\n", "E076", ""),
+                ("gen_conflict_infer_E076", 'fn same<T>(a: T, b: T) -> T { return a }\nfn main() { print(same(1, "hi")) }\n', "E076", ""),
+                ("gen_move_box_E080", "struct W<T> { v: T }\nfn take<T>(w: W<T>) -> T { return w.v }\nfn main() { let w = W::<Box<i32>> { v: Box::new(5) }\nlet b = take(w)\nprint(w.v.get()) }\n", "E080", ""),
+            ]
+            for n, src, code, sub in v030_gen_negs:
+                test(f"v030/err_{n}", make_inline_neg(n, src, code, sub))
+
+            # ---- v0.3.0 Phase 3: std.io (read_line/stderr), std.env, std.time, std.collections impl + Stack<T> ----
+            def t_v030_std_io_stdin_stderr():
+                src = os.path.join(OUT_DIR, "v030_std_io.av")
+                code = """import std.io
+
+fn main() {
+    print_str("OUT:")
+    println("ok")
+    eprint("ERR:")
+    eprintln("warn")
+    let l1 = read_line().unwrap()
+    let l2 = read_line().unwrap()
+    let l3 = read_line()
+    println(l1)
+    println(l2)
+    print(l3.is_err())
+}
+"""
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                out_exe = os.path.join(OUT_DIR, "v030_std_io.exe")
+                c = run([AV_EXE, "build", src, "-o", out_exe])
+                assert c.returncode == 0, c.stderr
+                p = subprocess.run(
+                    [out_exe],
+                    input="first line\r\nsecond line\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                assert p.returncode == 0, p.stderr
+                assert p.stdout == "OUT:ok\nfirst line\nsecond line\ntrue\n", repr(p.stdout)
+                assert p.stderr == "ERR:warn\n", repr(p.stderr)
+                return "print_str, eprint/eprintln, read_line (CRLF+LF+EOF) ok"
+
+            def t_v030_std_env_and_time():
+                src = os.path.join(OUT_DIR, "v030_std_env_time.av")
+                code = """import std.env
+import std.time
+
+fn main() {
+    let a = args()
+    print(a.len())
+    print(a[1])
+    print(a[2])
+    let v1 = var("AVON_TEST_VAR_030")
+    print(v1.unwrap())
+    let v2 = var("AVON_DEFINITELY_MISSING_VAR_XYZ")
+    print(v2.is_none())
+    let d = current_dir().unwrap()
+    print(d.len() > 2)
+    let t0 = now_ms()
+    sleep_ms(25)
+    let dt = elapsed_ms(t0)
+    print(dt >= 10)
+}
+"""
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                out_exe = os.path.join(OUT_DIR, "v030_std_env_time.exe")
+                c = run([AV_EXE, "build", src, "-o", out_exe])
+                assert c.returncode == 0, c.stderr
+                env = os.environ.copy()
+                env["AVON_TEST_VAR_030"] = "hello_env_30"
+                p = subprocess.run([out_exe, "arg_one", "arg_two"], capture_output=True, text=True, env=env, timeout=10)
+                assert p.returncode == 0, p.stderr
+                assert p.stdout == "3\narg_one\narg_two\nhello_env_30\ntrue\ntrue\ntrue\n", repr(p.stdout)
+                return "std.env (args/var/current_dir) + std.time (now_ms/sleep_ms/elapsed_ms) ok"
+
+            def t_v030_std_collections_impl_stack():
+                src = os.path.join(OUT_DIR, "v030_std_col.av")
+                code = """import std.collections
+
+fn main() {
+    mut im = IntMap::new()
+    print(im.is_empty())
+    im.insert(10, 100)
+    im.insert(20, 200)
+    print(im.get(10).unwrap())
+    print(im.contains(20))
+    print(im.remove(10).unwrap())
+    print(im.len())
+
+    mut sm = StrMap::new()
+    sm.insert("k1", 7)
+    sm.insert("k2", 9)
+    print(sm.get("k2").unwrap())
+    print(sm.len())
+
+    mut iset = IntSet::new()
+    print(iset.insert(5))
+    print(iset.insert(5))
+    print(iset.contains(5))
+    print(iset.len())
+
+    mut sset = StrSet::new()
+    print(sset.insert("x"))
+    print(sset.contains("x"))
+
+    mut st = Stack::<str>::new()
+    st.push("first")
+    st.push("second")
+    print(st.peek().unwrap())
+    print(st.pop().unwrap())
+    print(st.pop().unwrap())
+    print(st.is_empty())
+}
+"""
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                _, e, _ = compile_and_run(src, "v030_std_col")
+                assert e.returncode == 0, e.stderr
+                expected = "true\n100\ntrue\n100\n1\n9\n2\ntrue\nfalse\ntrue\n1\ntrue\ntrue\nsecond\nsecond\nfirst\ntrue\n"
+                assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+                return "IntMap/StrMap/IntSet/StrSet impl methods + generic Stack<T> ok"
+
+            def t_v030_example_generics_impl_env_time():
+                src = os.path.join(ROOT, "examples", "basics", "generics_impl_env_time.av")
+                _, e, _ = compile_and_run(src, "v030_example")
+                assert e.returncode == 0, e.stderr
+                expected = "AVON\n30\n200\n200\n1\n95\n2\ntrue\ntrue\n"
+                assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+                return "examples/basics/generics_impl_env_time.av ok"
+
+            test("v030/std_io_stdin_and_stderr", t_v030_std_io_stdin_stderr)
+            test("v030/std_env_and_time", t_v030_std_env_and_time)
+            test("v030/std_collections_impl_and_stack", t_v030_std_collections_impl_stack)
+            test("v030/example_generics_impl_env_time", t_v030_example_generics_impl_env_time)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

@@ -134,3 +134,47 @@ av build --release
 av test
 av clean
 ```
+
+---
+
+## 10. `impl` Methods & User-Defined Generics (`v0.3.0`)
+
+Define associated functions and methods on any `struct` or `enum` with `impl`, and parameterize types and functions with `<T, ...>`:
+
+```avon
+import std.io
+import std.env
+import std.time
+import std.collections
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<A, B> Pair<A, B> {
+    pub fn new(a: A, b: B) -> Self {
+        return Self { first: a, second: b }
+    }
+}
+
+fn identity<T>(x: T) -> T {
+    return x
+}
+
+fn main() {
+    let p = Pair::<str, i32>::new("AVON", 30)
+    println(identity(p.first))
+
+    mut st = Stack::<i32>::new()
+    st.push(100)
+    print(st.pop().unwrap())
+
+    let cwd = current_dir().unwrap()
+    let t0 = now_ms()
+    sleep_ms(10)
+    print(elapsed_ms(t0) >= 0)
+}
+```
+
+See [examples/basics/generics_impl_env_time.av](../examples/basics/generics_impl_env_time.av) and [editors/vscode/README.md](../editors/vscode/README.md) for VS Code syntax highlighting and snippets.

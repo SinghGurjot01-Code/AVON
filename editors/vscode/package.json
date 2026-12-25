@@ -1,0 +1,54 @@
+{
+  "name": "avon-lang",
+  "displayName": "AVON Language Support",
+  "description": "Syntax highlighting, bracket matching, and code snippets for the AVON programming language (.av).",
+  "version": "0.3.0",
+  "publisher": "laroft",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SinghGurjot01-Code/AVON"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "keywords": [
+    "avon",
+    "av",
+    "systems",
+    "native",
+    "compiler"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "avon",
+        "aliases": [
+          "AVON",
+          "avon"
+        ],
+        "extensions": [
+          ".av"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "avon",
+        "scopeName": "source.avon",
+        "path": "./syntaxes/avon.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "avon",
+        "path": "./snippets/avon.json"
+      }
+    ]
+  }
+}

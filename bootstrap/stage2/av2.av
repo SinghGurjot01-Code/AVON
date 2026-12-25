@@ -172,7 +172,7 @@ fn state_init() -> i64 {
     gset(s, 56, __mem_alloc(8388608))     // ast 131072 * 64B (8 qwords/node -> super simple!)
     gset(s, 72, __mem_alloc(1048576))     // stmt_list 131072 * 8B
     gset(s, 88, __mem_alloc(65536))       // stmt_tmp 8192 * 8B
-    gset(s, 104, __mem_alloc(131072))     // fn 1024 * 128B (16 qwords)
+    gset(s, 104, __mem_alloc(262144))     // fn 2048 * 128B (16 qwords)
     gset(s, 120, __mem_alloc(524288))     // param 8192 * 64B (8 qwords)
     gset(s, 136, __mem_alloc(1048576))    // call_arg 131072 * 8B
     gset(s, 152, __mem_alloc(16384))      // arg_tmp 2048 * 8B
@@ -189,24 +189,24 @@ fn state_init() -> i64 {
     gset(s, 336, __mem_alloc(524288))     // opt_const_val 65536 * 8B
     gset(s, 344, __mem_alloc(1048576))    // local_meta 65536 * 16B (2 qwords)
     gset(s, 352, __mem_alloc(524288))     // label_offs 65536 * 8B
-    gset(s, 368, __mem_alloc(8192))       // fn_code_offs 1024 * 8B
+    gset(s, 368, __mem_alloc(16384))      // fn_code_offs 2048 * 8B
     gset(s, 376, __mem_alloc(8388608))    // fixup 262144 * 32B (4 qwords)
     gset(s, 392, __mem_alloc(4194304))    // code 4 MiB
     gset(s, 408, __mem_alloc(256))        // tmp_num
     gset(s, 416, __mem_alloc(4194304))    // pe 4 MiB
     gset(s, 432, __mem_alloc(1024))       // in_path
     gset(s, 448, __mem_alloc(1024))       // out_path
-    gset(s, 672, __mem_alloc(256))        // intr_need (32 * 8B)
-    gset(s, 680, __mem_alloc(256))        // intr_offs (32 * 8B)
+    gset(s, 672, __mem_alloc(512))        // intr_need (64 * 8B)
+    gset(s, 680, __mem_alloc(512))        // intr_offs (64 * 8B)
     gset(s, 744, __mem_alloc(512))        // caret buf
     gset(s, 768, __mem_alloc(1024))       // tmp_path
     gset(s, 792, __mem_alloc(131072))     // type_buf (4096 * 32B)
     gset(s, 800, 17)                      // type_count (0..16 primitives)
-    gset(s, 928, __mem_alloc(32768))      // ptr_struct (512 * 64B)
+    gset(s, 928, __mem_alloc(65536))      // ptr_struct (1024 * 64B)
     gset(s, 936, 0)                       // struct_count
     gset(s, 944, __mem_alloc(262144))     // ptr_field (4096 * 64B)
     gset(s, 952, 0)                       // field_count
-    gset(s, 960, __mem_alloc(32768))      // ptr_enum (512 * 64B)
+    gset(s, 960, __mem_alloc(65536))      // ptr_enum (1024 * 64B)
     gset(s, 968, 0)                       // enum_count
     gset(s, 976, __mem_alloc(262144))     // ptr_variant (4096 * 64B)
     gset(s, 984, 0)                       // variant_count
@@ -229,8 +229,8 @@ fn state_init() -> i64 {
     gset(s, 1224, 0)                      // mod_paths_len
     gset(s, 1232, 0)                      // cur_mod_id
     gset(s, 1240, 0)                      // flag_release
-    gset(s, 1248, __mem_alloc(4096))      // ptr_struct_vis (512 * 8B)
-    gset(s, 1256, __mem_alloc(4096))      // ptr_enum_vis (512 * 8B)
+    gset(s, 1248, __mem_alloc(8192))      // ptr_struct_vis (1024 * 8B)
+    gset(s, 1256, __mem_alloc(8192))      // ptr_enum_vis (1024 * 8B)
     gset(s, 1264, __mem_alloc(131072))    // ptr_sym_imm_cnt (16384 * 8B)
     gset(s, 1272, __mem_alloc(131072))    // ptr_sym_mut_line (16384 * 8B)
     gset(s, 1280, __mem_alloc(131072))    // ptr_sym_imm_line (16384 * 8B)
@@ -241,6 +241,25 @@ fn state_init() -> i64 {
     gset(s, 1360, __mem_alloc(65536))     // ptr_drop_ty (8192 * 8B)
     gset(s, 1368, 0)                      // drop_sp
     gset(s, 1376, __mem_alloc(4096))      // ptr_loop_drop_sp (512 * 8B)
+    gset(s, 1384, 0)                      // cur_impl_ty
+    gset(s, 1392, __mem_alloc(16384))     // ptr_gtype (256 * 64B)
+    gset(s, 1400, 0)                      // gtype_count
+    gset(s, 1408, __mem_alloc(16384))     // ptr_gfn (256 * 64B)
+    gset(s, 1416, 0)                      // gfn_count
+    gset(s, 1424, __mem_alloc(16384))     // ptr_gimpl (256 * 64B)
+    gset(s, 1432, 0)                      // gimpl_count
+    gset(s, 1440, __mem_alloc(32768))     // ptr_tparam (2048 * 16B)
+    gset(s, 1448, 0)                      // tparam_count
+    gset(s, 1456, __mem_alloc(65536))     // ptr_targ (8192 * 8B)
+    gset(s, 1464, 0)                      // targ_count
+    gset(s, 1472, __mem_alloc(32768))     // ptr_mtype (1024 * 32B)
+    gset(s, 1480, 0)                      // mtype_count
+    gset(s, 1488, __mem_alloc(32768))     // ptr_mfn (1024 * 32B)
+    gset(s, 1496, 0)                      // mfn_count
+    gset(s, 1504, __mem_alloc(8192))      // ptr_subst (256 * 32B)
+    gset(s, 1512, 0)                      // subst_sp
+    gset(s, 1520, __mem_alloc(8192))      // ptr_struct_gtid (1024 * 8B)
+    gset(s, 1528, __mem_alloc(8192))      // ptr_enum_gtid (1024 * 8B)
     return s
 }
 
@@ -560,6 +579,111 @@ fn bind_at(s: i64, id: i64) -> i64 { return gget(s, 1024) + __bit_shl(id, 5) }
 fn fin_at(s: i64, id: i64) -> i64 { return gget(s, 1040) + __bit_shl(id, 5) }
 
 fn mod_at(s: i64, id: i64) -> i64 { return gget(s, 1184) + __bit_shl(id, 6) }
+fn gtype_at(s: i64, id: i64) -> i64 { return gget(s, 1392) + __bit_shl(id, 6) }
+fn gfn_at(s: i64, id: i64) -> i64 { return gget(s, 1408) + __bit_shl(id, 6) }
+fn gimpl_at(s: i64, id: i64) -> i64 { return gget(s, 1424) + __bit_shl(id, 6) }
+fn tparam_at(s: i64, id: i64) -> i64 { return gget(s, 1440) + __bit_shl(id, 4) }
+fn mtype_at(s: i64, id: i64) -> i64 { return gget(s, 1472) + __bit_shl(id, 5) }
+fn mfn_at(s: i64, id: i64) -> i64 { return gget(s, 1488) + __bit_shl(id, 5) }
+fn subst_at(s: i64, id: i64) -> i64 { return gget(s, 1504) + __bit_shl(id, 5) }
+
+fn subst_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
+    let src = gget(s, 0)
+    mut i = gget(s, 1512)
+    while i > 0 {
+        i = i - 1
+        let sp = subst_at(s, i)
+        if i64_get(sp, 8) == nlen && mem_eq(src + i64_get(sp, 0), src + noff, nlen) {
+            return i64_get(sp, 16)
+        }
+    }
+    return 0
+}
+
+fn ty_intern_generic(s: i64, noff: i64, nlen: i64, tstart: i64, tcnt: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    let src = gget(s, 0)
+    let targs = gget(s, 1456)
+    mut i: i64 = 17
+    while i < cnt {
+        let p = tb + __bit_shl(i, 5)
+        if i64_get(p, 0) == 13 && i64_get(p, 16) == nlen && mem_eq(src + i64_get(p, 8), src + noff, nlen) {
+            let meta = i64_get(p, 24)
+            let es = __bit_and(meta, 4294967295)
+            let ec = __bit_shr(meta, 32)
+            if ec == tcnt {
+                mut same = true
+                mut j: i64 = 0
+                while j < tcnt {
+                    if i64_get(targs, __bit_shl(es + j, 3)) != i64_get(targs, __bit_shl(tstart + j, 3)) {
+                        same = false
+                        break
+                    }
+                    j = j + 1
+                }
+                if same { return i }
+            }
+        }
+        i = i + 1
+    }
+    if cnt >= 4096 { diag_err(s, "E013", "type table capacity exceeded"); return 0 }
+    let p = tb + __bit_shl(cnt, 5)
+    i64_set(p, 0, 13)
+    i64_set(p, 8, noff)
+    i64_set(p, 16, nlen)
+    i64_set(p, 24, __bit_or(tstart, __bit_shl(tcnt, 32)))
+    gset(s, 800, cnt + 1)
+    return cnt
+}
+
+fn gtype_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1400)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = gtype_at(s, i)
+        if i64_get(p, 48) == cm && i64_get(p, 16) == len && mem_eq(src + i64_get(p, 8), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = gtype_at(s, i)
+        if mod_imports(s, cm, i64_get(p, 48)) && i64_get(p, 16) == len && mem_eq(src + i64_get(p, 8), src + off, len) {
+            if i64_get(p, 56) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+fn gfn_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1416)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = gfn_at(s, i)
+        if i64_get(p, 40) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = gfn_at(s, i)
+        if mod_imports(s, cm, i64_get(p, 40)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if i64_get(p, 48) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
 
 fn mod_imports(s: i64, mid: i64, target: i64) -> bool {
     if mid == target { return true }
@@ -890,19 +1014,24 @@ fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__dir_list") { return 26 }
     if str_eq_buf(p, n, "__file_size") { return 27 }
     if str_eq_buf(p, n, "__str_from_parts") { return 28 }
+    if str_eq_buf(p, n, "__stdin_read_line") { return 29 }
+    if str_eq_buf(p, n, "__env_get") { return 30 }
+    if str_eq_buf(p, n, "__cwd_get") { return 31 }
+    if str_eq_buf(p, n, "__time_now_ms") { return 32 }
+    if str_eq_buf(p, n, "__time_sleep_ms") { return 33 }
     return 0
 }
 
 fn intr_argc(id: i64) -> i64 {
-    if id == 14 { return 0 }
-    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 { return 1 }
-    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 { return 2 }
-    if id == 17 || id == 18 || id == 26 { return 4 }
+    if id == 14 || id == 32 { return 0 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 { return 1 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 { return 2 }
+    if id == 17 || id == 18 || id == 26 || id == 30 { return 4 }
     return 3
 }
 
 fn intr_ret_ty(id: i64) -> i64 {
-    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 { return 1 }
+    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 { return 1 }
     if id == 28 { return 14 }
     return 5
 }
@@ -913,7 +1042,7 @@ fn intr_param_ty(id: i64, idx: i64) -> i64 {
 }
 
 fn intr_is_sys(id: i64) -> bool {
-    return id == 1 || (id >= 14 && id <= 27)
+    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 33)
 }
 
 fn intr_is_arg(id: i64) -> bool {
@@ -1104,6 +1233,7 @@ fn kw_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "match") { return 58 }
     if str_eq_buf(p, n, "import") { return 62 }
     if str_eq_buf(p, n, "pub") { return 63 }
+    if str_eq_buf(p, n, "impl") { return 64 }
     return 1
 }
 
@@ -1679,6 +1809,15 @@ fn parse_type_tok(s: i64) -> i64 {
     }
     let tlen = i64_get(t, 24)
     let toff = i64_get(t, 32)
+    if str_eq_buf(gget(s, 0) + toff, tlen, "Self") && gget(s, 1384) != 0 {
+        tok_adv(s)
+        return gget(s, 1384)
+    }
+    let sty = subst_lookup(s, toff, tlen)
+    if sty != 0 {
+        tok_adv(s)
+        return sty
+    }
     let ty = ty_lookup(gget(s, 0) + toff, tlen)
     tok_adv(s)
     if ty != 0 { return ty }
@@ -1723,6 +1862,29 @@ fn parse_type_tok(s: i64) -> i64 {
             if !consume_gt(s) { return 0 }
             return ty_intern_result(s, ok_t, err_t)
         }
+        // User-defined generic type: Name<T0, T1, ...>
+        tok_adv(s)
+        let tmp_ta = __mem_alloc(128)
+        mut tcnt: i64 = 0
+        loop {
+            let aty = parse_type_tok(s)
+            if aty == 0 { return 0 }
+            if tcnt >= 16 { diag_err(s, "E013", "too many generic type arguments"); return 0 }
+            i64_set(tmp_ta, __bit_shl(tcnt, 3), aty)
+            tcnt = tcnt + 1
+            if cur_kind(s) == 43 { tok_adv(s) }
+            else { break }
+        }
+        if !consume_gt(s) { return 0 }
+        let tstart = gget(s, 1464)
+        if tstart + tcnt > 8192 { diag_err(s, "E013", "generic type argument table exceeded"); return 0 }
+        mut ti: i64 = 0
+        while ti < tcnt {
+            i64_set(gget(s, 1456), __bit_shl(tstart + ti, 3), i64_get(tmp_ta, __bit_shl(ti, 3)))
+            ti = ti + 1
+        }
+        gset(s, 1464, tstart + tcnt)
+        return ty_intern_generic(s, toff, tlen, tstart, tcnt)
     }
     return ty_intern_named(s, toff, tlen)
 }
@@ -2343,6 +2505,92 @@ fn parse_primary(s: i64) -> i64 {
         tok_adv(s)
         if cur_kind(s) == 59 {
             tok_adv(s)
+            if cur_kind(s) == 25 {
+                // Turbofish: ident::<T0, T1, ...>(...) | Name::<T> { ... } | Name::<T>::member(...)
+                tok_adv(s)
+                let tmp_ta = __mem_alloc(128)
+                mut tcnt: i64 = 0
+                loop {
+                    let aty = parse_type_tok(s)
+                    if aty == 0 { return -1 }
+                    if tcnt >= 16 { diag_err(s, "E013", "too many generic type arguments"); return -1 }
+                    i64_set(tmp_ta, __bit_shl(tcnt, 3), aty)
+                    tcnt = tcnt + 1
+                    if cur_kind(s) == 43 { tok_adv(s) }
+                    else { break }
+                }
+                if !consume_gt(s) { return -1 }
+                let tstart = gget(s, 1464)
+                if tstart + tcnt > 8192 { diag_err(s, "E013", "generic type argument table exceeded"); return -1 }
+                mut ti: i64 = 0
+                while ti < tcnt {
+                    i64_set(gget(s, 1456), __bit_shl(tstart + ti, 3), i64_get(tmp_ta, __bit_shl(ti, 3)))
+                    ti = ti + 1
+                }
+                gset(s, 1464, tstart + tcnt)
+                if cur_kind(s) == 4 {
+                    let saved_al = gget(s, 1056)
+                    gset(s, 1056, 1)
+                    tok_adv(s)
+                    let ce = parse_call_rest(s, nlen, noff, ln, cl)
+                    gset(s, 1056, saved_al)
+                    if ce < 0 { return -1 }
+                    let astart = i64_get(ast_at(s, ce), 40)
+                    let argc = i64_get(ast_at(s, ce), 48)
+                    let idx = ast_alloc(s, 49, ln, cl)
+                    if idx < 0 { return -1 }
+                    let p = ast_at(s, idx)
+                    i64_set(p, 24, nlen)
+                    i64_set(p, 32, noff)
+                    i64_set(p, 40, __bit_or(astart, __bit_shl(argc, 32)))
+                    i64_set(p, 48, __bit_or(tstart, __bit_shl(tcnt, 32)))
+                    i64_set(p, 56, 0)
+                    return idx
+                }
+                let gtid = ty_intern_generic(s, noff, nlen, tstart, tcnt)
+                if cur_kind(s) == 6 && gget(s, 1056) != 0 {
+                    let sl_idx = parse_struct_lit(s, nlen, noff, ln, cl)
+                    if sl_idx >= 0 { i64_set(ast_at(s, sl_idx), 24, gtid) }
+                    return sl_idx
+                }
+                if cur_kind(s) == 59 {
+                    tok_adv(s)
+                    let vt2 = cur_tok(s)
+                    if i64_get(vt2, 0) != 1 {
+                        diag_at(s, "E006", "expected variant or method name after '::'", i64_get(vt2, 8), i64_get(vt2, 16))
+                        return -1
+                    }
+                    let vlen2 = i64_get(vt2, 24)
+                    let voff2 = i64_get(vt2, 32)
+                    tok_adv(s)
+                    mut astart2: i64 = 0
+                    mut argc2: i64 = 0
+                    mut has_p2: i64 = 0
+                    if cur_kind(s) == 4 {
+                        has_p2 = 1
+                        let saved_al = gget(s, 1056)
+                        gset(s, 1056, 1)
+                        tok_adv(s)
+                        let ce = parse_call_rest(s, vlen2, voff2, ln, cl)
+                        gset(s, 1056, saved_al)
+                        if ce < 0 { return -1 }
+                        astart2 = i64_get(ast_at(s, ce), 40)
+                        argc2 = i64_get(ast_at(s, ce), 48)
+                    }
+                    let idx = ast_alloc(s, 32, ln, cl)
+                    if idx < 0 { return -1 }
+                    let p = ast_at(s, idx)
+                    i64_set(p, 24, gtid)
+                    i64_set(p, 32, voff2)
+                    i64_set(p, 40, vlen2)
+                    i64_set(p, 48, __bit_or(astart2, __bit_shl(argc2, 32)))
+                    i64_set(p, 56, has_p2)
+                    return idx
+                }
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected '(', '{', or '::' after generic type arguments", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
             let vt = cur_tok(s)
             if i64_get(vt, 0) != 1 {
                 diag_at(s, "E006", "expected variant name after '::'", i64_get(vt, 8), i64_get(vt, 16))
@@ -2398,7 +2646,9 @@ fn parse_primary(s: i64) -> i64 {
             }
             mut astart: i64 = 0
             mut argc: i64 = 0
+            mut has_parens: i64 = 0
             if cur_kind(s) == 4 {
+                has_parens = 1
                 let saved_al = gget(s, 1056)
                 gset(s, 1056, 1)
                 tok_adv(s)
@@ -2411,15 +2661,23 @@ fn parse_primary(s: i64) -> i64 {
             let idx = ast_alloc(s, 32, ln, cl)
             if idx < 0 { return -1 }
             let p = ast_at(s, idx)
-            i64_set(p, 24, ty_intern_named(s, noff, nlen))
+            mut base_ty_id = ty_intern_named(s, noff, nlen)
+            if str_eq_buf(gget(s, 0) + noff, nlen, "Self") && gget(s, 1384) != 0 {
+                base_ty_id = gget(s, 1384)
+            }
+            i64_set(p, 24, base_ty_id)
             i64_set(p, 32, voff)
             i64_set(p, 40, vlen)
             i64_set(p, 48, __bit_or(astart, __bit_shl(argc, 32)))
-            i64_set(p, 56, 0)
+            i64_set(p, 56, has_parens)
             return idx
         }
         if cur_kind(s) == 6 && gget(s, 1056) != 0 {
-            return parse_struct_lit(s, nlen, noff, ln, cl)
+            let sl_idx = parse_struct_lit(s, nlen, noff, ln, cl)
+            if sl_idx >= 0 && str_eq_buf(gget(s, 0) + noff, nlen, "Self") && gget(s, 1384) != 0 {
+                i64_set(ast_at(s, sl_idx), 24, gget(s, 1384))
+            }
+            return sl_idx
         }
         if cur_kind(s) == 4 {
             let saved_al = gget(s, 1056)
@@ -2946,6 +3204,22 @@ fn parse_block(s: i64) -> i64 {
                     diag_at(s, "E006", "expected '=' in field/index assignment", nln, ncl)
                     return -1
                 }
+            } else if k2 == 59 {
+                gset(s, 752, gget(s, 752) - 1)
+                let base_ex = parse_primary(s)
+                if base_ex < 0 { return -1 }
+                let full_ex = parse_postfix_ops(s, base_ex)
+                if full_ex < 0 { return -1 }
+                let fk = i64_get(ast_at(s, full_ex), 0)
+                if fk != 32 && fk != 28 && fk != 49 {
+                    diag_at(s, "E007", "expected call statement", nln, ncl)
+                    return -1
+                }
+                let idx = ast_alloc(s, 23, nln, ncl)
+                if idx < 0 { return -1 }
+                i64_set(ast_at(s, idx), 24, full_ex)
+                if !push_stmt_tmp(s, idx) { return -1 }
+                if !need_stmt_sep(s) { return -1 }
             } else if k2 == 4 {
                 tok_adv(s)
                 if str_eq_buf(gget(s, 0) + noff, nlen, "print") {
@@ -3299,6 +3573,357 @@ fn resolve_std_mod(sub_ptr: i64, sub_len: i64, out_buf: i64) -> i64 {
     return 4 + sub_len
 }
 
+fn parse_fn_after_name(s: i64, mid: i64, is_pub: i64, impl_ty: i64, foff: i64, flen: i64, fln: i64, fcl: i64) -> i64 {
+    if cur_kind(s) != 4 {
+        let t2 = cur_tok(s)
+        diag_at(s, "E006", "expected '('", i64_get(t2, 8), i64_get(t2, 16))
+        return -1
+    }
+    tok_adv(s)
+    let pstart = gget(s, 128)
+    mut pcnt: i64 = 0
+    mut self_mode: i64 = 0
+    skip_nl(s)
+    if cur_kind(s) != 5 {
+        loop {
+            skip_nl(s)
+            let pt = cur_tok(s)
+            let pk = i64_get(pt, 0)
+            mut pln = i64_get(pt, 8)
+            mut pcl = i64_get(pt, 16)
+            mut plen: i64 = 0
+            mut poff: i64 = 0
+            mut pty: i64 = 0
+            if impl_ty != 0 && pcnt == 0 && pk == 50 {
+                tok_adv(s)
+                mut rk: i64 = 10
+                self_mode = 2
+                if cur_kind(s) == 11 {
+                    rk = 11
+                    self_mode = 3
+                    tok_adv(s)
+                }
+                let st = cur_tok(s)
+                if i64_get(st, 0) != 1 || !str_eq_buf(gget(s, 0) + i64_get(st, 32), i64_get(st, 24), "self") {
+                    diag_at(s, "E006", "expected 'self' after '&' in method parameter", i64_get(st, 8), i64_get(st, 16))
+                    return -1
+                }
+                plen = i64_get(st, 24)
+                poff = i64_get(st, 32)
+                tok_adv(s)
+                pty = ty_intern(s, rk, impl_ty, 0)
+            } else if impl_ty != 0 && pcnt == 0 && pk == 1 && str_eq_buf(gget(s, 0) + i64_get(pt, 32), i64_get(pt, 24), "self") {
+                plen = i64_get(pt, 24)
+                poff = i64_get(pt, 32)
+                tok_adv(s)
+                if cur_kind(s) == 16 {
+                    tok_adv(s)
+                    pty = parse_type_tok(s)
+                    if pty == 0 { return -1 }
+                } else {
+                    pty = impl_ty
+                }
+                self_mode = 1
+            } else {
+                if pk != 1 {
+                    diag_at(s, "E006", "expected parameter name", pln, pcl)
+                    return -1
+                }
+                plen = i64_get(pt, 24)
+                poff = i64_get(pt, 32)
+                tok_adv(s)
+                if cur_kind(s) != 16 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected ':' before parameter type", i64_get(t2, 8), i64_get(t2, 16))
+                    return -1
+                }
+                tok_adv(s)
+                pty = parse_type_tok(s)
+                if pty == 0 { return -1 }
+            }
+            let pidx = gget(s, 128)
+            if pidx >= 8192 {
+                diag_err(s, "E013", "parameter buffer capacity exceeded")
+                return -1
+            }
+            let pp = gget(s, 120) + __bit_shl(pidx, 6)
+            i64_set(pp, 0, poff)
+            i64_set(pp, 8, plen)
+            i64_set(pp, 16, pty)
+            i64_set(pp, 24, pln)
+            i64_set(pp, 32, pcl)
+            i64_set(pp, 40, 0)
+            gset(s, 128, pidx + 1)
+            pcnt = pcnt + 1
+            skip_nl(s)
+            if cur_kind(s) == 43 { tok_adv(s) }
+            else if cur_kind(s) == 5 { break }
+            else {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected ')'", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+        }
+    }
+    tok_adv(s)
+    mut ret_ty: i64 = 1
+    if cur_kind(s) == 44 {
+        tok_adv(s)
+        ret_ty = parse_type_tok(s)
+        if ret_ty == 0 { return -1 }
+    }
+    skip_nl(s)
+    let body = parse_block(s)
+    if body < 0 { return -1 }
+    let fid = gget(s, 112)
+    if fid >= 2048 {
+        diag_err(s, "E013", "function table capacity exceeded")
+        return -1
+    }
+    let aidx = ast_alloc(s, 1, fln, fcl)
+    if aidx < 0 { return -1 }
+    let ap = ast_at(s, aidx)
+    i64_set(ap, 24, flen)
+    i64_set(ap, 32, foff)
+    i64_set(ap, 40, fid)
+    i64_set(ap, 48, body)
+    let fp = gget(s, 104) + __bit_shl(fid, 7)
+    i64_set(fp, 0, foff)
+    i64_set(fp, 8, flen)
+    i64_set(fp, 16, pstart)
+    i64_set(fp, 24, pcnt)
+    i64_set(fp, 32, ret_ty)
+    i64_set(fp, 40, aidx)
+    i64_set(fp, 48, body)
+    i64_set(fp, 56, fln)
+    i64_set(fp, 64, fcl)
+    i64_set(fp, 72, 0)
+    i64_set(fp, 80, 0)
+    i64_set(fp, 88, 0)
+    i64_set(fp, 96, mid)
+    i64_set(fp, 104, is_pub)
+    i64_set(fp, 112, impl_ty)
+    i64_set(fp, 120, self_mode)
+    gset(s, 112, fid + 1)
+    return fid
+}
+
+fn parse_fn_decl(s: i64, mid: i64, is_pub: i64, impl_ty: i64) -> bool {
+    let nt = cur_tok(s)
+    if i64_get(nt, 0) != 1 {
+        diag_at(s, "E006", "expected function name identifier", i64_get(nt, 8), i64_get(nt, 16))
+        return false
+    }
+    let fln = i64_get(nt, 8)
+    let fcl = i64_get(nt, 16)
+    let flen = i64_get(nt, 24)
+    let foff = i64_get(nt, 32)
+    tok_adv(s)
+    return parse_fn_after_name(s, mid, is_pub, impl_ty, foff, flen, fln, fcl) >= 0
+}
+
+fn skip_balanced_braces(s: i64) -> bool {
+    if cur_kind(s) != 6 {
+        let t = cur_tok(s)
+        diag_at(s, "E006", "expected '{'", i64_get(t, 8), i64_get(t, 16))
+        return false
+    }
+    mut depth: i64 = 0
+    loop {
+        let k = cur_kind(s)
+        if k == 0 {
+            let t = cur_tok(s)
+            diag_at(s, "E006", "expected '}' to close generic declaration", i64_get(t, 8), i64_get(t, 16))
+            return false
+        }
+        tok_adv(s)
+        if k == 6 { depth = depth + 1 }
+        else if k == 7 {
+            depth = depth - 1
+            if depth == 0 { return true }
+        }
+    }
+    return true
+}
+
+fn parse_tparam_list(s: i64, out_cnt_p: i64) -> i64 {
+    tok_adv(s) // consume '<'
+    let start = gget(s, 1448)
+    mut cnt: i64 = 0
+    loop {
+        let t = cur_tok(s)
+        if i64_get(t, 0) != 1 {
+            diag_at(s, "E006", "expected type parameter name in '<...>'", i64_get(t, 8), i64_get(t, 16))
+            return -1
+        }
+        let pid = gget(s, 1448)
+        if pid >= 2048 { diag_err(s, "E013", "type parameter table exceeded"); return -1 }
+        let pp = tparam_at(s, pid)
+        i64_set(pp, 0, i64_get(t, 32))
+        i64_set(pp, 8, i64_get(t, 24))
+        gset(s, 1448, pid + 1)
+        cnt = cnt + 1
+        tok_adv(s)
+        if cur_kind(s) == 43 { tok_adv(s) }
+        else { break }
+    }
+    if !consume_gt(s) { return -1 }
+    i64_set(out_cnt_p, 0, cnt)
+    return start
+}
+
+fn parse_struct_body(s: i64, soff: i64, slen: i64, sln: i64, scl: i64, mid: i64, is_pub: i64, pre_sid: i64) -> i64 {
+    if cur_kind(s) != 6 {
+        let t2 = cur_tok(s)
+        diag_at(s, "E006", "expected '{' in struct declaration", i64_get(t2, 8), i64_get(t2, 16))
+        return -1
+    }
+    tok_adv(s)
+    let fstart = gget(s, 952)
+    mut fcnt: i64 = 0
+    loop {
+        while cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
+        if cur_kind(s) == 7 { break }
+        let ft = cur_tok(s)
+        if i64_get(ft, 0) != 1 {
+            diag_at(s, "E006", "expected field name in struct declaration", i64_get(ft, 8), i64_get(ft, 16))
+            return -1
+        }
+        let fln = i64_get(ft, 8)
+        let fcl = i64_get(ft, 16)
+        let flen = i64_get(ft, 24)
+        let foff = i64_get(ft, 32)
+        tok_adv(s)
+        if cur_kind(s) != 16 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E006", "expected ':' after struct field name", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        let fty = parse_type_tok(s)
+        if fty == 0 { return -1 }
+        let fid = gget(s, 952)
+        if fid >= 4096 { diag_err(s, "E013", "struct field table exceeded"); return -1 }
+        let fp = field_at(s, fid)
+        i64_set(fp, 0, foff)
+        i64_set(fp, 8, flen)
+        i64_set(fp, 16, fty)
+        i64_set(fp, 24, 0)
+        i64_set(fp, 32, fln)
+        i64_set(fp, 40, fcl)
+        gset(s, 952, fid + 1)
+        fcnt = fcnt + 1
+        skip_nl(s)
+        if cur_kind(s) == 43 { tok_adv(s) }
+        else if cur_kind(s) == 7 { break }
+    }
+    tok_adv(s)
+    mut sid = pre_sid
+    if sid < 0 {
+        sid = gget(s, 936)
+        if sid >= 1024 { diag_err(s, "E013", "struct table exceeded"); return -1 }
+        gset(s, 936, sid + 1)
+    }
+    let sp = struct_at(s, sid)
+    i64_set(sp, 0, soff)
+    i64_set(sp, 8, slen)
+    i64_set(sp, 16, fstart)
+    i64_set(sp, 24, fcnt)
+    if pre_sid < 0 { i64_set(sp, 32, 0) }
+    i64_set(sp, 40, 0)
+    i64_set(sp, 48, sln)
+    i64_set(sp, 56, scl)
+    i64_set(gget(s, 1248), __bit_shl(sid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
+    return sid
+}
+
+fn parse_enum_body(s: i64, eoff: i64, elen: i64, eln: i64, ecl: i64, mid: i64, is_pub: i64, pre_eid: i64) -> i64 {
+    if cur_kind(s) != 6 {
+        let t2 = cur_tok(s)
+        diag_at(s, "E006", "expected '{' in enum declaration", i64_get(t2, 8), i64_get(t2, 16))
+        return -1
+    }
+    tok_adv(s)
+    let vstart = gget(s, 984)
+    mut vcnt: i64 = 0
+    loop {
+        while cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
+        if cur_kind(s) == 7 { break }
+        let vt = cur_tok(s)
+        if i64_get(vt, 0) != 1 {
+            diag_at(s, "E006", "expected variant name in enum declaration", i64_get(vt, 8), i64_get(vt, 16))
+            return -1
+        }
+        let vln = i64_get(vt, 8)
+        let vcl = i64_get(vt, 16)
+        let vlen = i64_get(vt, 24)
+        let voff = i64_get(vt, 32)
+        tok_adv(s)
+        let pstart = gget(s, 1000)
+        mut pcnt: i64 = 0
+        if cur_kind(s) == 4 {
+            tok_adv(s)
+            skip_nl(s)
+            if cur_kind(s) != 5 {
+                loop {
+                    skip_nl(s)
+                    let pty = parse_type_tok(s)
+                    if pty == 0 { return -1 }
+                    let pid = gget(s, 1000)
+                    if pid >= 8192 { diag_err(s, "E013", "enum payload table exceeded"); return -1 }
+                    let pp = pay_at(s, pid)
+                    i64_set(pp, 0, pty)
+                    i64_set(pp, 8, 0)
+                    gset(s, 1000, pid + 1)
+                    pcnt = pcnt + 1
+                    skip_nl(s)
+                    if cur_kind(s) == 43 { tok_adv(s) }
+                    else if cur_kind(s) == 5 { break }
+                    else {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E006", "expected ',' or ')' in enum variant", i64_get(t2, 8), i64_get(t2, 16))
+                        return -1
+                    }
+                }
+            }
+            tok_adv(s)
+        }
+        let vid = gget(s, 984)
+        if vid >= 4096 { diag_err(s, "E013", "enum variant table exceeded"); return -1 }
+        let vp = variant_at(s, vid)
+        i64_set(vp, 0, voff)
+        i64_set(vp, 8, vlen)
+        i64_set(vp, 16, pstart)
+        i64_set(vp, 24, pcnt)
+        i64_set(vp, 32, vcnt)
+        i64_set(vp, 40, vln)
+        i64_set(vp, 48, vcl)
+        gset(s, 984, vid + 1)
+        vcnt = vcnt + 1
+        skip_nl(s)
+        if cur_kind(s) == 43 { tok_adv(s) }
+        else if cur_kind(s) == 7 { break }
+    }
+    tok_adv(s)
+    mut eid = pre_eid
+    if eid < 0 {
+        eid = gget(s, 968)
+        if eid >= 1024 { diag_err(s, "E013", "enum table exceeded"); return -1 }
+        gset(s, 968, eid + 1)
+    }
+    let ep = enum_at(s, eid)
+    i64_set(ep, 0, eoff)
+    i64_set(ep, 8, elen)
+    i64_set(ep, 16, vstart)
+    i64_set(ep, 24, vcnt)
+    if pre_eid < 0 { i64_set(ep, 32, 0) }
+    i64_set(ep, 40, 0)
+    i64_set(ep, 48, eln)
+    i64_set(ep, 56, ecl)
+    i64_set(gget(s, 1256), __bit_shl(eid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
+    return eid
+}
+
 fn parse_module_decls(s: i64, mid: i64) -> bool {
     let local_imps = __mem_alloc(512)
     mut local_icnt: i64 = 0
@@ -3359,6 +3984,12 @@ fn parse_module_decls(s: i64, mid: i64) -> bool {
                 } else if str_eq_buf(src + s1_off, s1_len, "collections") {
                     let sub = "collections\\collections.av"
                     __mem_copy(sbuf, __str_ptr(sub), 26); slen = 26
+                } else if str_eq_buf(src + s1_off, s1_len, "env") {
+                    let sub = "env\\env.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+                } else if str_eq_buf(src + s1_off, s1_len, "time") {
+                    let sub = "time\\time.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
                 } else {
                     __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
                     u8_set(sbuf, slen, 92); slen = slen + 1
@@ -3399,7 +4030,7 @@ fn parse_module_decls(s: i64, mid: i64) -> bool {
         }
         let td = cur_tok(s)
         if i64_get(td, 0) == 56 {
-            // struct Name { field: Type, ... }
+            // struct Name [<T, ...>] { field: Type, ... }
             tok_adv(s)
             let nt = cur_tok(s)
             if i64_get(nt, 0) != 1 {
@@ -3411,69 +4042,34 @@ fn parse_module_decls(s: i64, mid: i64) -> bool {
             let slen = i64_get(nt, 24)
             let soff = i64_get(nt, 32)
             tok_adv(s)
-            skip_nl(s)
-            if cur_kind(s) != 6 {
-                let t2 = cur_tok(s)
-                diag_at(s, "E006", "expected '{' in struct declaration", i64_get(t2, 8), i64_get(t2, 16))
-                return false
-            }
-            tok_adv(s)
-            let fstart = gget(s, 952)
-            mut fcnt: i64 = 0
-            loop {
-                while cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
-                if cur_kind(s) == 7 { break }
-                let ft = cur_tok(s)
-                if i64_get(ft, 0) != 1 {
-                    diag_at(s, "E006", "expected field name in struct declaration", i64_get(ft, 8), i64_get(ft, 16))
-                    return false
-                }
-                let fln = i64_get(ft, 8)
-                let fcl = i64_get(ft, 16)
-                let flen = i64_get(ft, 24)
-                let foff = i64_get(ft, 32)
-                tok_adv(s)
-                if cur_kind(s) != 16 {
-                    let t2 = cur_tok(s)
-                    diag_at(s, "E006", "expected ':' after struct field name", i64_get(t2, 8), i64_get(t2, 16))
-                    return false
-                }
-                tok_adv(s)
-                let fty = parse_type_tok(s)
-                if fty == 0 { return false }
-                let fid = gget(s, 952)
-                if fid >= 4096 { diag_err(s, "E013", "struct field table exceeded"); return false }
-                let fp = field_at(s, fid)
-                i64_set(fp, 0, foff)
-                i64_set(fp, 8, flen)
-                i64_set(fp, 16, fty)
-                i64_set(fp, 24, 0)
-                i64_set(fp, 32, fln)
-                i64_set(fp, 40, fcl)
-                gset(s, 952, fid + 1)
-                fcnt = fcnt + 1
+            if cur_kind(s) == 25 {
+                let cnt_p = __mem_alloc(8)
+                let tps = parse_tparam_list(s, cnt_p)
+                if tps < 0 { return false }
+                let tpc = i64_get(cnt_p, 0)
                 skip_nl(s)
-                if cur_kind(s) == 43 { tok_adv(s) }
-                else if cur_kind(s) == 7 { break }
+                let tpos = gget(s, 752)
+                if !skip_balanced_braces(s) { return false }
+                let gtid = gget(s, 1400)
+                if gtid >= 256 { diag_err(s, "E013", "generic type table exceeded"); return false }
+                let gp = gtype_at(s, gtid)
+                i64_set(gp, 0, 1)
+                i64_set(gp, 8, soff)
+                i64_set(gp, 16, slen)
+                i64_set(gp, 24, tps)
+                i64_set(gp, 32, tpc)
+                i64_set(gp, 40, tpos)
+                i64_set(gp, 48, mid)
+                i64_set(gp, 56, is_pub)
+                gset(s, 1400, gtid + 1)
+                continue
             }
-            tok_adv(s)
-            let sid = gget(s, 936)
-            if sid >= 512 { diag_err(s, "E013", "struct table exceeded"); return false }
-            let sp = struct_at(s, sid)
-            i64_set(sp, 0, soff)
-            i64_set(sp, 8, slen)
-            i64_set(sp, 16, fstart)
-            i64_set(sp, 24, fcnt)
-            i64_set(sp, 32, 0)
-            i64_set(sp, 40, 0)
-            i64_set(sp, 48, sln)
-            i64_set(sp, 56, scl)
-            i64_set(gget(s, 1248), __bit_shl(sid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
-            gset(s, 936, sid + 1)
+            skip_nl(s)
+            if parse_struct_body(s, soff, slen, sln, scl, mid, is_pub, -1) < 0 { return false }
             continue
         }
         if i64_get(td, 0) == 57 {
-            // enum Name { Unit, Tuple(T0, T1), ... }
+            // enum Name [<T, ...>] { Unit, Tuple(T0, T1), ... }
             tok_adv(s)
             let nt = cur_tok(s)
             if i64_get(nt, 0) != 1 {
@@ -3485,196 +4081,148 @@ fn parse_module_decls(s: i64, mid: i64) -> bool {
             let elen = i64_get(nt, 24)
             let eoff = i64_get(nt, 32)
             tok_adv(s)
+            if cur_kind(s) == 25 {
+                let cnt_p = __mem_alloc(8)
+                let tps = parse_tparam_list(s, cnt_p)
+                if tps < 0 { return false }
+                let tpc = i64_get(cnt_p, 0)
+                skip_nl(s)
+                let tpos = gget(s, 752)
+                if !skip_balanced_braces(s) { return false }
+                let gtid = gget(s, 1400)
+                if gtid >= 256 { diag_err(s, "E013", "generic type table exceeded"); return false }
+                let gp = gtype_at(s, gtid)
+                i64_set(gp, 0, 2)
+                i64_set(gp, 8, eoff)
+                i64_set(gp, 16, elen)
+                i64_set(gp, 24, tps)
+                i64_set(gp, 32, tpc)
+                i64_set(gp, 40, tpos)
+                i64_set(gp, 48, mid)
+                i64_set(gp, 56, is_pub)
+                gset(s, 1400, gtid + 1)
+                continue
+            }
+            skip_nl(s)
+            if parse_enum_body(s, eoff, elen, eln, ecl, mid, is_pub, -1) < 0 { return false }
+            continue
+        }
+        if i64_get(td, 0) == 64 {
+            // impl [<T, ...>] Type[<T, ...>] { [pub] fn ... }
+            tok_adv(s)
+            if cur_kind(s) == 25 {
+                let cnt_p = __mem_alloc(8)
+                let tps = parse_tparam_list(s, cnt_p)
+                if tps < 0 { return false }
+                let tpc = i64_get(cnt_p, 0)
+                let nt = cur_tok(s)
+                if i64_get(nt, 0) != 1 {
+                    diag_at(s, "E006", "expected type name in generic impl block", i64_get(nt, 8), i64_get(nt, 16))
+                    return false
+                }
+                let tlen = i64_get(nt, 24)
+                let toff = i64_get(nt, 32)
+                tok_adv(s)
+                if cur_kind(s) == 25 {
+                    let dummy_c = __mem_alloc(8)
+                    if parse_tparam_list(s, dummy_c) < 0 { return false }
+                }
+                skip_nl(s)
+                let tpos = gget(s, 752)
+                if !skip_balanced_braces(s) { return false }
+                let giid = gget(s, 1432)
+                if giid >= 256 { diag_err(s, "E013", "generic impl table exceeded"); return false }
+                let gp = gimpl_at(s, giid)
+                i64_set(gp, 0, toff)
+                i64_set(gp, 8, tlen)
+                i64_set(gp, 16, tps)
+                i64_set(gp, 24, tpc)
+                i64_set(gp, 32, tpos)
+                i64_set(gp, 40, mid)
+                gset(s, 1432, giid + 1)
+                continue
+            }
+            let owner_ty = parse_type_tok(s)
+            if owner_ty == 0 { return false }
             skip_nl(s)
             if cur_kind(s) != 6 {
                 let t2 = cur_tok(s)
-                diag_at(s, "E006", "expected '{' in enum declaration", i64_get(t2, 8), i64_get(t2, 16))
+                diag_at(s, "E006", "expected '{' in impl block", i64_get(t2, 8), i64_get(t2, 16))
                 return false
             }
             tok_adv(s)
-            let vstart = gget(s, 984)
-            mut vcnt: i64 = 0
+            let saved_impl = gget(s, 1384)
+            gset(s, 1384, owner_ty)
             loop {
-                while cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
-                if cur_kind(s) == 7 { break }
-                let vt = cur_tok(s)
-                if i64_get(vt, 0) != 1 {
-                    diag_at(s, "E006", "expected variant name in enum declaration", i64_get(vt, 8), i64_get(vt, 16))
+                skip_nl(s)
+                let mt = cur_tok(s)
+                let mk = i64_get(mt, 0)
+                if mk == 7 { tok_adv(s); break }
+                if mk == 0 {
+                    gset(s, 1384, saved_impl)
+                    diag_at(s, "E006", "expected '}' to close impl block", i64_get(mt, 8), i64_get(mt, 16))
                     return false
                 }
-                let vln = i64_get(vt, 8)
-                let vcl = i64_get(vt, 16)
-                let vlen = i64_get(vt, 24)
-                let voff = i64_get(vt, 32)
-                tok_adv(s)
-                let pstart = gget(s, 1000)
-                mut pcnt: i64 = 0
-                if cur_kind(s) == 4 {
+                mut m_pub: i64 = 0
+                if mk == 63 {
+                    m_pub = 1
                     tok_adv(s)
                     skip_nl(s)
-                    if cur_kind(s) != 5 {
-                        loop {
-                            skip_nl(s)
-                            let pty = parse_type_tok(s)
-                            if pty == 0 { return false }
-                            let pid = gget(s, 1000)
-                            if pid >= 8192 { diag_err(s, "E013", "enum payload table exceeded"); return false }
-                            let pp = pay_at(s, pid)
-                            i64_set(pp, 0, pty)
-                            i64_set(pp, 8, 0)
-                            gset(s, 1000, pid + 1)
-                            pcnt = pcnt + 1
-                            skip_nl(s)
-                            if cur_kind(s) == 43 { tok_adv(s) }
-                            else if cur_kind(s) == 5 { break }
-                            else {
-                                let t2 = cur_tok(s)
-                                diag_at(s, "E006", "expected ',' or ')' in enum variant", i64_get(t2, 8), i64_get(t2, 16))
-                                return false
-                            }
-                        }
-                    }
-                    tok_adv(s)
                 }
-                let vid = gget(s, 984)
-                if vid >= 4096 { diag_err(s, "E013", "enum variant table exceeded"); return false }
-                let vp = variant_at(s, vid)
-                i64_set(vp, 0, voff)
-                i64_set(vp, 8, vlen)
-                i64_set(vp, 16, pstart)
-                i64_set(vp, 24, pcnt)
-                i64_set(vp, 32, vcnt)
-                i64_set(vp, 40, vln)
-                i64_set(vp, 48, vcl)
-                gset(s, 984, vid + 1)
-                vcnt = vcnt + 1
-                skip_nl(s)
-                if cur_kind(s) == 43 { tok_adv(s) }
-                else if cur_kind(s) == 7 { break }
+                let mf = cur_tok(s)
+                if i64_get(mf, 0) != 2 {
+                    gset(s, 1384, saved_impl)
+                    diag_at(s, "E005", "expected 'fn' declaration inside impl block", i64_get(mf, 8), i64_get(mf, 16))
+                    return false
+                }
+                tok_adv(s)
+                if !parse_fn_decl(s, mid, m_pub, owner_ty) {
+                    gset(s, 1384, saved_impl)
+                    return false
+                }
             }
-            tok_adv(s)
-            let eid = gget(s, 968)
-            if eid >= 512 { diag_err(s, "E013", "enum table exceeded"); return false }
-            let ep = enum_at(s, eid)
-            i64_set(ep, 0, eoff)
-            i64_set(ep, 8, elen)
-            i64_set(ep, 16, vstart)
-            i64_set(ep, 24, vcnt)
-            i64_set(ep, 32, 0)
-            i64_set(ep, 40, 0)
-            i64_set(ep, 48, eln)
-            i64_set(ep, 56, ecl)
-            i64_set(gget(s, 1256), __bit_shl(eid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
-            gset(s, 968, eid + 1)
+            gset(s, 1384, saved_impl)
             continue
         }
         if i64_get(td, 0) != 2 {
-            diag_at(s, "E005", "expected 'fn', 'struct', or 'enum' declaration at top level", i64_get(td, 8), i64_get(td, 16))
+            diag_at(s, "E005", "expected 'fn', 'struct', 'enum', or 'impl' declaration at top level", i64_get(td, 8), i64_get(td, 16))
             return false
         }
         tok_adv(s)
-        let nt = cur_tok(s)
-        if i64_get(nt, 0) != 1 {
-            diag_at(s, "E006", "expected function name identifier", i64_get(nt, 8), i64_get(nt, 16))
+        let fnt = cur_tok(s)
+        if i64_get(fnt, 0) != 1 {
+            diag_at(s, "E006", "expected function name identifier", i64_get(fnt, 8), i64_get(fnt, 16))
             return false
         }
-        let fln = i64_get(nt, 8)
-        let fcl = i64_get(nt, 16)
-        let flen = i64_get(nt, 24)
-        let foff = i64_get(nt, 32)
+        let fln = i64_get(fnt, 8)
+        let fcl = i64_get(fnt, 16)
+        let flen = i64_get(fnt, 24)
+        let foff = i64_get(fnt, 32)
         tok_adv(s)
-        if cur_kind(s) != 4 {
-            let t2 = cur_tok(s)
-            diag_at(s, "E006", "expected '('", i64_get(t2, 8), i64_get(t2, 16))
-            return false
+        if cur_kind(s) == 25 {
+            // Generic function: fn name<T, ...>(...) [-> Ret] { ... }
+            let cnt_p = __mem_alloc(8)
+            let tps = parse_tparam_list(s, cnt_p)
+            if tps < 0 { return false }
+            let tpc = i64_get(cnt_p, 0)
+            let tpos = gget(s, 752)
+            while cur_kind(s) != 6 && cur_kind(s) != 0 { tok_adv(s) }
+            if !skip_balanced_braces(s) { return false }
+            let gfid = gget(s, 1416)
+            if gfid >= 256 { diag_err(s, "E013", "generic function table exceeded"); return false }
+            let gp = gfn_at(s, gfid)
+            i64_set(gp, 0, foff)
+            i64_set(gp, 8, flen)
+            i64_set(gp, 16, tps)
+            i64_set(gp, 24, tpc)
+            i64_set(gp, 32, tpos)
+            i64_set(gp, 40, mid)
+            i64_set(gp, 48, is_pub)
+            i64_set(gp, 56, __bit_or(fln, __bit_shl(fcl, 32)))
+            gset(s, 1416, gfid + 1)
+            continue
         }
-        tok_adv(s)
-        let pstart = gget(s, 128)
-        mut pcnt: i64 = 0
-        skip_nl(s)
-        if cur_kind(s) != 5 {
-            loop {
-                skip_nl(s)
-                let pt = cur_tok(s)
-                if i64_get(pt, 0) != 1 {
-                    diag_at(s, "E006", "expected parameter name", i64_get(pt, 8), i64_get(pt, 16))
-                    return false
-                }
-                let pln = i64_get(pt, 8)
-                let pcl = i64_get(pt, 16)
-                let plen = i64_get(pt, 24)
-                let poff = i64_get(pt, 32)
-                tok_adv(s)
-                if cur_kind(s) != 16 {
-                    let t2 = cur_tok(s)
-                    diag_at(s, "E006", "expected ':' before parameter type", i64_get(t2, 8), i64_get(t2, 16))
-                    return false
-                }
-                tok_adv(s)
-                let pty = parse_type_tok(s)
-                if pty == 0 { return false }
-                let pidx = gget(s, 128)
-                if pidx >= 8192 {
-                    diag_err(s, "E013", "parameter buffer capacity exceeded")
-                    return false
-                }
-                let pp = gget(s, 120) + __bit_shl(pidx, 6)
-                i64_set(pp, 0, poff)
-                i64_set(pp, 8, plen)
-                i64_set(pp, 16, pty)
-                i64_set(pp, 24, pln)
-                i64_set(pp, 32, pcl)
-                i64_set(pp, 40, 0)
-                gset(s, 128, pidx + 1)
-                pcnt = pcnt + 1
-                skip_nl(s)
-                if cur_kind(s) == 43 { tok_adv(s) }
-                else if cur_kind(s) == 5 { break }
-                else {
-                    let t2 = cur_tok(s)
-                    diag_at(s, "E006", "expected ')'", i64_get(t2, 8), i64_get(t2, 16))
-                    return false
-                }
-            }
-        }
-        tok_adv(s)
-        mut ret_ty: i64 = 1
-        if cur_kind(s) == 44 {
-            tok_adv(s)
-            ret_ty = parse_type_tok(s)
-            if ret_ty == 0 { return false }
-        }
-        skip_nl(s)
-        let body = parse_block(s)
-        if body < 0 { return false }
-        let fid = gget(s, 112)
-        if fid >= 1024 {
-            diag_err(s, "E013", "function table capacity exceeded")
-            return false
-        }
-        let aidx = ast_alloc(s, 1, fln, fcl)
-        if aidx < 0 { return false }
-        let ap = ast_at(s, aidx)
-        i64_set(ap, 24, flen)
-        i64_set(ap, 32, foff)
-        i64_set(ap, 40, fid)
-        i64_set(ap, 48, body)
-        let fp = gget(s, 104) + __bit_shl(fid, 7)
-        i64_set(fp, 0, foff)
-        i64_set(fp, 8, flen)
-        i64_set(fp, 16, pstart)
-        i64_set(fp, 24, pcnt)
-        i64_set(fp, 32, ret_ty)
-        i64_set(fp, 40, aidx)
-        i64_set(fp, 48, body)
-        i64_set(fp, 56, fln)
-        i64_set(fp, 64, fcl)
-        i64_set(fp, 72, 0)
-        i64_set(fp, 80, 0)
-        i64_set(fp, 88, 0)
-        i64_set(fp, 96, mid)
-        i64_set(fp, 104, is_pub)
-        gset(s, 112, fid + 1)
+        if parse_fn_after_name(s, mid, is_pub, 0, foff, flen, fln, fcl) < 0 { return false }
     }
     let istart = gget(s, 1208)
     if istart + local_icnt > 2048 { diag_err(s, "E013", "module import list exceeded"); return false }
@@ -3715,6 +4263,17 @@ fn parse_program(s: i64) -> bool {
     gset(s, 1208, 0)
     gset(s, 1224, 0)
     gset(s, 1232, 0)
+    gset(s, 1384, 0)
+    gset(s, 1400, 0)
+    gset(s, 1416, 0)
+    gset(s, 1432, 0)
+    gset(s, 1448, 0)
+    gset(s, 1464, 0)
+    gset(s, 1480, 0)
+    gset(s, 1496, 0)
+    gset(s, 1512, 0)
+    mem_zero(gget(s, 1520), 8192)
+    mem_zero(gget(s, 1528), 8192)
     return load_and_parse_mod(s, gget(s, 432), gget(s, 440), 1, 1) >= 0
 }
 
@@ -3748,7 +4307,7 @@ fn fn_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
     mut i: i64 = 0
     while i < cnt {
         let fp = fn_at(s, i)
-        if i64_get(fp, 96) == cm && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+        if i64_get(fp, 112) == 0 && i64_get(fp, 96) == cm && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
             return i
         }
         i = i + 1
@@ -3757,7 +4316,35 @@ fn fn_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
     i = 0
     while i < cnt {
         let fp = fn_at(s, i)
-        if mod_imports(s, cm, i64_get(fp, 96)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+        if i64_get(fp, 112) == 0 && mod_imports(s, cm, i64_get(fp, 96)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+            if i64_get(fp, 104) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+fn impl_fn_lookup(s: i64, owner_ty: i64, noff: i64, nlen: i64, want_method: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 112)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let fp = fn_at(s, i)
+        let is_m = i64_get(fp, 120) != 0
+        if i64_get(fp, 112) == owner_ty && ((want_method != 0 && is_m) || (want_method == 0 && !is_m)) && i64_get(fp, 96) == cm && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+            return i
+        }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let fp = fn_at(s, i)
+        let is_m = i64_get(fp, 120) != 0
+        if i64_get(fp, 112) == owner_ty && ((want_method != 0 && is_m) || (want_method == 0 && !is_m)) && mod_imports(s, cm, i64_get(fp, 96)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
             if i64_get(fp, 104) != 0 { return i }
             saw_priv = true
         }
@@ -4132,10 +4719,25 @@ fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
         diag_at(s, "E089", "function is private to its module (add 'pub' to export)", ln, cl)
         return 0
     }
+    mut resolved_fid = fid
+    if resolved_fid < 0 {
+        let gfid = gfn_lookup(s, coff, clen)
+        if gfid == -2 {
+            diag_at(s, "E089", "generic function is private to its module (add 'pub' to export)", ln, cl)
+            return 0
+        }
+        if gfid >= 0 {
+            let targs = __mem_alloc(128)
+            if !infer_gfn_args(s, gfid, astart, argc, targs, ln, cl) { return 0 }
+            let gp = gfn_at(s, gfid)
+            resolved_fid = instantiate_gfn(s, gfid, targs, i64_get(gp, 24), ln, cl)
+            if resolved_fid < 0 { return 0 }
+        }
+    }
     mut ret_ty: i64 = 0
     mut tag: i64 = 0
-    if fid >= 0 {
-        let fp = fn_at(s, fid)
+    if resolved_fid >= 0 {
+        let fp = fn_at(s, resolved_fid)
         if argc != i64_get(fp, 24) {
             diag_at(s, "E051", "wrong number of arguments in function call", ln, cl)
             return 0
@@ -4187,7 +4789,7 @@ fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
             rj = rj + 1
         }
         ret_ty = i64_get(fp, 32)
-        tag = fid
+        tag = resolved_fid
     } else {
         let iid = intr_lookup(gget(s, 0) + coff, clen)
         if iid == 0 {
@@ -4450,10 +5052,640 @@ fn check_method_call(s: i64, idx: i64) -> i64 {
             return 0
         }
     } else {
-        diag_at(s, "E063", "unknown method on type", ln, cl)
-        return 0
+        mut base_ty = raw_rty
+        if ty_is_ref(s, base_ty) { base_ty = ty_elem(s, base_ty) }
+        let fid = impl_fn_lookup(s, base_ty, moff, mlen, 1)
+        if fid == -2 {
+            diag_at(s, "E089", "method is private to its module (add 'pub' to export)", ln, cl)
+            return 0
+        }
+        if fid < 0 {
+            diag_at(s, "E063", "unknown method on type", ln, cl)
+            return 0
+        }
+        let fp = fn_at(s, fid)
+        let pcnt = i64_get(fp, 24)
+        if argc != pcnt - 1 {
+            diag_at(s, "E051", "wrong number of arguments in method call", ln, cl)
+            return 0
+        }
+        let self_mode = i64_get(fp, 120)
+        let tmp_bt = __mem_alloc(128)
+        let tmp_bm = __mem_alloc(128)
+        mut tbc: i64 = 0
+        if self_mode == 1 {
+            if ty_is_ref(s, raw_rty) {
+                diag_at(s, "E095", "cannot move out of borrowed reference for 'self' method", ln, cl)
+                return 0
+            }
+            maybe_move_expr(s, recv, raw_rty, ln)
+            if gget(s, 464) != 0 { return 0 }
+        } else if self_mode == 2 {
+            if !ty_is_ref(s, raw_rty) && expr_is_place(s, recv) {
+                let rsid = expr_root_sym(s, recv)
+                if rsid >= 0 {
+                    if !check_can_borrow(s, rsid, 0, ln, cl) { return 0 }
+                    i64_set(tmp_bt, 0, rsid)
+                    i64_set(tmp_bm, 0, 0)
+                    i64_set(gget(s, 1264), __bit_shl(rsid, 3), i64_get(gget(s, 1264), __bit_shl(rsid, 3)) + 1)
+                    i64_set(gget(s, 1280), __bit_shl(rsid, 3), ln)
+                    tbc = 1
+                }
+            }
+        } else if self_mode == 3 {
+            if ty_is_imm_ref(s, raw_rty) {
+                diag_at(s, "E090", "cannot call '&mut self' method on immutable reference", ln, cl)
+                return 0
+            }
+            if !ty_is_ref(s, raw_rty) {
+                if !expr_is_place(s, recv) {
+                    diag_at(s, "E094", "cannot call '&mut self' method on temporary rvalue", ln, cl)
+                    return 0
+                }
+                if !expr_place_is_mut(s, recv) {
+                    diag_at(s, "E090", "cannot call '&mut self' method on immutable value", ln, cl)
+                    return 0
+                }
+                let rsid = expr_root_sym(s, recv)
+                if rsid >= 0 {
+                    if !check_can_borrow(s, rsid, 1, ln, cl) { return 0 }
+                    i64_set(tmp_bt, 0, rsid)
+                    i64_set(tmp_bm, 0, 1)
+                    i64_set(gget(s, 1272), __bit_shl(rsid, 3), ln)
+                    tbc = 1
+                }
+            }
+        }
+        let ps = i64_get(fp, 16)
+        mut ai: i64 = 0
+        while ai < argc {
+            let pty = i64_get(param_at(s, ps + 1 + ai), 16)
+            let aex = i64_get(ca, __bit_shl(astart + ai, 3))
+            if check_expr(s, aex, pty) == 0 {
+                mut rj: i64 = 0
+                while rj < tbc {
+                    let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+                    if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+                    else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+                    rj = rj + 1
+                }
+                return 0
+            }
+            maybe_move_expr(s, aex, pty, ln)
+            if gget(s, 464) != 0 {
+                mut rj: i64 = 0
+                while rj < tbc {
+                    let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+                    if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+                    else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+                    rj = rj + 1
+                }
+                return 0
+            }
+            let ak = i64_get(ast_at(s, aex), 0)
+            if (ak == 44 || ak == 45) && tbc < 16 {
+                let btgt = expr_ref_origin(s, aex)
+                if btgt >= 0 {
+                    i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
+                    if ak == 45 {
+                        i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
+                        i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
+                    } else {
+                        i64_set(tmp_bm, __bit_shl(tbc, 3), 0)
+                        i64_set(gget(s, 1264), __bit_shl(btgt, 3), i64_get(gget(s, 1264), __bit_shl(btgt, 3)) + 1)
+                        i64_set(gget(s, 1280), __bit_shl(btgt, 3), ln)
+                    }
+                    tbc = tbc + 1
+                }
+            }
+            ai = ai + 1
+        }
+        mut rj: i64 = 0
+        while rj < tbc {
+            let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+            if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+            else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+            rj = rj + 1
+        }
+        ret_ty = i64_get(fp, 32)
+        mut total_args = argc + 1
+        if ty_is_agg(s, ret_ty) { total_args = total_args + 1 }
+        if total_args > gget(s, 496) { gset(s, 496, total_args) }
+        mid = 1024 + fid
     }
     i64_set(p, 56, __bit_or(__bit_or(mid, __bit_shl(raw_rty, 16)), __bit_shl(ret_ty, 32)))
+    return ret_ty
+}
+
+fn mangle_name(s: i64, base_off: i64, base_len: i64, args_p: i64, argc: i64, out_off_p: i64) -> i64 {
+    let src = gget(s, 0)
+    let off0 = gget(s, 8)
+    mut pos = off0
+    if pos + base_len + argc * 16 + 16 >= gget(s, 16) {
+        diag_err(s, "E013", "source arena exceeded during generic monomorphization")
+        return -1
+    }
+    __mem_copy(src + pos, src + base_off, base_len)
+    pos = pos + base_len
+    u8_set(src, pos, 95); pos = pos + 1
+    u8_set(src, pos, 95); pos = pos + 1
+    let dtmp = __mem_alloc(32)
+    mut i: i64 = 0
+    while i < argc {
+        if i > 0 { u8_set(src, pos, 95); pos = pos + 1 }
+        u8_set(src, pos, 116); pos = pos + 1
+        mut v = i64_get(args_p, __bit_shl(i, 3))
+        mut dc: i64 = 0
+        if v == 0 {
+            u8_set(dtmp, 0, 48); dc = 1
+        } else {
+            while v > 0 {
+                u8_set(dtmp, dc, 48 + (v % 10))
+                v = v / 10
+                dc = dc + 1
+            }
+        }
+        while dc > 0 {
+            dc = dc - 1
+            u8_set(src, pos, u8_get(dtmp, dc))
+            pos = pos + 1
+        }
+        i = i + 1
+    }
+    u8_set(src, pos, 0)
+    gset(s, 8, pos + 1)
+    i64_set(out_off_p, 0, off0)
+    return pos - off0
+}
+
+fn resolve_fn_sig(s: i64, fid: i64) -> bool {
+    let fp = fn_at(s, fid)
+    let saved_mod = gget(s, 1232)
+    gset(s, 1232, i64_get(fp, 96))
+    let r_resolved = resolve_type(s, i64_get(fp, 32), 0)
+    if r_resolved == 0 { gset(s, 1232, saved_mod); return false }
+    i64_set(fp, 32, r_resolved)
+    let ps = i64_get(fp, 16)
+    mut p: i64 = 0
+    while p < i64_get(fp, 24) {
+        let pp = param_at(s, ps + p)
+        let pr = resolve_type(s, i64_get(pp, 16), 0)
+        if pr == 0 { gset(s, 1232, saved_mod); return false }
+        i64_set(pp, 16, pr)
+        if pr == 1 {
+            diag_at(s, "E026", "parameter cannot have type 'void'", i64_get(pp, 24), i64_get(pp, 32))
+            gset(s, 1232, saved_mod)
+            return false
+        }
+        p = p + 1
+    }
+    gset(s, 1232, saved_mod)
+    return true
+}
+
+fn instantiate_gtype(s: i64, gtid: i64, args_p: i64, argc: i64) -> i64 {
+    let gp = gtype_at(s, gtid)
+    let gkind = i64_get(gp, 0)
+    let goff = i64_get(gp, 8)
+    let glen = i64_get(gp, 16)
+    let tps = i64_get(gp, 24)
+    let tpc = i64_get(gp, 32)
+    let tok_st = i64_get(gp, 40)
+    let gmod = i64_get(gp, 48)
+    let gpub = i64_get(gp, 56)
+    if argc != tpc {
+        diag_err(s, "E076", "wrong number of generic type arguments")
+        return 0
+    }
+    let mcnt = gget(s, 1480)
+    let targs = gget(s, 1456)
+    mut mi: i64 = 0
+    while mi < mcnt {
+        let mp = mtype_at(s, mi)
+        if i64_get(mp, 0) == gtid && i64_get(mp, 16) == argc {
+            let as0 = i64_get(mp, 8)
+            mut same = true
+            mut j: i64 = 0
+            while j < argc {
+                if i64_get(targs, __bit_shl(as0 + j, 3)) != i64_get(args_p, __bit_shl(j, 3)) {
+                    same = false; break
+                }
+                j = j + 1
+            }
+            if same { return i64_get(mp, 24) }
+        }
+        mi = mi + 1
+    }
+    if mcnt >= 1024 { diag_err(s, "E013", "generic type instantiation cache exceeded"); return 0 }
+    let as0 = gget(s, 1464)
+    if as0 + argc > 8192 { diag_err(s, "E013", "generic type argument table exceeded"); return 0 }
+    mut j: i64 = 0
+    while j < argc {
+        i64_set(targs, __bit_shl(as0 + j, 3), i64_get(args_p, __bit_shl(j, 3)))
+        j = j + 1
+    }
+    gset(s, 1464, as0 + argc)
+    let moff_p = __mem_alloc(8)
+    let mlen = mangle_name(s, goff, glen, args_p, argc, moff_p)
+    if mlen < 0 { return 0 }
+    let moff = i64_get(moff_p, 0)
+
+    mut conc_ty: i64 = 0
+    mut pre_id: i64 = -1
+    if gkind == 1 {
+        pre_id = gget(s, 936)
+        if pre_id >= 1024 { diag_err(s, "E013", "struct table exceeded"); return 0 }
+        gset(s, 936, pre_id + 1)
+        conc_ty = ty_intern(s, 3, pre_id, 0)
+        i64_set(struct_at(s, pre_id), 32, conc_ty)
+        i64_set(gget(s, 1520), __bit_shl(pre_id, 3), gtid + 1)
+    } else {
+        pre_id = gget(s, 968)
+        if pre_id >= 1024 { diag_err(s, "E013", "enum table exceeded"); return 0 }
+        gset(s, 968, pre_id + 1)
+        conc_ty = ty_intern(s, 4, pre_id, 0)
+        i64_set(enum_at(s, pre_id), 32, conc_ty)
+        i64_set(gget(s, 1528), __bit_shl(pre_id, 3), gtid + 1)
+    }
+    let mp = mtype_at(s, mcnt)
+    i64_set(mp, 0, gtid)
+    i64_set(mp, 8, as0)
+    i64_set(mp, 16, argc)
+    i64_set(mp, 24, conc_ty)
+    gset(s, 1480, mcnt + 1)
+
+    let saved_pos = gget(s, 752)
+    let saved_mod = gget(s, 1232)
+    let saved_impl = gget(s, 1384)
+    let saved_pgt = gget(s, 1088)
+    let saved_al = gget(s, 1056)
+    let saved_ssp = gget(s, 1512)
+
+    gset(s, 1232, gmod)
+    gset(s, 1384, conc_ty)
+    gset(s, 1088, 0)
+    gset(s, 1056, 1)
+    j = 0
+    while j < argc {
+        let ssp = gget(s, 1512)
+        if ssp >= 256 { diag_err(s, "E013", "substitution stack exceeded"); return 0 }
+        let tp = tparam_at(s, tps + j)
+        let sp = subst_at(s, ssp)
+        i64_set(sp, 0, i64_get(tp, 0))
+        i64_set(sp, 8, i64_get(tp, 8))
+        i64_set(sp, 16, i64_get(args_p, __bit_shl(j, 3)))
+        gset(s, 1512, ssp + 1)
+        j = j + 1
+    }
+    gset(s, 752, tok_st)
+    mut ok_body = true
+    if gkind == 1 {
+        if parse_struct_body(s, moff, mlen, 1, 1, gmod, gpub, pre_id) < 0 { ok_body = false }
+        else if !compute_struct_layout(s, pre_id) { ok_body = false }
+    } else {
+        if parse_enum_body(s, moff, mlen, 1, 1, gmod, gpub, pre_id) < 0 { ok_body = false }
+        else if !compute_enum_layout(s, pre_id) { ok_body = false }
+    }
+    if !ok_body {
+        gset(s, 752, saved_pos); gset(s, 1232, saved_mod); gset(s, 1384, saved_impl)
+        gset(s, 1088, saved_pgt); gset(s, 1056, saved_al); gset(s, 1512, saved_ssp)
+        return 0
+    }
+
+    // Instantiate all matching generic impl<T> Name<T> blocks
+    let gicnt = gget(s, 1432)
+    let src = gget(s, 0)
+    mut gi: i64 = 0
+    while gi < gicnt {
+        let gip = gimpl_at(s, gi)
+        if i64_get(gip, 8) == glen && i64_get(gip, 24) == argc && mod_imports(s, i64_get(gip, 40), gmod) && mem_eq(src + i64_get(gip, 0), src + goff, glen) {
+            gset(s, 1512, saved_ssp)
+            gset(s, 1232, i64_get(gip, 40))
+            gset(s, 1384, conc_ty)
+            let itps = i64_get(gip, 16)
+            j = 0
+            while j < argc {
+                let ssp = gget(s, 1512)
+                let tp = tparam_at(s, itps + j)
+                let sp = subst_at(s, ssp)
+                i64_set(sp, 0, i64_get(tp, 0))
+                i64_set(sp, 8, i64_get(tp, 8))
+                i64_set(sp, 16, i64_get(args_p, __bit_shl(j, 3)))
+                gset(s, 1512, ssp + 1)
+                j = j + 1
+            }
+            gset(s, 752, i64_get(gip, 32))
+            tok_adv(s) // consume '{'
+            let f_before = gget(s, 112)
+            loop {
+                skip_nl(s)
+                let mt = cur_tok(s)
+                let mk = i64_get(mt, 0)
+                if mk == 7 { tok_adv(s); break }
+                if mk == 0 { ok_body = false; break }
+                mut m_pub: i64 = 0
+                if mk == 63 { m_pub = 1; tok_adv(s); skip_nl(s) }
+                if cur_kind(s) != 2 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E005", "expected 'fn' inside generic impl block", i64_get(t2, 8), i64_get(t2, 16))
+                    ok_body = false; break
+                }
+                tok_adv(s)
+                if !parse_fn_decl(s, i64_get(gip, 40), m_pub, conc_ty) { ok_body = false; break }
+            }
+            if !ok_body { break }
+            let f_after = gget(s, 112)
+            mut fi = f_before
+            while fi < f_after {
+                if !resolve_fn_sig(s, fi) { ok_body = false; break }
+                fi = fi + 1
+            }
+            if !ok_body { break }
+        }
+        gi = gi + 1
+    }
+
+    gset(s, 752, saved_pos); gset(s, 1232, saved_mod); gset(s, 1384, saved_impl)
+    gset(s, 1088, saved_pgt); gset(s, 1056, saved_al); gset(s, 1512, saved_ssp)
+    if !ok_body { return 0 }
+    return conc_ty
+}
+
+fn instantiate_gfn(s: i64, gfid: i64, args_p: i64, argc: i64, ln: i64, cl: i64) -> i64 {
+    let gp = gfn_at(s, gfid)
+    let goff = i64_get(gp, 0)
+    let glen = i64_get(gp, 8)
+    let tps = i64_get(gp, 16)
+    let tpc = i64_get(gp, 24)
+    let tok_st = i64_get(gp, 32)
+    let gmod = i64_get(gp, 40)
+    let gpub = i64_get(gp, 48)
+    let lmeta = i64_get(gp, 56)
+    let fln = __bit_and(lmeta, 4294967295)
+    let fcl = __bit_shr(lmeta, 32)
+    if argc != tpc {
+        diag_at(s, "E076", "wrong number of generic type arguments in function call", ln, cl)
+        return -1
+    }
+    let mcnt = gget(s, 1496)
+    let targs = gget(s, 1456)
+    mut mi: i64 = 0
+    while mi < mcnt {
+        let mp = mfn_at(s, mi)
+        if i64_get(mp, 0) == gfid && i64_get(mp, 16) == argc {
+            let as0 = i64_get(mp, 8)
+            mut same = true
+            mut j: i64 = 0
+            while j < argc {
+                if i64_get(targs, __bit_shl(as0 + j, 3)) != i64_get(args_p, __bit_shl(j, 3)) {
+                    same = false; break
+                }
+                j = j + 1
+            }
+            if same { return i64_get(mp, 24) }
+        }
+        mi = mi + 1
+    }
+    if mcnt >= 1024 { diag_err(s, "E013", "generic function instantiation cache exceeded"); return -1 }
+    let as0 = gget(s, 1464)
+    if as0 + argc > 8192 { diag_err(s, "E013", "generic type argument table exceeded"); return -1 }
+    mut j: i64 = 0
+    while j < argc {
+        i64_set(targs, __bit_shl(as0 + j, 3), i64_get(args_p, __bit_shl(j, 3)))
+        j = j + 1
+    }
+    gset(s, 1464, as0 + argc)
+    let moff_p = __mem_alloc(8)
+    let mlen = mangle_name(s, goff, glen, args_p, argc, moff_p)
+    if mlen < 0 { return -1 }
+    let moff = i64_get(moff_p, 0)
+
+    let saved_pos = gget(s, 752)
+    let saved_mod = gget(s, 1232)
+    let saved_impl = gget(s, 1384)
+    let saved_pgt = gget(s, 1088)
+    let saved_al = gget(s, 1056)
+    let saved_ssp = gget(s, 1512)
+
+    gset(s, 1232, gmod)
+    gset(s, 1384, 0)
+    gset(s, 1088, 0)
+    gset(s, 1056, 1)
+    j = 0
+    while j < argc {
+        let ssp = gget(s, 1512)
+        if ssp >= 256 { diag_err(s, "E013", "substitution stack exceeded"); return -1 }
+        let tp = tparam_at(s, tps + j)
+        let sp = subst_at(s, ssp)
+        i64_set(sp, 0, i64_get(tp, 0))
+        i64_set(sp, 8, i64_get(tp, 8))
+        i64_set(sp, 16, i64_get(args_p, __bit_shl(j, 3)))
+        gset(s, 1512, ssp + 1)
+        j = j + 1
+    }
+    gset(s, 752, tok_st)
+    let fid = parse_fn_after_name(s, gmod, gpub, 0, moff, mlen, fln, fcl)
+    gset(s, 752, saved_pos); gset(s, 1232, saved_mod); gset(s, 1384, saved_impl)
+    gset(s, 1088, saved_pgt); gset(s, 1056, saved_al); gset(s, 1512, saved_ssp)
+    if fid < 0 { return -1 }
+    if !resolve_fn_sig(s, fid) { return -1 }
+    let mp = mfn_at(s, mcnt)
+    i64_set(mp, 0, gfid)
+    i64_set(mp, 8, as0)
+    i64_set(mp, 16, argc)
+    i64_set(mp, 24, fid)
+    gset(s, 1496, mcnt + 1)
+    return fid
+}
+
+fn unify_type_pattern(s: i64, pat_ty: i64, conc_ty: i64, tps: i64, tpc: i64, out_targs: i64) -> bool {
+    if pat_ty <= 16 { return true }
+    let tb = gget(s, 792)
+    let pp = tb + __bit_shl(pat_ty, 5)
+    let pk = i64_get(pp, 0)
+    if pk == 6 {
+        let src = gget(s, 0)
+        let poff = i64_get(pp, 8)
+        let plen = i64_get(pp, 16)
+        mut i: i64 = 0
+        while i < tpc {
+            let tp = tparam_at(s, tps + i)
+            if i64_get(tp, 8) == plen && mem_eq(src + i64_get(tp, 0), src + poff, plen) {
+                let prev = i64_get(out_targs, __bit_shl(i, 3))
+                if prev == 0 {
+                    i64_set(out_targs, __bit_shl(i, 3), conc_ty)
+                } else if prev != conc_ty {
+                    return false
+                }
+                return true
+            }
+            i = i + 1
+        }
+        return true
+    }
+    if conc_ty <= 16 { return false }
+    let cp = tb + __bit_shl(conc_ty, 5)
+    let ck = i64_get(cp, 0)
+    if pk == 10 || pk == 11 {
+        if ck == pk || (pk == 10 && ck == 11) {
+            return unify_type_pattern(s, i64_get(pp, 8), i64_get(cp, 8), tps, tpc, out_targs)
+        }
+        return false
+    }
+    if pk == 7 || pk == 9 || pk == 12 || pk == 1 || pk == 2 {
+        if ck != pk { return false }
+        return unify_type_pattern(s, i64_get(pp, 8), i64_get(cp, 8), tps, tpc, out_targs)
+    }
+    if pk == 8 {
+        if ck != 8 { return false }
+        if !unify_type_pattern(s, i64_get(pp, 8), i64_get(cp, 8), tps, tpc, out_targs) { return false }
+        return unify_type_pattern(s, i64_get(pp, 24), i64_get(cp, 24), tps, tpc, out_targs)
+    }
+    if pk == 13 {
+        let pmeta = i64_get(pp, 24)
+        let ptstart = __bit_and(pmeta, 4294967295)
+        let ptcnt = __bit_shr(pmeta, 32)
+        let targs = gget(s, 1456)
+        let mcnt = gget(s, 1480)
+        mut mi: i64 = 0
+        while mi < mcnt {
+            let mp = mtype_at(s, mi)
+            if i64_get(mp, 24) == conc_ty && i64_get(mp, 16) == ptcnt {
+                let cs0 = i64_get(mp, 8)
+                mut j: i64 = 0
+                while j < ptcnt {
+                    if !unify_type_pattern(s, i64_get(targs, __bit_shl(ptstart + j, 3)), i64_get(targs, __bit_shl(cs0 + j, 3)), tps, tpc, out_targs) {
+                        return false
+                    }
+                    j = j + 1
+                }
+                return true
+            }
+            mi = mi + 1
+        }
+        return false
+    }
+    return true
+}
+
+fn infer_gfn_args(s: i64, gfid: i64, astart: i64, argc: i64, out_targs: i64, ln: i64, cl: i64) -> bool {
+    let gp = gfn_at(s, gfid)
+    let tps = i64_get(gp, 16)
+    let tpc = i64_get(gp, 24)
+    let tok_st = i64_get(gp, 32)
+    mem_zero(out_targs, 128)
+    let arg_tys = __mem_alloc(128)
+    mut i: i64 = 0
+    while i < argc {
+        let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+        let aty = check_expr(s, aex, 0)
+        if aty == 0 { return false }
+        i64_set(arg_tys, __bit_shl(i, 3), aty)
+        i = i + 1
+    }
+    let saved_pos = gget(s, 752)
+    let saved_pgt = gget(s, 1088)
+    let saved_ssp = gget(s, 1512)
+    gset(s, 752, tok_st)
+    gset(s, 1088, 0)
+    gset(s, 1512, 0)
+    tok_adv(s) // consume '('
+    mut pi: i64 = 0
+    skip_nl(s)
+    if cur_kind(s) != 5 {
+        loop {
+            skip_nl(s)
+            if cur_kind(s) != 1 { break }
+            tok_adv(s)
+            if cur_kind(s) != 16 { break }
+            tok_adv(s)
+            let pty = parse_type_tok(s)
+            if pty != 0 && pi < argc {
+                if !unify_type_pattern(s, pty, i64_get(arg_tys, __bit_shl(pi, 3)), tps, tpc, out_targs) {
+                    gset(s, 752, saved_pos); gset(s, 1088, saved_pgt); gset(s, 1512, saved_ssp)
+                    diag_at(s, "E076", "conflicting types inferred for generic type parameter", ln, cl)
+                    return false
+                }
+            }
+            pi = pi + 1
+            skip_nl(s)
+            if cur_kind(s) == 43 { tok_adv(s) }
+            else { break }
+        }
+    }
+    gset(s, 752, saved_pos); gset(s, 1088, saved_pgt); gset(s, 1512, saved_ssp)
+    if pi != argc {
+        diag_at(s, "E051", "wrong number of arguments in generic function call", ln, cl)
+        return false
+    }
+    i = 0
+    while i < tpc {
+        if i64_get(out_targs, __bit_shl(i, 3)) == 0 {
+            diag_at(s, "E076", "cannot infer generic type argument (specify explicitly with '::<T>')", ln, cl)
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn check_gcall_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
+    let p = ast_at(s, idx)
+    let clen = i64_get(p, 24)
+    let coff = i64_get(p, 32)
+    let ameta = i64_get(p, 40)
+    let astart = __bit_and(ameta, 4294967295)
+    let argc = __bit_shr(ameta, 32)
+    let tmeta = i64_get(p, 48)
+    let tstart = __bit_and(tmeta, 4294967295)
+    let tcnt = __bit_shr(tmeta, 32)
+    let ln = i64_get(p, 8)
+    let cl = i64_get(p, 16)
+    let gfid = gfn_lookup(s, coff, clen)
+    if gfid == -2 {
+        diag_at(s, "E089", "generic function is private to its module (add 'pub' to export)", ln, cl)
+        return 0
+    }
+    if gfid < 0 {
+        diag_at(s, "E012", "unknown generic function", ln, cl)
+        return 0
+    }
+    let rargs = __mem_alloc(128)
+    let targs = gget(s, 1456)
+    mut ti: i64 = 0
+    while ti < tcnt {
+        let rt = resolve_type(s, i64_get(targs, __bit_shl(tstart + ti, 3)), 0)
+        if rt == 0 { return 0 }
+        i64_set(rargs, __bit_shl(ti, 3), rt)
+        ti = ti + 1
+    }
+    let fid = instantiate_gfn(s, gfid, rargs, tcnt, ln, cl)
+    if fid < 0 { return 0 }
+    let fp = fn_at(s, fid)
+    if argc != i64_get(fp, 24) {
+        diag_at(s, "E051", "wrong number of arguments in generic function call", ln, cl)
+        return 0
+    }
+    if argc > gget(s, 496) { gset(s, 496, argc) }
+    let ps = i64_get(fp, 16)
+    mut i: i64 = 0
+    while i < argc {
+        let pty = i64_get(param_at(s, ps + i), 16)
+        let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+        if check_expr(s, aex, pty) == 0 { return 0 }
+        maybe_move_expr(s, aex, pty, ln)
+        if gget(s, 464) != 0 { return 0 }
+        i = i + 1
+    }
+    let ret_ty = i64_get(fp, 32)
+    if ty_is_agg(s, ret_ty) {
+        if argc + 1 > gget(s, 496) { gset(s, 496, argc + 1) }
+    }
+    i64_set(p, 56, __bit_or(fid, __bit_shl(ret_ty, 16)))
+    if ret_ty == 1 && !allow_void {
+        diag_at(s, "E055", "cannot use result of 'void' function as a value", ln, cl)
+        return 0
+    }
     return ret_ty
 }
 
@@ -4561,6 +5793,32 @@ fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
         let ntid = ty_intern(s, 12, et, 24)
         i64_set(tb + __bit_shl(ntid, 5), 16, 24)
         return ntid
+    }
+    if k == 13 {
+        let noff = i64_get(p, 8)
+        let nlen = i64_get(p, 16)
+        let meta = i64_get(p, 24)
+        let tstart = __bit_and(meta, 4294967295)
+        let tcnt = __bit_shr(meta, 32)
+        let gtid = gtype_lookup(s, noff, nlen)
+        if gtid == -2 {
+            diag_err(s, "E089", "generic type is private to its module (add 'pub' to export)")
+            return 0
+        }
+        if gtid < 0 {
+            diag_err(s, "E071", "unknown generic struct or enum type")
+            return 0
+        }
+        let rargs = __mem_alloc(128)
+        let targs = gget(s, 1456)
+        mut ti: i64 = 0
+        while ti < tcnt {
+            let rt = resolve_type(s, i64_get(targs, __bit_shl(tstart + ti, 3)), depth + 1)
+            if rt == 0 { return 0 }
+            i64_set(rargs, __bit_shl(ti, 3), rt)
+            ti = ti + 1
+        }
+        return instantiate_gtype(s, gtid, rargs, tcnt)
     }
     return tid
 }
@@ -4731,7 +5989,15 @@ fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             let en_len = __bit_shr(ep_meta, 32)
             let eid = ty_elem(s, sty)
             let ep = enum_at(s, eid)
-            if i64_get(ep, 8) != en_len || !mem_eq(src + i64_get(ep, 0), src + en_off, en_len) {
+            mut ename_ok = i64_get(ep, 8) == en_len && mem_eq(src + i64_get(ep, 0), src + en_off, en_len)
+            if !ename_ok {
+                let egt = i64_get(gget(s, 1528), __bit_shl(eid, 3))
+                if egt > 0 {
+                    let gp = gtype_at(s, egt - 1)
+                    if i64_get(gp, 16) == en_len && mem_eq(src + i64_get(gp, 8), src + en_off, en_len) { ename_ok = true }
+                }
+            }
+            if !ename_ok {
                 diag_at(s, "E076", "enum pattern does not match scrutinee enum type", pln, pcl)
                 gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
             }
@@ -4859,7 +6125,16 @@ fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
     let cl = i64_get(p, 16)
     mut ty: i64 = 0
     if k == 29 {
-        let stid = resolve_type(s, i64_get(p, 24), 0)
+        let raw_tid = i64_get(p, 24)
+        mut stid: i64 = 0
+        if raw_tid >= 17 && i64_get(gget(s, 792) + __bit_shl(raw_tid, 5), 0) == 6 && exp > 0 && ty_is_struct(s, exp) {
+            let rp = gget(s, 792) + __bit_shl(raw_tid, 5)
+            let gtid = gtype_lookup(s, i64_get(rp, 8), i64_get(rp, 16))
+            if gtid >= 0 && i64_get(gget(s, 1520), __bit_shl(ty_elem(s, exp), 3)) == gtid + 1 {
+                stid = exp
+            }
+        }
+        if stid == 0 { stid = resolve_type(s, raw_tid, 0) }
         if stid == 0 { return 0 }
         if !ty_is_struct(s, stid) {
             diag_at(s, "E071", "type in struct literal is not a struct", ln, cl)
@@ -4942,39 +6217,134 @@ fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
             i64_set(p, 56, __bit_or(raw_bty, __bit_shl(ty, 16)))
         }
     } else if k == 32 {
-        let etid = resolve_type(s, i64_get(p, 24), 0)
+        let raw_tid = i64_get(p, 24)
+        mut etid: i64 = 0
+        if raw_tid >= 17 && i64_get(gget(s, 792) + __bit_shl(raw_tid, 5), 0) == 6 && exp > 0 {
+            let rp = gget(s, 792) + __bit_shl(raw_tid, 5)
+            let gtid = gtype_lookup(s, i64_get(rp, 8), i64_get(rp, 16))
+            if gtid >= 0 {
+                if ty_is_struct(s, exp) && i64_get(gget(s, 1520), __bit_shl(ty_elem(s, exp), 3)) == gtid + 1 { etid = exp }
+                else if ty_is_enum(s, exp) && i64_get(gget(s, 1528), __bit_shl(ty_elem(s, exp), 3)) == gtid + 1 { etid = exp }
+            }
+        }
+        if etid == 0 { etid = resolve_type(s, raw_tid, 0) }
         if etid == 0 { return 0 }
-        if !ty_is_enum(s, etid) {
-            diag_at(s, "E071", "type before '::' is not an enum", ln, cl)
+        let has_parens = i64_get(p, 56)
+        mut is_enum_var = false
+        mut vid: i64 = -1
+        if ty_is_enum(s, etid) {
+            vid = variant_lookup(s, ty_elem(s, etid), i64_get(p, 32), i64_get(p, 40))
+            if vid >= 0 { is_enum_var = true }
+        }
+        if !is_enum_var && has_parens == 0 {
+            if !ty_is_enum(s, etid) {
+                diag_at(s, "E071", "type before '::' is not an enum", ln, cl)
+            } else {
+                diag_at(s, "E072", "unknown enum variant", ln, cl)
+            }
             return 0
         }
-        let eid = ty_elem(s, etid)
-        let vid = variant_lookup(s, eid, i64_get(p, 32), i64_get(p, 40))
-        if vid < 0 {
-            diag_at(s, "E072", "unknown enum variant", ln, cl)
-            return 0
+        if is_enum_var {
+            let vp = variant_at(s, vid)
+            let ameta = i64_get(p, 48)
+            let astart = __bit_and(ameta, 4294967295)
+            let argc = __bit_shr(ameta, 32)
+            let pcnt = i64_get(vp, 24)
+            if argc != pcnt {
+                diag_at(s, "E074", "wrong number of arguments for enum variant", ln, cl)
+                return 0
+            }
+            let pstart = i64_get(vp, 16)
+            mut i: i64 = 0
+            while i < argc {
+                let pty = i64_get(pay_at(s, pstart + i), 0)
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                if check_expr(s, aex, pty) == 0 { return 0 }
+                maybe_move_expr(s, aex, pty, ln)
+                i = i + 1
+            }
+            i64_set(p, 24, etid)
+            i64_set(p, 56, vid)
+            ty = etid
+        } else {
+            let fid = impl_fn_lookup(s, etid, i64_get(p, 32), i64_get(p, 40), 0)
+            if fid == -2 {
+                diag_at(s, "E089", "associated function is private to its module (add 'pub' to export)", ln, cl)
+                return 0
+            }
+            if fid < 0 {
+                if ty_is_enum(s, etid) {
+                    diag_at(s, "E072", "unknown enum variant or associated function", ln, cl)
+                } else {
+                    diag_at(s, "E072", "unknown associated function on type", ln, cl)
+                }
+                return 0
+            }
+            let fp = fn_at(s, fid)
+            let ameta = i64_get(p, 48)
+            let astart = __bit_and(ameta, 4294967295)
+            let argc = __bit_shr(ameta, 32)
+            if argc != i64_get(fp, 24) {
+                diag_at(s, "E051", "wrong number of arguments in associated function call", ln, cl)
+                return 0
+            }
+            let ps = i64_get(fp, 16)
+            let tmp_bt = __mem_alloc(128)
+            let tmp_bm = __mem_alloc(128)
+            mut tbc: i64 = 0
+            mut i: i64 = 0
+            while i < argc {
+                let pty = i64_get(param_at(s, ps + i), 16)
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                if check_expr(s, aex, pty) == 0 {
+                    mut rj: i64 = 0
+                    while rj < tbc {
+                        let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+                        if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+                        else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+                        rj = rj + 1
+                    }
+                    return 0
+                }
+                maybe_move_expr(s, aex, pty, ln)
+                if gget(s, 464) != 0 { return 0 }
+                let ak = i64_get(ast_at(s, aex), 0)
+                if (ak == 44 || ak == 45) && tbc < 16 {
+                    let btgt = expr_ref_origin(s, aex)
+                    if btgt >= 0 {
+                        i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
+                        if ak == 45 {
+                            i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
+                            i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
+                        } else {
+                            i64_set(tmp_bm, __bit_shl(tbc, 3), 0)
+                            i64_set(gget(s, 1264), __bit_shl(btgt, 3), i64_get(gget(s, 1264), __bit_shl(btgt, 3)) + 1)
+                            i64_set(gget(s, 1280), __bit_shl(btgt, 3), ln)
+                        }
+                        tbc = tbc + 1
+                    }
+                }
+                i = i + 1
+            }
+            mut rj: i64 = 0
+            while rj < tbc {
+                let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+                if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+                else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+                rj = rj + 1
+            }
+            let rty = i64_get(fp, 32)
+            mut total_args = argc
+            if ty_is_agg(s, rty) { total_args = total_args + 1 }
+            if total_args > gget(s, 496) { gset(s, 496, total_args) }
+            i64_set(p, 24, rty)
+            i64_set(p, 56, __bit_or(fid, __bit_shl(1, 32)))
+            if rty == 1 && exp != -1 {
+                diag_at(s, "E055", "cannot use result of 'void' function as a value", ln, cl)
+                return 0
+            }
+            ty = rty
         }
-        let vp = variant_at(s, vid)
-        let ameta = i64_get(p, 48)
-        let astart = __bit_and(ameta, 4294967295)
-        let argc = __bit_shr(ameta, 32)
-        let pcnt = i64_get(vp, 24)
-        if argc != pcnt {
-            diag_at(s, "E074", "wrong number of arguments for enum variant", ln, cl)
-            return 0
-        }
-        let pstart = i64_get(vp, 16)
-        mut i: i64 = 0
-        while i < argc {
-            let pty = i64_get(pay_at(s, pstart + i), 0)
-            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
-            if check_expr(s, aex, pty) == 0 { return 0 }
-            maybe_move_expr(s, aex, pty, ln)
-            i = i + 1
-        }
-        i64_set(p, 24, etid)
-        i64_set(p, 56, vid)
-        ty = etid
     } else if k == 33 {
         let astart = i64_get(p, 24)
         let cnt = i64_get(p, 32)
@@ -5385,6 +6755,9 @@ fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
     } else if k == 21 {
         ty = check_call_expr(s, idx, false)
         if ty == 0 { return 0 }
+    } else if k == 49 {
+        ty = check_gcall_expr(s, idx, false)
+        if ty == 0 { return 0 }
     } else {
         return 0
     }
@@ -5617,6 +6990,10 @@ fn sem_block(s: i64, blk: i64) -> bool {
             let ek = i64_get(ast_at(s, ex), 0)
             if ek == 28 {
                 if check_method_call(s, ex) == 0 { ok = false }
+            } else if ek == 32 {
+                if check_expr_ext(s, ex, -1) == 0 { ok = false }
+            } else if ek == 49 {
+                if check_gcall_expr(s, ex, true) == 0 { ok = false }
             } else if check_call_expr(s, ex, true) == 0 { ok = false }
         } else if k == 41 {
             if check_expr(s, i64_get(p, 24), 14) == 0 { ok = false }
@@ -5731,10 +7108,10 @@ fn sem_check(s: i64) -> bool {
     let src = gget(s, 0)
     let scnt = gget(s, 936)
     let ecnt = gget(s, 968)
-    let st_arr = __mem_alloc(scnt + 16)
-    let en_arr = __mem_alloc(ecnt + 16)
-    mem_zero(st_arr, scnt + 16)
-    mem_zero(en_arr, ecnt + 16)
+    let st_arr = __mem_alloc(1024)
+    let en_arr = __mem_alloc(1024)
+    mem_zero(st_arr, 1024)
+    mem_zero(en_arr, 1024)
     gset(s, 1064, st_arr)
     gset(s, 1072, en_arr)
 
@@ -5807,14 +7184,24 @@ fn sem_check(s: i64) -> bool {
         let flen = i64_get(fp, 8)
         let fm = i64_get(fp, 96)
         gset(s, 1232, fm)
+        mut owner_ty = i64_get(fp, 112)
+        if owner_ty != 0 {
+            owner_ty = resolve_type(s, owner_ty, 0)
+            if owner_ty == 0 { return false }
+            if !ty_is_struct(s, owner_ty) && !ty_is_enum(s, owner_ty) {
+                diag_at(s, "E071", "impl block target must be a struct or enum type", i64_get(fp, 56), i64_get(fp, 64))
+                return false
+            }
+            i64_set(fp, 112, owner_ty)
+        }
         let r_resolved = resolve_type(s, i64_get(fp, 32), 0)
         if r_resolved == 0 { return false }
         i64_set(fp, 32, r_resolved)
-        let is_main = fm == 0 && str_eq_buf(src + foff, flen, "main")
+        let is_main = fm == 0 && owner_ty == 0 && str_eq_buf(src + foff, flen, "main")
         mut j: i64 = 0
         while j < i {
             let jp = fn_at(s, j)
-            if i64_get(jp, 96) == fm && i64_get(jp, 8) == flen && mem_eq(src + i64_get(jp, 0), src + foff, flen) {
+            if i64_get(jp, 96) == fm && i64_get(jp, 112) == owner_ty && i64_get(jp, 8) == flen && mem_eq(src + i64_get(jp, 0), src + foff, flen) {
                 if is_main {
                     diag_at(s, "E011", "duplicate 'fn main()' declaration", i64_get(fp, 56), i64_get(fp, 64))
                 } else {
@@ -5858,7 +7245,7 @@ fn sem_check(s: i64) -> bool {
     }
 
     i = 0
-    while i < fcnt {
+    while i < gget(s, 112) {
         let fp = fn_at(s, i)
         gset(s, 1232, i64_get(fp, 96))
         gset(s, 472, i)
@@ -5941,7 +7328,7 @@ fn ast_expr_ty(s: i64, idx: i64) -> i64 {
     if k == 10 { return i64_get(p, 48) }
     if k == 11 { return i64_get(p, 40) }
     if k == 12 { return i64_get(p, 24) }
-    if k == 21 { return __bit_and(__bit_shr(i64_get(p, 56), 16), 65535) }
+    if k == 21 || k == 49 { return __bit_and(__bit_shr(i64_get(p, 56), 16), 65535) }
     if k == 24 { return i64_get(p, 40) }
     if k == 25 { return i64_get(p, 40) }
     if k == 26 { return i64_get(p, 40) }
@@ -5987,10 +7374,24 @@ fn emit_zero_owned(s: i64, lid: i64, ty: i64, boff: i64) {
 
 fn lower_zero_moved(s: i64, ex: i64, ty: i64) {
     if !ty_needs_drop(s, ty) { return }
-    let ep = ast_at(s, ex)
-    if i64_get(ep, 0) == 9 {
-        let sp = sym_at(s, i64_get(ep, 40))
-        emit_zero_owned(s, i64_get(sp, 48), ty, 0)
+    mut cur = ex
+    mut boff: i64 = 0
+    while cur >= 0 {
+        let ep = ast_at(s, cur)
+        let ek = i64_get(ep, 0)
+        if ek == 9 {
+            let sp = sym_at(s, i64_get(ep, 40))
+            emit_zero_owned(s, i64_get(sp, 48), ty, boff)
+            return
+        }
+        if ek == 30 {
+            let raw_bty = __bit_and(i64_get(ep, 56), 65535)
+            if ty_is_ref(s, raw_bty) { return }
+            boff = boff + i64_get(ep, 48)
+            cur = i64_get(ep, 24)
+        } else {
+            return
+        }
     }
 }
 
@@ -6407,6 +7808,63 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
         return res
     }
     if k == 32 {
+        let tag_meta = i64_get(p, 56)
+        if __bit_shr(tag_meta, 32) != 0 {
+            // Associated function call
+            let fid = __bit_and(tag_meta, 4294967295)
+            let fp = fn_at(s, fid)
+            let rty = i64_get(fp, 32)
+            let ameta = i64_get(p, 48)
+            let astart = __bit_and(ameta, 4294967295)
+            let argc = __bit_shr(ameta, 32)
+            let local_args = __mem_alloc(128)
+            mut i: i64 = 0
+            while i < argc {
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                let aty = ast_expr_ty(s, aex)
+                mut at: i64 = -1
+                if ty_is_slice(s, pty) && ty_is_array(s, aty) {
+                    at = lower_to_pair(s, aex, aty)
+                } else if pty == 16 && aty == 15 {
+                    let raw_t = lower_expr(s, aex)
+                    if raw_t < 0 { return -1 }
+                    at = alloc_temp(s)
+                    if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
+                } else {
+                    at = lower_expr(s, aex)
+                }
+                if at < 0 { return -1 }
+                i64_set(local_args, __bit_shl(i, 3), at)
+                i = i + 1
+            }
+            let ir_as = gget(s, 256)
+            if ir_as + argc > 131072 { diag_err(s, "E013", "IR arg buffer exceeded"); return -1 }
+            i = 0
+            while i < argc {
+                i64_set(gget(s, 248), __bit_shl(ir_as + i, 3), i64_get(local_args, __bit_shl(i, 3)))
+                i = i + 1
+            }
+            gset(s, 256, ir_as + argc)
+            mut rt_tmp: i64 = -1
+            if rty != 1 {
+                rt_tmp = alloc_temp(s)
+                if ty_is_agg(s, rty) {
+                    if !ir_emit(s, 7, rt_tmp, rty, 0) { return -1 }
+                }
+            }
+            let meta = __bit_or(__bit_shl(fid, 32), argc)
+            let meta2 = __bit_or(__bit_shl(rty, 32), ir_as)
+            if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+            i = 0
+            while i < argc {
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                lower_zero_moved(s, aex, pty)
+                i = i + 1
+            }
+            return rt_tmp
+        }
         let etid = i64_get(p, 24)
         let vid = i64_get(p, 56)
         let vp = variant_at(s, vid)
@@ -6646,6 +8104,95 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
         let mid = __bit_and(mmeta, 65535)
         let rty = __bit_and(__bit_shr(mmeta, 16), 65535)
         let ca = gget(s, 136)
+        if mid >= 1024 {
+            let fid = mid - 1024
+            let fp = fn_at(s, fid)
+            let self_mode = i64_get(fp, 120)
+            let ret_ty = i64_get(fp, 32)
+            let argc = __bit_shr(ameta, 32)
+            mut arg0: i64 = -1
+            if self_mode == 1 {
+                arg0 = lower_expr(s, recv)
+                if arg0 < 0 { return -1 }
+            } else if self_mode == 2 {
+                if ty_is_ref(s, rty) {
+                    arg0 = lower_expr(s, recv)
+                } else if expr_is_place(s, recv) {
+                    arg0 = lower_lval_addr(s, recv)
+                } else {
+                    let tv = lower_expr(s, recv)
+                    if tv < 0 { return -1 }
+                    arg0 = alloc_temp(s)
+                    if ty_is_agg(s, rty) {
+                        if !ir_emit(s, 28, arg0, tv, rty) { return -1 }
+                    } else {
+                        let slot_t = alloc_temp(s)
+                        if !ir_emit(s, 7, slot_t, rty, 0) { return -1 }
+                        if !ir_emit(s, 15, rty, slot_t, tv) { return -1 }
+                        if !ir_emit(s, 28, arg0, slot_t, rty) { return -1 }
+                    }
+                }
+                if arg0 < 0 { return -1 }
+            } else {
+                // self_mode == 3 (&mut self)
+                if ty_is_mut_ref(s, rty) {
+                    arg0 = lower_expr(s, recv)
+                } else {
+                    arg0 = lower_lval_addr(s, recv)
+                }
+                if arg0 < 0 { return -1 }
+            }
+            let local_args = __mem_alloc(128)
+            i64_set(local_args, 0, arg0)
+            mut i: i64 = 0
+            while i < argc {
+                let aex = i64_get(ca, __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + 1 + i), 16)
+                let aty = ast_expr_ty(s, aex)
+                mut at: i64 = -1
+                if ty_is_slice(s, pty) && ty_is_array(s, aty) {
+                    at = lower_to_pair(s, aex, aty)
+                } else if pty == 16 && aty == 15 {
+                    let raw_t = lower_expr(s, aex)
+                    if raw_t < 0 { return -1 }
+                    at = alloc_temp(s)
+                    if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
+                } else {
+                    at = lower_expr(s, aex)
+                }
+                if at < 0 { return -1 }
+                i64_set(local_args, __bit_shl(i + 1, 3), at)
+                i = i + 1
+            }
+            let total_argc = argc + 1
+            let ir_as = gget(s, 256)
+            if ir_as + total_argc > 131072 { diag_err(s, "E013", "IR arg buffer exceeded"); return -1 }
+            i = 0
+            while i < total_argc {
+                i64_set(gget(s, 248), __bit_shl(ir_as + i, 3), i64_get(local_args, __bit_shl(i, 3)))
+                i = i + 1
+            }
+            gset(s, 256, ir_as + total_argc)
+            mut rt_tmp: i64 = -1
+            if ret_ty != 1 {
+                rt_tmp = alloc_temp(s)
+                if ty_is_agg(s, ret_ty) {
+                    if !ir_emit(s, 7, rt_tmp, ret_ty, 0) { return -1 }
+                }
+            }
+            let meta = __bit_or(__bit_shl(fid, 32), total_argc)
+            let meta2 = __bit_or(__bit_shl(ret_ty, 32), ir_as)
+            if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+            if self_mode == 1 { lower_zero_moved(s, recv, rty) }
+            i = 0
+            while i < argc {
+                let aex = i64_get(ca, __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + 1 + i), 16)
+                lower_zero_moved(s, aex, pty)
+                i = i + 1
+            }
+            return rt_tmp
+        }
         if mid >= 9 && mid <= 16 {
             let st = lower_expr(s, recv)
             if st < 0 { return -1 }
@@ -7043,9 +8590,14 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
         if !ir_emit(s, 17, t, meta, ops) { return -1 }
         return t
     }
-    if k == 21 {
-        let astart = i64_get(p, 40)
-        let argc = i64_get(p, 48)
+    if k == 21 || k == 49 {
+        mut astart = i64_get(p, 40)
+        mut argc = i64_get(p, 48)
+        if k == 49 {
+            let am = i64_get(p, 40)
+            astart = __bit_and(am, 4294967295)
+            argc = __bit_shr(am, 32)
+        }
         let packed = i64_get(p, 56)
         let fid = __bit_and(packed, 65535)
         let rty = __bit_and(__bit_shr(packed, 16), 65535)
@@ -7078,7 +8630,6 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
                     if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
                 } else {
                     at = lower_expr(s, aex)
-                    lower_zero_moved(s, aex, pty)
                 }
             } else {
                 at = lower_expr(s, aex)
@@ -7108,6 +8659,16 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
         let meta = __bit_or(__bit_shl(fid, 32), argc)
         let meta2 = __bit_or(__bit_shl(rty, 32), ir_as)
         if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+        if __bit_and(fid, 32768) == 0 {
+            let fp = fn_at(s, fid)
+            i = 0
+            while i < argc {
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                lower_zero_moved(s, aex, pty)
+                i = i + 1
+            }
+        }
         return rt_tmp
     }
     return -1
@@ -7372,12 +8933,18 @@ fn lower_block(s: i64, blk: i64) -> bool {
                 let t = lower_expr(s, ex)
                 if t < 0 { return false }
                 let rty = gget(s, 480)
+                mut rt_val = t
+                if ty_is_agg(s, rty) && ty_needs_drop(s, rty) {
+                    rt_val = alloc_temp(s)
+                    if !ir_emit(s, 7, rt_val, rty, 0) { return false }
+                    if !ir_emit(s, 15, rty, rt_val, t) { return false }
+                }
                 lower_zero_moved(s, ex, rty)
                 emit_drops_down_to(s, 0)
                 if ty_is_agg(s, rty) {
-                    if !ir_emit(s, 42, rty, gget(s, 1080), t) { return false }
+                    if !ir_emit(s, 42, rty, gget(s, 1080), rt_val) { return false }
                 } else {
-                    if !ir_emit(s, 27, rty, t, 0) { return false }
+                    if !ir_emit(s, 27, rty, rt_val, 0) { return false }
                 }
             }
         } else if k == 14 {
@@ -8118,7 +9685,7 @@ fn emit_intr_stubs(s: i64) {
         add_fix(s, b + 41, b + 45, 19, 0)
     }
     mut id: i64 = 1
-    while id <= 28 {
+    while id <= 33 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             mut b: i64 = 0
             if id == 1 {
@@ -8198,6 +9765,22 @@ fn emit_intr_stubs(s: i64) {
                 add_fix(s, b + 122, b + 126, 22, 0)
             } else if id == 28 {
                 b = ehex(s, "4889C8C3")
+            } else if id == 29 {
+                b = ehex(s, "535657415441554883EC304889CE4889D74D31E44D31EDB9F6FFFFFFFF15000000004889C34883FBFF0F84940000004939FC0F836B000000C7442428000000004889D9488D54242C41B8010000004C8D4C242848C744242000000000FF150000000085C00F84300000008B44242885C00F842400000049BD01000000000000000FB644242C80F80A0F84150000004288042649FFC4E995FFFFFF4D85ED0F84200000004D85E40F840F00000042807C26FF0D0F850300000049FFCC4C89E0E90A00000048B8FFFFFFFFFFFFFFFF4883C430415D415C5F5E5BC3")
+                add_fix(s, b + 30, b + 34, 1, 0)
+                add_fix(s, b + 94, b + 98, 21, 0)
+            } else if id == 30 {
+                b = ehex(s, "5657415441554881EC280100004D89C44D89CD4881FAFF0000000F8739000000488D7C24204889CE4889D1F3A4C60700488D4C24204C89E24589E8FF150000000085C00F841000000089C04C39E80F8305000000E90A00000048B8FFFFFFFFFFFFFFFF4881C428010000415D415C5F5EC3")
+                add_fix(s, b + 61, b + 65, 52, 0)
+            } else if id == 31 {
+                b = ehex(s, "534883EC204889D34889C889D14889C2FF150000000085C00F841000000089C04839D80F8305000000E90A00000048B8FFFFFFFFFFFFFFFF4883C4205BC3")
+                add_fix(s, b + 18, b + 22, 53, 0)
+            } else if id == 32 {
+                b = ehex(s, "4883EC28FF15000000004883C428C3")
+                add_fix(s, b + 6, b + 10, 54, 0)
+            } else if id == 33 {
+                b = ehex(s, "4883EC28FF15000000004883C428C3")
+                add_fix(s, b + 6, b + 10, 55, 0)
             }
             i64_set(offs, __bit_shl(id, 3), b)
         }
@@ -8229,7 +9812,7 @@ fn codegen_x64(s: i64) -> bool {
     gset(s, 1152, 0)
     gset(s, 1312, 0)
     gset(s, 1336, 0)
-    mem_zero(gget(s, 672), 256)
+    mem_zero(gget(s, 672), 512)
 
     let ir = gget(s, 232)
     let icnt = gget(s, 240)
@@ -9069,6 +10652,10 @@ fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 46 { tgt = idata_rva + iat_base + 136 }
         else if kind == 47 { tgt = idata_rva + iat_base + 144 }
         else if kind == 48 { tgt = idata_rva + iat_base + 152 }
+        else if kind == 52 { tgt = idata_rva + iat_base + 160 }
+        else if kind == 53 { tgt = idata_rva + iat_base + 168 }
+        else if kind == 54 { tgt = idata_rva + iat_base + 176 }
+        else if kind == 55 { tgt = idata_rva + iat_base + 184 }
         else if kind == 4 { tgt = i64_get(pm + __bit_shl(idx, 5), 24) }
         else if kind == 5 { tgt = 4096 + gget(s, 600) }
         else if kind == 6 { tgt = 4096 + gget(s, 608) }
@@ -9137,9 +10724,9 @@ fn pe_build(s: i64) -> bool {
     mut iat_sz: i64 = 32
     mut id_raw: i64 = 512
     if is_sys {
-        iat_off = 208
-        iat_sz = 168
-        id_raw = 1024
+        iat_off = 240
+        iat_sz = 200
+        id_raw = 1536
     }
     mut bss_vs: i64 = 16
     mut bss_aligned: i64 = 4096
@@ -9232,7 +10819,7 @@ fn pe_build(s: i64) -> bool {
     u32_set(idp, 0, idata_rva + 40)
     u32_set(idp, 16, idata_rva + iat_off)
     mut cur: i64 = 104
-    if is_sys { cur = 376 }
+    if is_sys { cur = 440 }
     cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
     cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
     cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
@@ -9254,6 +10841,10 @@ fn pe_build(s: i64) -> bool {
         cur = idata_add_imp(idp, idata_rva, iat_off, 17, cur, "FindFirstFileA")
         cur = idata_add_imp(idp, idata_rva, iat_off, 18, cur, "FindNextFileA")
         cur = idata_add_imp(idp, idata_rva, iat_off, 19, cur, "FindClose")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 20, cur, "GetEnvironmentVariableA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 21, cur, "GetCurrentDirectoryA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 22, cur, "GetTickCount64")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 23, cur, "Sleep")
     }
     u32_set(idp, 12, idata_rva + cur)
     let dll = "kernel32.dll"
@@ -9723,17 +11314,17 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v0.2.0 (self-hosted in AVON)\nUsage: av build|run|check|test|fmt|new|clean [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v0.3.0 (self-hosted in AVON)\nUsage: av build|run|check|test|fmt|new|clean [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        put_str(0, "avon 0.2.0 (x86_64-windows-pe32+, stage2-self-hosted)\n")
+        put_str(0, "avon 0.3.0 (x86_64-windows-pe32+, stage2-self-hosted)\n")
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.2.0 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av new   <project-name>\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v0.3.0 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av new   <project-name>\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "new") {

@@ -1,0 +1,21 @@
+// AVON Standard Library — std.time (v0.3.0)
+// Native monotonic clock & sleep backed by Win32 GetTickCount64 / Sleep.
+
+pub fn now_ms() -> i64 {
+    return __time_now_ms()
+}
+
+pub fn sleep_ms(ms: i64) {
+    if ms <= 0 {
+        return
+    }
+    __time_sleep_ms(ms)
+}
+
+pub fn elapsed_ms(start_ms: i64) -> i64 {
+    let now = __time_now_ms()
+    if now < start_ms {
+        return 0
+    }
+    return now - start_ms
+}

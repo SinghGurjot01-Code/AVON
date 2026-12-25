@@ -1,6 +1,6 @@
 # AVON Syntax Reference
 
-This document summarizes AVON's concrete grammar in EBNF-style notation. All `v0.0.1`–`v0.2.0` syntax (variables, expressions, bitwise/floats, control flow, functions, arrays/slices, `Vec<T>`, `struct`/`enum`/tuples/`match`, `Option`/`Result`/`?`/`Box`, `&T`/`&mut T`/`*r`, `import`/`pub`) is implemented in `build\compiler\av.exe`; `v0.3.0+` items remain marked `[planned]`.
+This document summarizes AVON's concrete grammar in EBNF-style notation. All `v0.0.1`–`v0.3.0` syntax (variables, expressions, bitwise/floats, control flow, functions, arrays/slices, `Vec<T>`, `struct`/`enum`/tuples/`match`, `Option`/`Result`/`?`/`Box`, `&T`/`&mut T`/`*r`, `import`/`pub`, `impl`/`Self`, and user-defined generics `<T, ...>` + turbofish `::<T>`) is implemented in `build\compiler\av.exe`; `v0.4.0+` items remain marked `[planned]`.
 
 ---
 

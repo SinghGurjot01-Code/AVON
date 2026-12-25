@@ -346,3 +346,156 @@ pub fn str_set_remove(s: &mut StrSet, v: str) -> bool {
 pub fn str_set_len(s: &StrSet) -> i64 {
     return str_map_len(&s.inner)
 }
+
+// ============================================================================
+// v0.3.0 Idiomatic impl Methods on IntMap, StrMap, IntSet, StrSet
+// ============================================================================
+impl IntMap {
+    pub fn new() -> Self {
+        return int_map_new()
+    }
+
+    pub fn insert(&mut self, k: i64, v: i64) {
+        int_map_insert(&mut *self, k, v)
+    }
+
+    pub fn get(&self, k: i64) -> Option<i64> {
+        return int_map_get(self, k)
+    }
+
+    pub fn contains(&self, k: i64) -> bool {
+        return int_map_contains(self, k)
+    }
+
+    pub fn remove(&mut self, k: i64) -> Option<i64> {
+        return int_map_remove(&mut *self, k)
+    }
+
+    pub fn len(&self) -> i64 {
+        return self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return self.count == 0
+    }
+}
+
+impl StrMap {
+    pub fn new() -> Self {
+        return str_map_new()
+    }
+
+    pub fn insert(&mut self, k: str, v: i64) {
+        str_map_insert(&mut *self, k, v)
+    }
+
+    pub fn get(&self, k: str) -> Option<i64> {
+        return str_map_get(self, k)
+    }
+
+    pub fn contains(&self, k: str) -> bool {
+        return str_map_contains(self, k)
+    }
+
+    pub fn remove(&mut self, k: str) -> Option<i64> {
+        return str_map_remove(&mut *self, k)
+    }
+
+    pub fn len(&self) -> i64 {
+        return self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return self.count == 0
+    }
+}
+
+impl IntSet {
+    pub fn new() -> Self {
+        return int_set_new()
+    }
+
+    pub fn insert(&mut self, v: i64) -> bool {
+        return int_set_insert(&mut *self, v)
+    }
+
+    pub fn contains(&self, v: i64) -> bool {
+        return int_set_contains(self, v)
+    }
+
+    pub fn remove(&mut self, v: i64) -> bool {
+        return int_set_remove(&mut *self, v)
+    }
+
+    pub fn len(&self) -> i64 {
+        return int_set_len(self)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return int_set_len(self) == 0
+    }
+}
+
+impl StrSet {
+    pub fn new() -> Self {
+        return str_set_new()
+    }
+
+    pub fn insert(&mut self, v: str) -> bool {
+        return str_set_insert(&mut *self, v)
+    }
+
+    pub fn contains(&self, v: str) -> bool {
+        return str_set_contains(self, v)
+    }
+
+    pub fn remove(&mut self, v: str) -> bool {
+        return str_set_remove(&mut *self, v)
+    }
+
+    pub fn len(&self) -> i64 {
+        return str_set_len(self)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return str_set_len(self) == 0
+    }
+}
+
+// ============================================================================
+// Generic Stack<T> (v0.3.0)
+// ============================================================================
+pub struct Stack<T> {
+    items: Vec<T>,
+}
+
+impl<T> Stack<T> {
+    pub fn new() -> Self {
+        let v: Vec<T> = Vec::new()
+        return Self { items: v }
+    }
+
+    pub fn push(&mut self, val: T) {
+        self.items.push(val)
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        return self.items.pop()
+    }
+
+    pub fn peek(&self) -> Option<T> {
+        let n = self.items.len()
+        if n == 0 {
+            return None
+        }
+        return self.items.get(n - 1)
+    }
+
+    pub fn len(&self) -> i64 {
+        return self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return self.items.is_empty()
+    }
+}

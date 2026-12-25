@@ -3,6 +3,30 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.3.0] — 2026-12-25 (`impl` Methods, User-Defined Generics, `std.env`/`std.time`/`read_line` & VS Code Extension)
+
+### Added
+- **`impl` Methods & Associated Functions (`bootstrap/stage2/av2.av`):**
+  - `impl Type { [pub] fn ... }` for both structs and enums with `Self` resolution in types, struct literals (`Self { ... }`), and associated calls (`Self::helper(...)`).
+  - Full receiver modes: associated functions (`Type::new(...)`), immutable borrow (`&self`, including temporary rvalue receivers), mutable borrow (`&mut self`), and consuming by-value (`self`), with auto-deref, cross-module `pub` visibility (`E089`), borrow/mutability/aliasing checks (`E090`–`E095`), and standalone `::` call statements.
+- **User-Defined Generics via Compile-Time Monomorphization (`bootstrap/stage2/av2.av`):**
+  - Generic `struct Name<T, ...>`, `enum Name<T, ...>`, `fn name<T, ...>`, and `impl<T, ...> Name<T, ...>` instantiated on demand with name mangling and deduplication.
+  - Turbofish syntax (`id::<str>("hi")`, `Pair::<i32, str> { ... }`, `Stack::<i32>::new()`, `Either::<i32, str>::Left(42)`), expected-type inference (`Pair { ... }`, `Stack::new()`, `Either::Right(...)`), generic `match` patterns, automatic type-argument inference on generic function calls (including user-defined generic struct/enum parameters), and full RAII/move checking across monomorphized types.
+- **OS Intrinsics (`29..33`) & Standard Library Upgrades:**
+  - Native Win64 stubs assembled via `bootstrap/stage0/asm64.py` for `__stdin_read_line`, `__env_get`, `__cwd_get`, `__time_now_ms`, and `__time_sleep_ms` (4 new `kernel32.dll` imports: `GetEnvironmentVariableA`, `GetCurrentDirectoryA`, `GetTickCount64`, `Sleep`; compact 3-import `2,560 B` PE32+ preserved for normal binaries).
+  - [std/io/io.av](std/io/io.av): added `print_str`, `eprint`, `eprintln`, and `read_line() -> Result<str, str>`.
+  - [std/env/env.av](std/env/env.av) (`import std.env`): `args() -> Vec<str>`, `var(name: str) -> Option<str>`, `current_dir() -> Result<str, str>`.
+  - [std/time/time.av](std/time/time.av) (`import std.time`): `now_ms() -> i64`, `sleep_ms(ms: i64)`, `elapsed_ms(start_ms: i64) -> i64`.
+  - [std/collections/collections.av](std/collections/collections.av): added idiomatic `impl` methods on `IntMap`, `StrMap`, `IntSet`, `StrSet` (preserving all `v0.2.0` free functions) plus generic `Stack<T>` (`new`, `push`, `pop`, `peek`, `len`, `is_empty`).
+- **VS Code Extension ([editors/vscode/](editors/vscode/README.md)):**
+  - Complete `.av` language extension (`package.json`, `language-configuration.json`, `syntaxes/avon.tmLanguage.json`, `snippets/avon.json`, `README.md`), bundled in portable releases.
+- **RAII Fixes:** `lower_zero_moved` now walks field-access chains (`self.val`) and runs after `IR 26` (`CALL`), and `return` of owned aggregates copies to a temporary before zeroing local slots so `RET_SRET` never copies a null pointer.
+- **Examples, Packaging & Tests:** Added [examples/basics/generics_impl_env_time.av](examples/basics/generics_impl_env_time.av), WinGet `0.3.0` manifests, npm `0.3.0` bump, and expanded `tools/test/run_tests.py` to **229 tests** (`229/229 passed` on `build/compiler/av.exe`, `113/113 passed` on `av1`).
+- **Verified `v0.3.0` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av1` (`build/bootstrap/av.exe`): `55,296 B`, SHA-256 `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6`
+  - `av2.exe` (by `av1`): `982,528 B`, SHA-256 `9C6CBF2946D6574B1E81E4A98364C995DBA4077988A1AB180C8B5D21AE515543`
+  - `av2_gen2.exe` == `av2_gen3.exe` == `build/compiler/av.exe`: `983,040 B`, SHA-256 `BF530B8B00BF8980741F44EF09969DC399DE5AA27EBF5C58B469094BC713A4E3`
+
 ## [0.2.0] — 2026-12-25 (Borrowing & Lifetimes, Box RAII, Generic `Vec<T>`, `std.fs`/`std.path`/`std.collections`, `av fmt`, `av new` & Distribution Prep)
 
 ### Added

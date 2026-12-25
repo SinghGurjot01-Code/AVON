@@ -1,0 +1,80 @@
+{
+  "Main Entry Point": {
+    "prefix": "main",
+    "body": [
+      "fn main() {",
+      "    $0",
+      "}"
+    ],
+    "description": "AVON main entry point"
+  },
+  "Function Declaration": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:params}) -> ${3:i32} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Function declaration"
+  },
+  "Struct Declaration": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "    ${2:field}: ${3:i32},",
+      "}"
+    ],
+    "description": "Struct declaration"
+  },
+  "Enum Declaration": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Name} {",
+      "    ${2:VariantA},",
+      "    ${3:VariantB}(${4:i32}),",
+      "}"
+    ],
+    "description": "Enum declaration"
+  },
+  "Impl Block": {
+    "prefix": "impl",
+    "body": [
+      "impl ${1:Type} {",
+      "    pub fn new(${2:params}) -> Self {",
+      "        return Self { $0 }",
+      "    }",
+      "}"
+    ],
+    "description": "Implementation block"
+  },
+  "Generic Impl Block": {
+    "prefix": "implg",
+    "body": [
+      "impl<${1:T}> ${2:Type}<${1:T}> {",
+      "    pub fn ${3:method}(&self) -> ${4:void} {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Generic implementation block"
+  },
+  "Match Expression": {
+    "prefix": "match",
+    "body": [
+      "match ${1:value} {",
+      "    ${2:Pattern} => { $3 }",
+      "    _ => { $0 }",
+      "}"
+    ],
+    "description": "Exhaustive match statement/expression"
+  },
+  "For Range Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} in ${2:0}..${3:10} {",
+      "    $0",
+      "}"
+    ],
+    "description": "For range loop"
+  }
+}

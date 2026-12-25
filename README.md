@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.2.0-0D0E12">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.3.0-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-2%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-212%2F212%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-229%2F229%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
   <img alt="Target" src="https://img.shields.io/badge/target-Windows%20x86--64-0D0E12">
@@ -29,9 +29,9 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.2.0` — Borrowing, RAII Memory, `Vec<T>`, `std.fs`/`collections`, `av fmt` & `av new`** (`212/212` tests passing on self-hosted `build/compiler/av.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.3.0` — `impl` Methods, User-Defined Generics, `std.env`/`std.time`/`read_line` & VS Code Extension** (`229/229` tests passing on self-hosted `build/compiler/av.exe`, `113/113` on `av1`)
 
-## Quick Start (`v0.2.0` Self-Hosted `av`)
+## Quick Start (`v0.3.0` Self-Hosted `av`)
 
 ```avon
 fn main() {
@@ -57,7 +57,7 @@ Output:
 Hello, World!
 ```
 
-See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [docs/BORROWING.md](docs/BORROWING.md), [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av), and [examples/basics/fs_and_collections.av](examples/basics/fs_and_collections.av).
+See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [docs/BORROWING.md](docs/BORROWING.md), [editors/vscode/README.md](editors/vscode/README.md), [examples/basics/generics_impl_env_time.av](examples/basics/generics_impl_env_time.av), and [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av).
 
 ## Architectural Commitments
 
@@ -66,7 +66,7 @@ See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [d
 3. **True native executables** — Generated `.exe` binaries import only `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`). There is no interpreter, VM, CRT dependency, or hidden transpilation.
 4. **Honest incrementalism** — Only implemented and tested features are reported as working.
 
-## Implemented vs. Planned (`v0.2.0`)
+## Implemented vs. Planned (`v0.3.0`)
 
 | Feature | Status |
 | --- | --- |
@@ -80,10 +80,13 @@ See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [d
 | `struct`, `enum` (unit & payload, `::`), tuples (`nested.0.1`), exhaustive `match` stmt/expr, forward refs, cycle check (`E077`) | Implemented (`v0.0.7`) |
 | `Option<T>`, `Result<T, E>`, `?` propagation, `Box<T>` (RAII auto-drop, OOM trap, `try_new`, `into_inner`, `as_ref`/`as_mut`), `panic`/`assert` | Implemented (`v0.0.8`, `v0.2.0`) |
 | Borrowing & lifetimes (`&T`, `&mut T`, `*r`, `*r = v`, auto-deref, borrow checker & lifetime validation `E090`–`E095`) | Implemented (`v0.2.0`) |
-| Owned generic `Vec<T>` (`Vector<T>`), multi-file `import`/`pub`, `std.io`/`math`/`string`/`array`/`fs`/`path`/`collections`, portable `std` | Implemented (`v0.0.9`, `v0.2.0`) |
+| Owned generic `Vec<T>` (`Vector<T>`), multi-file `import`/`pub`, `std.io`/`math`/`string`/`array`/`fs`/`path`/`collections`/`env`/`time`, portable `std` | Implemented (`v0.0.9`–`v0.3.0`) |
+| `impl` methods & associated functions (`self`, `&self`, `&mut self`, `Self`, auto-deref, borrow/move checking) | Implemented (`v0.3.0`) |
+| User-defined generics (`struct Name<T>`, `enum Name<T>`, `fn f<T>`, `impl<T> Name<T>`, monomorphization, turbofish, inference) | Implemented (`v0.3.0`) |
+| VS Code `.av` extension (`editors/vscode/`: TextMate grammar, language config, snippets) | Implemented (`v0.3.0`) |
 | Self-hosted `av.exe` (`av2.av`), custom x86-64 codegen + `_chkstk`, 4-section PE32+ writer | Implemented (fixpoint verified) |
-| CLI: `av build [--release]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new`, `av clean`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.2.0`) |
-| User-defined generics & traits, `Arena`/`Rc<T>`/`unsafe`, Linux/macOS/Android targets | Planned (`v0.3.0`–`v1.0.0`) |
+| CLI: `av build [--release]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new`, `av clean`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.3.0`) |
+| Modular self-hosted compiler (`compiler/*.av`), Linux ELF64 target, traits, `Arena`/`Rc<T>`/`unsafe`, macOS/Android | Planned (`v0.4.0`–`v1.0.0`) |
 
 ## Build & Test
 
@@ -96,7 +99,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\build\build_bootstrap.ps1
 # 2. Build & verify Stage 2 self-hosted fixpoint into build/compiler/av.exe
 powershell -ExecutionPolicy Bypass -File .\tools\build\build_stage2.ps1
 
-# 3. Run the full v0.2.0 automated test suite (212/212)
+# 3. Run the full v0.3.0 automated test suite (229/229)
 $env:AV_COMPILER = ".\build\compiler\av.exe"
 python .\tools\test\run_tests.py
 ```
@@ -115,6 +118,7 @@ See [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) for the exact temporary role of `boot
 | `std/` | Planned standard library modules (`io`, `math`, `strings`, `collections`, `filesystem`, `networking`, `concurrency`) |
 | `targets/` | Architecture and OS ABI specifications (`x86_64`, `arm64`, `windows`, `linux`, `macos`, `android`) |
 | `tests/` | Automated unit, compiler, runtime, integration, and regression tests |
+| `editors/` | Official VS Code extension for `.av` files ([editors/vscode/README.md](editors/vscode/README.md)) |
 | `examples/` | Verified `.av` example programs (`hello_world/`, `basics/`) |
 | `tools/` | Build, test, and utility scripts |
 | `build/` | Generated executables, listings, and intermediate build artifacts |
