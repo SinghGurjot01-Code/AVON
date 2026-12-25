@@ -37,4 +37,6 @@ Write-Host "[AVON] av2_gen3.exe  : $((Get-Item $Av2Gen3).Length) bytes  SHA256=$
 if ($H2 -ne $H3) {
     throw "SELF-HOST FIXPOINT MISMATCH: av2_gen2 ($H2) != av2_gen3 ($H3)"
 }
+Copy-Item -Force $Av2Gen2 "$Root\build\compiler\av.exe"
+Write-Host "[AVON] Canonical self-hosted compiler: $Root\build\compiler\av.exe (SHA256=$H2)"
 Write-Host "[AVON] VERIFIED SELF-HOSTING FIXPOINT: SHA256(av2_gen2) == SHA256(av2_gen3)!"

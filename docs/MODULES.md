@@ -1,6 +1,6 @@
 # AVON Modules & Imports Specification
 
-**Status:** Design specification (`v0.0.9` / Stage 2 target). Single-file compilation is used in `v0.0.1`–`v0.0.5`.
+**Status:** Implemented in `v0.0.9`–`v0.1.0` (`import std.*`, relative `import`, `pub` visibility on `fn`/`struct`/`enum`, DAG cycle check `E088`, missing module `E087`, private access `E089`).
 
 ---
 

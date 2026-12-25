@@ -8120,27 +8120,100 @@ fn parse_av_toml(s: i64, has_out: bool) -> bool {
     return true
 }
 
+fn run_one_test(path_p: i64, path_len: i64) -> bool {
+    let s = state_init()
+    __mem_copy(gget(s, 432), path_p, path_len)
+    gset(s, 440, path_len)
+    let rt = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+    __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+    gset(s, 456, __str_len(rt))
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "test file must have the '.av' extension")
+        return false
+    }
+    if !parse_program(s) { return false }
+    if !sem_check(s) { return false }
+    if !ir_lower(s) { return false }
+    if !opt_run(s) { return false }
+    if !codegen_x64(s) { return false }
+    if !pe_build(s) { return false }
+    if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+        diag_err(s, "E009", "unable to write test executable")
+        return false
+    }
+    let rc = __run_exe(gget(s, 448), gget(s, 456))
+    __file_delete(gget(s, 448), gget(s, 456))
+    if rc == 0 {
+        put_str(0, "[PASS] ")
+        put_bytes(0, path_p, path_len)
+        put_nl(0)
+        return true
+    }
+    put_str(1, "[FAIL] ")
+    put_bytes(1, path_p, path_len)
+    put_str(1, " (exit=")
+    put_u64(s, 1, rc)
+    put_str(1, ")\n")
+    return false
+}
+
 fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Stage 2 Compiler v0.0.9 (self-hosted in AVON)\nUsage: av2 build|run|check [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v0.1.0 (self-hosted in AVON)\nUsage: av build|run|check|test|clean [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        put_str(0, "avon 0.0.9 (x86_64-windows-pe32+, stage2-self-hosted)\n")
+        put_str(0, "avon 0.1.0 (x86_64-windows-pe32+, stage2-self-hosted)\n")
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.0.9 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v0.1.0 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av clean\n  av --version | version\n  av --help    | help\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "clean") {
+        let rt = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+        __file_delete(__str_ptr(rt), __str_len(rt))
+        if parse_av_toml(s, false) && gget(s, 456) > 0 {
+            __file_delete(gget(s, 448), gget(s, 456))
+        }
+        put_str(0, "Cleaned build artifacts.\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "test") {
+        mut passed: i64 = 0
+        mut total: i64 = 0
+        if argc == 2 {
+            if !parse_av_toml(s, false) {
+                diag_err(s, "E001", "missing test .av file (and no av.toml found)")
+                __exit(1)
+            }
+            total = 1
+            if run_one_test(gget(s, 432), gget(s, 440)) { passed = 1 }
+        } else {
+            mut ti: i64 = 2
+            while ti < argc {
+                let tlen = __arg_copy(ti, tmp, 1020)
+                total = total + 1
+                if run_one_test(tmp, tlen) { passed = passed + 1 }
+                ti = ti + 1
+            }
+        }
+        put_str(0, "Passed ")
+        put_u64(s, 0, passed)
+        put_str(0, "/")
+        put_u64(s, 0, total)
+        put_nl(0)
+        if passed != total { __exit(1) }
         return
     }
     if str_eq_buf(tmp, c1len, "check") { gset(s, 728, 1) }
     else if str_eq_buf(tmp, c1len, "run") { gset(s, 736, 1) }
     else if !str_eq_buf(tmp, c1len, "build") {
-        diag_err(s, "E001", "unknown command (use 'build', 'run', 'check', or '--help')")
+        diag_err(s, "E001", "unknown command (use 'build', 'run', 'check', 'test', 'clean', or '--help')")
         __exit(1)
     }
 

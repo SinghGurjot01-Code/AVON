@@ -1,6 +1,6 @@
 # AVON Standard Library Specification
 
-**Status:** Architectural layout (`v0.1.0` core vs. post-`v0.1.0` planned). Only compiler-intrinsic `print(value)` is active in `v0.0.1` (`v0.0.2` extends `print` to primitives).
+**Status:** Core `v0.1.0` modules (`std.io`, `std.math`, `std.string`, `std.array`) are implemented in pure AVON under `D:\AVON\std\`; `std.fs`, `std.path`, `std.collections`, `std.net`, etc. remain planned for `v0.2.0+`.
 
 ---
 

@@ -3,6 +3,22 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.1.0] — 2026-12-25 (First Usable Language — Canonical Self-Hosted `av.exe`, `av test`, `av clean` & Tutorial)
+
+### Added
+- **CLI subcommands (`bootstrap/stage2/av2.av`):**
+  - `av test [<file1.av> ...]` — compiles and executes `.av` test files (or the `av.toml` `[package]` entry when no files are passed), printing `[PASS]` / `[FAIL]` per file, a pass/fail summary, and exiting non-zero on any failure.
+  - `av clean` — removes generated build outputs (`av_run_tmp.exe`, `av_test_tmp.exe`, and the `av.toml` package binary if present).
+  - Updated `--version` (`avon 0.1.0 (x86_64-windows-pe32+, stage2-self-hosted)`) and `--help`.
+- **Canonical self-hosted compiler (`tools/build/build_stage2.ps1`):** Copies the verified self-hosting fixpoint `av2_gen2.exe` to `D:\AVON\build\compiler\av.exe` (keeping the Stage 1 assembly seed untouched at `D:\AVON\build\bootstrap\av.exe`).
+- **Getting-started tutorial:** Added [docs/TUTORIAL.md](docs/TUTORIAL.md) covering installation/build, variables, control flow, functions, floats/strings/arrays, structs/enums/tuples/`match`, `Option`/`Result`/`?`/`Box`, modules & core stdlib, and `av.toml` + `av test`/`av clean`.
+- **Full-stack integration & CLI tests:** Expanded `tools/test/run_tests.py` to **191 tests** (`v010/cli_test_and_clean`, `v010/full_language_integration`) on `D:\AVON\build\compiler\av.exe` (`191/191 passed`) while keeping `113/113 passed` on `av1`.
+- **Verified `v0.1.0` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av2.exe` (by `av1`): `698,368 B`, SHA-256 `3027770C15EC604C8731977B2467B0FEC90225636516B432CA2DEDBDDCA460B7`
+  - `av2_gen2.exe` (by `av2.exe`): `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
+  - `av2_gen3.exe` (by `av2_gen2.exe`): `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
+  - Canonical `D:\AVON\build\compiler\av.exe`: `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
+
 ## [0.0.9] — 2026-12-25 (Modules `import`, `pub` Visibility, Pure-AVON Core Stdlib, `av.toml` & `--release`)
 
 ### Added

@@ -1,6 +1,6 @@
 # AVON Type System Specification
 
-**Status:** Finalized design for `v0.1.0` (with `[v0.0.1]` / `[v0.0.2]` / `[planned]` tags distinguishing what `av.exe` currently enforces).
+**Status:** Implemented for `v0.1.0` in canonical self-hosted `D:\AVON\build\compiler\av.exe` (all signed/unsigned/platform integers, `f32`/`f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, structs, enums, tuples, `Option<T>`, `Result<T, E>`, `Box<T>`). User-defined generics & borrows are `v0.2.0+`.
 
 ---
 

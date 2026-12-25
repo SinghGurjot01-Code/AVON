@@ -1,6 +1,6 @@
 # AVON Language Specification
 
-**Status:** Finalized v0.1.0 specification baseline (`[v0.0.1]` implemented; `[v0.0.2]`–`[v0.1.0]` and `[planned]` clearly marked)
+**Status:** `v0.1.0` implemented & verified in canonical self-hosted `D:\AVON\build\compiler\av.exe` (`191/191` tests); post-`v0.1.0` items (`[v0.2.0+]` / `[planned]`) clearly marked.
 **Extension:** `.av` | **Encoding:** UTF-8 (LF `\n` and CRLF `\r\n` both accepted)
 **Slogan:** *"Simple to write. Fast to run. Powerful when needed."*
 

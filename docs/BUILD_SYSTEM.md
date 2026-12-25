@@ -1,6 +1,6 @@
 # AVON Build System & CLI Specification
 
-**Status:** Partial (`v0.0.1` implements `av build`, `-o`, `--emit-tokens`, `--emit-ast`, `--emit-ir`, `--version`, `--help`; remaining items planned as marked).
+**Status:** `v0.1.0` implements `av build [--release] [-o] [--emit-*]`, `av run`, `av check`, `av test`, `av clean`, `--version`, `--help`, and minimal `av.toml` (`[package]` `name`/`entry`); `av fmt` and package lockfiles remain planned for `v0.2.0+`.
 
 ---
 

@@ -1,6 +1,6 @@
 # AVON Error Handling Specification
 
-**Status:** Design specification (`v0.0.8` target for `Option<T>` / `Result<T, E>`; runtime traps land alongside checked arithmetic in `v0.0.3` and bounds checks in `v0.0.6`).
+**Status:** Implemented in `v0.0.8`–`v0.1.0` (`Option<T>`, `Result<T, E>`, `?` propagation, `panic`, `assert`, checked arithmetic traps, and bounds-check traps all verified in `D:\AVON\build\compiler\av.exe`).
 
 ---
 

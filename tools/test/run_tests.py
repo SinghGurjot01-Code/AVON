@@ -164,7 +164,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V009 = "avon 0.0.9" in _ver_out or "avon 0.1.0" in _ver_out
+    IS_V010 = "avon 0.1.0" in _ver_out
+    IS_V009 = IS_V010 or ("avon 0.0.9" in _ver_out)
     IS_V008 = IS_V009 or ("avon 0.0.8" in _ver_out)
     IS_V007 = IS_V008 or ("avon 0.0.7" in _ver_out)
     IS_V006 = IS_V007 or ("avon 0.0.6" in _ver_out)
@@ -1722,6 +1723,100 @@ fn main() {
         test("v009/project_demo_toml_release", t_v009_project_demo_toml_and_release)
         test("v009/stdlib_all_4_modules", t_v009_stdlib_all_modules)
         test("v009/err_E087_E088_E089", t_v009_circular_and_visibility_errors)
+
+    # 21. v0.1.0 First Usable Language (av test, av clean, full end-to-end integration)
+    if IS_V010:
+        def t_v010_cli_test_and_clean():
+            tdir = os.path.join(OUT_DIR, "v010_cli")
+            os.makedirs(tdir, exist_ok=True)
+            t_ok1 = os.path.join(tdir, "t_ok1.av")
+            t_ok2 = os.path.join(tdir, "t_ok2.av")
+            t_fail = os.path.join(tdir, "t_fail.av")
+            with open(t_ok1, "w", encoding="utf-8") as f:
+                f.write("fn main() { assert(2 + 2 == 4) }\n")
+            with open(t_ok2, "w", encoding="utf-8") as f:
+                f.write('import std.math\nfn main() { assert(gcd(12, 8) == 4) }\n')
+            with open(t_fail, "w", encoding="utf-8") as f:
+                f.write('fn main() { assert(false, "expected fail") }\n')
+
+            # av test passing 2 files
+            r = run([AV_EXE, "test", t_ok1, t_ok2])
+            assert r.returncode == 0 and "Passed 2/2" in r.stdout, r.stdout + r.stderr
+
+            # av test failing 1 of 2 files
+            r = run([AV_EXE, "test", t_ok1, t_fail])
+            assert r.returncode != 0 and "Passed 1/2" in r.stdout and "[FAIL]" in r.stderr, r.stdout + r.stderr
+
+            # av test + av build + av clean in av.toml project
+            proj = os.path.join(ROOT, "examples", "project_demo")
+            r = run([AV_EXE, "test"], cwd=proj)
+            assert r.returncode == 0 and "Passed 1/1" in r.stdout, r.stdout + r.stderr
+            r = run([AV_EXE, "build"], cwd=proj)
+            assert r.returncode == 0, r.stderr
+            built_exe = os.path.join(proj, "project_demo.exe")
+            assert os.path.isfile(built_exe), "expected project_demo.exe from av.toml"
+            r = run([AV_EXE, "clean"], cwd=proj)
+            assert r.returncode == 0 and "Cleaned" in r.stdout, r.stdout + r.stderr
+            assert not os.path.exists(built_exe), "av clean did not delete project_demo.exe"
+            return "av test (2/2 pass, 1/2 fail, av.toml) + av clean ok"
+
+        def t_v010_full_language_integration():
+            src = os.path.join(OUT_DIR, "v010_full.av")
+            code = """import std.io
+import std.math
+import std.string
+import std.array
+
+struct Stats {
+    sum: i32,
+    peak: i32,
+    root: f64,
+}
+
+enum Status {
+    Ready(Stats),
+    Empty,
+}
+
+fn analyze(xs: [i32]) -> Result<Status, str> {
+    if xs.len() == 0 { return Ok(Status::Empty) }
+    let pk = arr_max_i32(xs)
+    if pk.is_none() { return Error("unreachable") }
+    let s = sum_i32(xs)
+    let st = Stats { sum: s, peak: pk.unwrap(), root: sqrt_f64(s as f64) }
+    return Ok(Status::Ready(st))
+}
+
+fn run_pipeline(xs: [i32]) -> Result<i32, str> {
+    let status = analyze(xs)?
+    return match status {
+        Status::Empty => Ok(0),
+        Status::Ready(st) => Ok(st.sum + st.peak + (st.root as i32)),
+    }
+}
+
+fn main() {
+    let data = [3, 6, 7]
+    let total = run_pipeline(data).unwrap()
+    assert(total == 27, "16 + 7 + 4 = 27")
+    mut bx = Box::new((total, concat("AVON-", "0.1.0")))
+    let tup = bx.get()
+    assert(tup.0 == 27)
+    assert(eq(tup.1, "AVON-0.1.0"))
+    println(tup.1)
+    print(tup.0)
+    bx.free()
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v010_full", ["--release"])
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "AVON-0.1.0\n27\n", repr(e.stdout)
+            return "full v0.1.0 stack (stdlib+struct+enum+tuple+match+Result/?+Box+--release) ok"
+
+        test("v010/cli_test_and_clean", t_v010_cli_test_and_clean)
+        test("v010/full_language_integration", t_v010_full_language_integration)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
