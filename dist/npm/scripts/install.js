@@ -94,6 +94,39 @@ async function main() {
   );
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  // Best-effort: register `.av` Windows File Explorer icon (HKCU, no admin required)
+  const fileIco = path.join(rootDir, "assets", "avon-file.ico");
+  const avExe = path.join(rootDir, "bin", "av.exe");
+  if (fs.existsSync(fileIco)) {
+    try {
+      const icoEsc = fileIco.replace(/'/g, "''");
+      const exeEsc = avExe.replace(/'/g, "''");
+      const psScript = [
+        "$ext='HKCU:\\Software\\Classes\\.av';",
+        "$prog='HKCU:\\Software\\Classes\\AVON.SourceFile';",
+        "New-Item -Path $ext -Force | Out-Null;",
+        "Set-ItemProperty -Path $ext -Name '(Default)' -Value 'AVON.SourceFile';",
+        "Set-ItemProperty -Path $ext -Name 'Content Type' -Value 'text/plain';",
+        "Set-ItemProperty -Path $ext -Name 'PerceivedType' -Value 'text';",
+        "New-Item -Path $prog -Force | Out-Null;",
+        "Set-ItemProperty -Path $prog -Name '(Default)' -Value 'AVON Source File';",
+        "New-Item -Path \"$prog\\DefaultIcon\" -Force | Out-Null;",
+        `Set-ItemProperty -Path "$prog\\DefaultIcon" -Name '(Default)' -Value '"${icoEsc}",0';`,
+        "New-Item -Path \"$prog\\shell\\RunWithAVON\\command\" -Force | Out-Null;",
+        "Set-ItemProperty -Path \"$prog\\shell\\RunWithAVON\" -Name '(Default)' -Value 'Run with AVON';",
+        `Set-ItemProperty -Path "$prog\\shell\\RunWithAVON" -Name 'Icon' -Value '"${icoEsc}",0';`,
+        `Set-ItemProperty -Path "$prog\\shell\\RunWithAVON\\command" -Name '(Default)' -Value 'cmd.exe /k ""${exeEsc}" run "%1""';`,
+        "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class AvSh{[DllImport(\"shell32.dll\")]public static extern void SHChangeNotify(uint e,uint f,IntPtr a,IntPtr b);}' -ErrorAction SilentlyContinue;",
+        "[AvSh]::SHChangeNotify(0x08000000,0,[IntPtr]::Zero,[IntPtr]::Zero);"
+      ].join(" ");
+      execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript], { stdio: "ignore" });
+      console.log(`[avon-lang] Registered .av Windows File Explorer icon.`);
+    } catch (_) {
+      // Non-fatal if Windows policy restricts HKCU registry updates
+    }
+  }
+
   console.log(`[avon-lang] Installed AVON v${VERSION} native toolchain.`);
 }
 

@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.5.0"
+$Version = "0.5.1"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -22,6 +22,15 @@ if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "bin") | Out-Null
 
 Copy-Item $AvExe (Join-Path $StageDir "bin\av.exe")
+New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "assets") | Out-Null
+foreach ($ico in @("avon-file.ico", "avon.ico")) {
+    $srcIco = Join-Path $Root "assets\$ico"
+    if (Test-Path $srcIco) { Copy-Item $srcIco (Join-Path $StageDir "assets\$ico") }
+}
+foreach ($sc in @("install.ps1", "uninstall.ps1")) {
+    $srcSc = Join-Path $Root "tools\scripts\$sc"
+    if (Test-Path $srcSc) { Copy-Item $srcSc (Join-Path $StageDir $sc) }
+}
 Copy-Item -Recurse (Join-Path $Root "std") (Join-Path $StageDir "std")
 Copy-Item -Recurse (Join-Path $Root "examples") (Join-Path $StageDir "examples")
 Copy-Item -Recurse (Join-Path $Root "docs") (Join-Path $StageDir "docs")

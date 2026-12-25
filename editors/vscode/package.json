@@ -2,8 +2,9 @@
   "name": "avon-lang",
   "displayName": "AVON Language Support",
   "description": "Syntax highlighting, bracket matching, and code snippets for the AVON programming language (.av).",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "laroft",
+  "icon": "icons/avon-icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,6 +35,10 @@
         "extensions": [
           ".av"
         ],
+        "icon": {
+          "light": "./icons/avon-light.svg",
+          "dark": "./icons/avon-dark.svg"
+        },
         "configuration": "./language-configuration.json"
       }
     ],

@@ -13,4 +13,4 @@ npm install -g avon-lang
 av --version
 ```
 
-During installation, `scripts/install.js` downloads the official GitHub Release ZIP and `SHA256SUMS.txt`, verifies the SHA-256 digest using Node's `crypto` module, and refuses to extract or execute if verification fails.
+During installation, `scripts/install.js` downloads the official GitHub Release ZIP and `SHA256SUMS.txt` from [SinghGurjot01-Code/AVON](https://github.com/SinghGurjot01-Code/AVON), verifies the SHA-256 digest using Node's `crypto` module (refusing to extract unverified binaries), extracts `av.exe` + `std/`, and registers the `.av` Windows File Explorer file icon.

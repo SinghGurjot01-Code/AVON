@@ -3,6 +3,15 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.5.1] — 2026-12-25 (Public GitHub & npm Launch, Global Windows Installer & `.av` Icons)
+
+### Added
+- **Windows `.av` File Explorer & App Icons:** Added multi-resolution (`16×16`–`256×256`) [assets/avon-file.ico](assets/avon-file.ico) (document-page icon with AVON emblem) and [assets/avon.ico](assets/avon.ico).
+- **Per-User Global Windows Installer & Uninstaller:** Added [tools/scripts/install.ps1](tools/scripts/install.ps1) and [tools/scripts/uninstall.ps1](tools/scripts/uninstall.ps1) (bundled into portable release ZIPs via `package_release.ps1`) to install AVON into `%LOCALAPPDATA%\Programs\AVON` (`C:` drive, no admin required), configure User `PATH`, register the `.av` Windows File Explorer icon + "Run with AVON" context menu, and install the VS Code extension.
+- **VS Code `.av` Language Icons:** Added light/dark SVGs and extension icon in [editors/vscode/icons/](editors/vscode/package.json).
+- **Public npm Package (`avon-lang@0.5.1`):** Upgraded [dist/npm/scripts/install.js](dist/npm/scripts/install.js) to verify SHA-256 from public GitHub Releases and automatically register the `.av` File Explorer icon on Windows.
+- **Verified `v0.5.1` Stage 3 fixpoint:** `1,114,624 B`, SHA-256 `6F5E0885E1001E41DE2A14317B68C512B7B1C70D722D690A9822E9BE1D5B0CF7` (`238/238` tests passing).
+
 ## [0.5.0] — 2026-12-25 (`trait` & Generic Trait Bounds, `const`, `type` Aliases & `f"..."` String Interpolation)
 
 ### Added

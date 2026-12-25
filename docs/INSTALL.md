@@ -15,8 +15,15 @@
 Get-FileHash -Algorithm SHA256 .\avon-v0.4.0-windows-x86_64.zip
 ```
 
-3. Extract to a folder such as `C:\Tools\avon` (contains `bin\av.exe`, `std\`, `examples\`, `docs\`, `editors\vscode\`).
-4. Add `C:\Tools\avon\bin` to your `PATH`:
+3. Extract the ZIP and run the included global installer (installs to `C:\Users\<user>\AppData\Local\Programs\AVON`, adds `av` to User `PATH`, registers the Windows File Explorer `.av` file icon, and installs the VS Code extension — no admin required):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+*(To uninstall later, run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\AVON\uninstall.ps1"`.)*
+
+Or install manually by extracting to a folder such as `C:\Tools\avon` and adding `C:\Tools\avon\bin` to your `PATH`:
 
 **PowerShell (persistent user PATH):**
 ```powershell
