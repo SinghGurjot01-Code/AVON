@@ -1,0 +1,61 @@
+name: AVON Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.4.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows-x64:
+    name: Build, Verify & Publish AVON Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Stage 1 seed & Stage 3 self-hosted fixpoint
+        run: |
+          .\tools\build\build_bootstrap.ps1
+          .\tools\build\build_stage3.ps1
+
+      - name: Run Stage 3 test suite
+        run: |
+          $env:AV_COMPILER = ".\build\compiler\av.exe"
+          python .\tools\test\run_tests.py
+
+      - name: Package portable release ZIP & SHA256SUMS
+        run: .\tools\build\package_release.ps1
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $zip = (Get-ChildItem dist\releases\avon-*-windows-x86_64.zip | Select-Object -First 1).FullName
+          $sums = (Resolve-Path dist\releases\SHA256SUMS.txt).Path
+          $notes = (Get-ChildItem dist\releases\RELEASE_NOTES_*.md | Select-Object -First 1).FullName
+          if (-not $zip -or -not $notes) { throw "Release artifacts missing under dist\releases" }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip $sums --clobber
+          } else {
+            gh release create $tag $zip $sums --title "AVON $tag" --notes-file $notes
+          }

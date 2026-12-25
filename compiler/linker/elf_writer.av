@@ -92,7 +92,7 @@ pub fn elf_build(s: i64) -> bool {
     // PT_LOAD 1: .rdata + Linux syscall dispatch table (PF_R = 4)
     elf_write_phdr(buf, 120, 1, 4, rdata_rva, base + rdata_rva, rdata_total, rdata_total, 4096)
     // PT_LOAD 2: .bss (PF_R | PF_W = 6, filesz = 0, memsz = bss_vs)
-    elf_write_phdr(buf, 176, 1, 6, shdr_foff, base + bss_rva, 0, bss_vs, 4096)
+    elf_write_phdr(buf, 176, 1, 6, 0, base + bss_rva, 0, bss_vs, 4096)
 
     // ---- .text at file offset 0x1000 ----
     if gget(s, 400) > 0 {

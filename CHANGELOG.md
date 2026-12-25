@@ -3,6 +3,19 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.4.1] — 2026-12-25 (Linux x86-64 ELF64 Hardening & GitHub Actions Windows + Live Ubuntu CI)
+
+### Fixed
+- **Linux ELF64 `.bss` `PT_LOAD` Alignment ([compiler/linker/elf_writer.av](compiler/linker/elf_writer.av)):** Set `PT_LOAD 2` (`.bss`, `p_filesz = 0`) `p_offset = 0` so `(p_offset % 4096) == (p_vaddr % 4096)` holds unconditionally across all 3 `PT_LOAD` segments; tightened `parse_elf64` validator in `tools/test/run_tests.py`.
+- **Linux `_start` 16-Byte Stack Alignment ([compiler/codegen/codegen.av](compiler/codegen/codegen.av)):** Emit `sub rsp, 32` (`4883EC20`) for Linux ELF64 entry (where the Linux kernel enters with `RSP % 16 == 0`) while keeping `sub rsp, 40` (`4883EC28`) for Windows PE32+.
+- **Linux `std.fs` `stat` Trampoline ([compiler/codegen/codegen.av](compiler/codegen/codegen.av)):** Added Linux `sys_stat` (syscall `#4`) trampoline at dispatch slot `128` (`GetFileAttributesA`), enabling native `std.fs::exists`, `is_dir`, `is_file`, `metadata`, and `append_file` on Linux x86-64.
+
+### Added
+- **GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Automated `windows-latest` job (Stage 1 `113/113`, Stage 3 3-gen SHA-256 fixpoint, Stage 3 `232/232`, zero local-path check, cross-compilation of 11 Linux ELF64 binaries + Windows stdout baselines) chained into an `ubuntu-latest` job that verifies ELF64 headers (`file`/`readelf`) and executes all 11 AVON Linux binaries natively on the Linux kernel with exact Windows/Linux output parity.
+- **GitHub Actions Release Workflow ([.github/workflows/release.yml](.github/workflows/release.yml)):** Automated verified Windows x86-64 portable ZIP + `SHA256SUMS.txt` GitHub Release publishing on `v*` tags.
+- **Verified `v0.4.1` 3-generation Stage 3 modular self-hosting fixpoint:**
+  - `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,000,448 B`, SHA-256 `1613A298329DBF5A904D1664C7E71110FD6067F4CE10614E47F7E81BC00BE2EF`
+
 ## [0.4.0] — 2026-12-25 (Modular Stage 3 Self-Hosted Compiler `compiler/*.av` & Native Linux x86-64 Static ELF64 Backend)
 
 ### Added

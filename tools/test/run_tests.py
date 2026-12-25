@@ -172,7 +172,7 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V040 = "avon 0.4.0" in _ver_out
+    IS_V040 = "avon 0.4." in _ver_out
     IS_V030 = IS_V040 or ("avon 0.3.0" in _ver_out)
     IS_V020 = IS_V030 or ("avon 0.2.0" in _ver_out)
     IS_V010 = IS_V020 or ("avon 0.1.0" in _ver_out)
@@ -184,7 +184,7 @@ def main() -> int:
     # 3. CLI version / help / errors
     def t_cli_ver_help():
         if IS_V040:
-            exp_ver = "avon 0.4.0"
+            exp_ver = "avon 0.4."
         elif IS_V030:
             exp_ver = "avon 0.3.0"
         elif IS_V020:
@@ -2616,8 +2616,7 @@ fn main() {
                     for i in range(e_phnum):
                         p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = struct.unpack_from("<IIQQQQQQ", raw, e_phoff + i * 56)
                         assert p_type == 1, f"Expected PT_LOAD, got {p_type}"
-                        if p_filesz > 0:
-                            assert (p_offset % 4096) == (p_vaddr % 4096), f"Misaligned PT_LOAD {i}"
+                        assert (p_offset % 4096) == (p_vaddr % 4096), f"Misaligned PT_LOAD {i}"
                         phdrs.append({"flags": p_flags, "offset": p_offset, "vaddr": p_vaddr, "filesz": p_filesz, "memsz": p_memsz})
                     shdrs = []
                     for i in range(e_shnum):

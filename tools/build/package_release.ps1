@@ -1,9 +1,9 @@
-﻿# AVON v0.4.0 Release Packager (Windows x86-64)
+﻿# AVON v0.4.1 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.4.0"
+$Version = "0.4.1"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."

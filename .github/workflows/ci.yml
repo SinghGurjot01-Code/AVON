@@ -1,0 +1,173 @@
+name: AVON CI (Windows x64 + Live Linux ELF64)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows-x64:
+    name: Windows x86-64 (Bootstrap, Stage 3 Fixpoint & Cross-Compile)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Stage 1 assembly seed (av1)
+        run: .\tools\build\build_bootstrap.ps1
+
+      - name: Run Stage 1 test suite (113 tests)
+        run: python .\tools\test\run_tests.py
+
+      - name: Build Stage 3 modular self-hosted compiler & verify SHA-256 fixpoint
+        run: .\tools\build\build_stage3.ps1
+
+      - name: Run Stage 3 test suite (232 tests)
+        run: |
+          $env:AV_COMPILER = ".\build\compiler\av.exe"
+          python .\tools\test\run_tests.py
+
+      - name: Verify zero hardcoded local paths
+        run: |
+          $p1 = 'D:' + '\AVON'
+          $p2 = 'D:' + '\\AVON'
+          $m1 = git grep -i -F $p1 2>$null
+          $m2 = git grep -i -F $p2 2>$null
+          if ($m1 -or $m2) {
+            Write-Error "Hardcoded local path detected in tracked files!"
+            exit 1
+          }
+          $global:LASTEXITCODE = 0
+          Write-Host "[AVON CI] Portable path check passed (0 matches)."
+
+      - name: Cross-compile Linux x86-64 ELF64 suite & capture Windows parity baselines
+        run: |
+          $Out = "build\linux_ci"
+          $Exp = "$Out\expected"
+          New-Item -ItemType Directory -Force -Path $Exp | Out-Null
+
+          $cases = @(
+            @{ name = "hello";                  src = "examples\hello_world\hello.av" },
+            @{ name = "variables_and_types";    src = "examples\basics\variables_and_types.av" },
+            @{ name = "expressions";            src = "examples\basics\expressions.av" },
+            @{ name = "control_flow";           src = "examples\basics\control_flow.av" },
+            @{ name = "functions";              src = "examples\basics\functions.av" },
+            @{ name = "floats_strings_arrays";  src = "examples\basics\floats_strings_arrays.av" },
+            @{ name = "data_structures";        src = "examples\basics\data_structures.av" },
+            @{ name = "memory_and_errors";      src = "examples\basics\memory_and_errors.av" },
+            @{ name = "borrowing_and_memory";   src = "examples\basics\borrowing_and_memory.av" },
+            @{ name = "generics_impl_env_time"; src = "examples\basics\generics_impl_env_time.av" }
+          )
+
+          foreach ($c in $cases) {
+            $name = $c.name
+            $src  = $c.src
+            $winExe = "build\binaries\_ci_$name.exe"
+            $linBin = "$Out\$name"
+
+            .\build\compiler\av.exe build $src -o $winExe
+            if ($LASTEXITCODE -ne 0) { throw "Windows build failed for $src" }
+
+            $winOut = (& $winExe | Out-String) -replace "`r`n", "`n"
+            if ($LASTEXITCODE -ne 0) { throw "Windows run failed for $src" }
+            [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $Exp).Path "$name.txt"), $winOut, [System.Text.UTF8Encoding]::new($false))
+
+            .\build\compiler\av.exe build --target linux-x64 $src -o $linBin
+            if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 build failed for $src" }
+            Write-Host "[AVON CI] Cross-compiled $name -> $linBin ($((Get-Item $linBin).Length) bytes)"
+          }
+
+          # Linux std.fs live syscall smoke test (mkdir, open, write, read, stat, fstat, unlink, rmdir, mmap, munmap)
+          $fsAv = "build\binaries\_ci_linux_fs_smoke.av"
+          @(
+            'import std.fs'
+            ''
+            'fn main() {'
+            '    let dir = "/tmp/avon_ci_fs"'
+            '    let file = "/tmp/avon_ci_fs/note.txt"'
+            '    create_dir(dir).unwrap()'
+            '    write_file(file, "AVON Linux ").unwrap()'
+            '    append_file(file, "fs ok").unwrap()'
+            '    let text = read_file(file).unwrap()'
+            '    print(text)'
+            '    let meta = metadata(file).unwrap()'
+            '    print(meta.size)'
+            '    print(exists(file))'
+            '    print(is_file(file))'
+            '    print(is_dir(dir))'
+            '    remove_file(file).unwrap()'
+            '    remove_dir(dir).unwrap()'
+            '    print(exists(file))'
+            '}'
+          ) -join "`n" | Set-Content -Encoding UTF8 $fsAv
+
+          .\build\compiler\av.exe build --target linux-x64 $fsAv -o "$Out\linux_fs_smoke"
+          if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 build failed for linux_fs_smoke.av" }
+          Write-Host "[AVON CI] Cross-compiled linux_fs_smoke ($((Get-Item "$Out\linux_fs_smoke").Length) bytes)"
+
+      - name: Upload Linux x86-64 ELF64 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-binaries
+          path: build/linux_ci
+          retention-days: 7
+
+  linux-x64-exec:
+    name: Linux x86-64 (Live Ubuntu Kernel Execution)
+    needs: windows-x64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Linux x86-64 ELF64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-x64-binaries
+          path: linux_ci
+
+      - name: Inspect ELF64 structure (file & readelf)
+        run: |
+          chmod +x linux_ci/hello linux_ci/variables_and_types linux_ci/expressions \
+            linux_ci/control_flow linux_ci/functions linux_ci/floats_strings_arrays \
+            linux_ci/data_structures linux_ci/memory_and_errors linux_ci/borrowing_and_memory \
+            linux_ci/generics_impl_env_time linux_ci/linux_fs_smoke
+
+          file_out=$(file linux_ci/hello)
+          echo "$file_out"
+          echo "$file_out" | grep -q "ELF 64-bit LSB executable, x86-64"
+          echo "$file_out" | grep -q "statically linked"
+
+          readelf -h -l -S linux_ci/hello
+          if readelf -l linux_ci/hello | grep -E "INTERP|DYNAMIC"; then
+            echo "ERROR: Expected static zero-libc ELF64!"
+            exit 1
+          fi
+
+      - name: Execute all 10 AVON examples natively & verify Windows/Linux parity
+        run: |
+          set -euo pipefail
+          for name in hello variables_and_types expressions control_flow functions \
+                      floats_strings_arrays data_structures memory_and_errors \
+                      borrowing_and_memory generics_impl_env_time; do
+            echo "=== Running linux_ci/$name ==="
+            "./linux_ci/$name" > "/tmp/out_$name.txt"
+            diff -u "linux_ci/expected/$name.txt" "/tmp/out_$name.txt"
+            echo "[PASS] $name (exact parity with Windows PE32+)"
+          done
+
+      - name: Execute Linux std.fs syscall smoke test natively
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/avon_ci_fs
+          ./linux_ci/linux_fs_smoke > /tmp/out_fs.txt
+          printf "AVON Linux fs ok\n16\ntrue\ntrue\ntrue\nfalse\n" > /tmp/exp_fs.txt
+          diff -u /tmp/exp_fs.txt /tmp/out_fs.txt
+          echo "[PASS] linux_fs_smoke (mkdir/open/write/read/stat/fstat/unlink/rmdir/mmap/munmap)"
