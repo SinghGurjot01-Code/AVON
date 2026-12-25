@@ -3,6 +3,26 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.7] — 2026-12-25 (Data Structures: `struct`, `enum`, Tuples, Pattern Matching & `sret` ABI — Built in Pure AVON)
+
+### Added
+- **Unified aggregate memory layout (`bootstrap/stage2/av2.av`):** `struct`, `enum`, `tuple`, and `[T; N]` share a single 8-byte-aligned upward stack layout (`ty_size` / `ty_is_agg`), enabling nested structs, arrays of structs, structs containing arrays/`str`/`f64`/enums/tuples, and slice views over aggregates (`[Item]`).
+- **Structs:** `struct Name { field: Type, ... }`, struct literals `Name { field: expr }`, forward references across structs/enums/functions, dot field access (`o.inner.label`), nested & indexed field mutation (`o.arr[1] = 88`, `pts[1].x = 99`) with root mutability checking (`E064`), and value-copy semantics.
+- **Enums:** `enum Name { Unit, Tuple(T0, T1) }`, `::` variant construction (`Shape::Circle(2.0)`, `Color::Green`), unit-only enum equality (`==`/`!=`, rejected on payload enums via `E027`).
+- **Tuples:** Structural product types `(A, B, ...)`, tuple literals & bidirectional type annotations, numeric index access & nested chaining (`nested.0.1` via dot-aware lexer), and mutable element assignment (`t.0 = 42`).
+- **Pattern matching (`match`):** Both statement and expression forms (`match s { ... }`), supporting `_` wildcard, `bool`, integer (including negative), `char`, `str`, and `Enum::Variant(b0, b1)` payload bindings (including `_` inside variant patterns). Enforces exhaustiveness (`E076`) and contributes to definite-return analysis (`node_always_returns`).
+- **Win64 hidden `sret` aggregate return ABI:** Functions returning any `struct`, `enum`, `tuple`, or `[T; N]` receive a hidden `sret` pointer in `rcx` (shifting user params by `+1` across `rdx/r8/r9`/`xmm1..3`/stack slots), supporting recursion and chained access (`make_mixed(...).x`).
+- **Diagnostics:** Added `E070` (duplicate struct/enum/field/variant or name conflict), `E071` (unknown/non-struct/non-enum type), `E072` (unknown field/variant), `E073` (missing/duplicate struct literal field), `E074` (wrong variant argc/match binding count), `E075` (tuple index OOB / field access on non-struct), `E076` (non-exhaustive/invalid `match`), and `E077` (infinite-size recursive struct/enum cycle detection).
+- Added [examples/basics/data_structures.av](examples/basics/data_structures.av) (compact 3-import PE32+ showcase) and expanded `tools/test/run_tests.py` to **167 tests** on `v0.0.7` (`av2_gen2.exe`) while keeping `113/113` passing on `av1` (`v0.0.5`).
+- **Verified `v0.0.7` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av2.exe` (built by `av1`): `586,240 B`, SHA-256 `CC82A0D5F55CA8FDBFE2D1668B6CBF9A617908D6B55F28DACC1F27F22C236233`
+  - `av2_gen2.exe` (built by `av2.exe`): `586,240 B`, SHA-256 `C9096002C94708047F3ADC670AADFF33C5B3B3A02FEE0F54D85201814437BB78`
+  - `av2_gen3.exe` (built by `av2_gen2.exe`): `586,240 B`, SHA-256 `C9096002C94708047F3ADC670AADFF33C5B3B3A02FEE0F54D85201814437BB78`
+
+### Fixed
+- **Nested tuple index lexing (`nested.0.1`):** Prevented `lex_all` from scanning `0.1` as a float literal immediately after `TOK_DOT` (`49`), supporting arbitrary chaining (`a.0.1.2`).
+- **In-place array field mutation (`o.arr[1] = 88`):** Updated `lower_lval_addr` to take the real field address of fixed-array struct fields instead of writing into a temporary copy.
+
 ## [0.0.6] — 2026-12-25 (Bitwise Operators, `f32`/`f64` SSE2, String Ops, Arrays & Slices — Built in Pure AVON)
 
 ### Added

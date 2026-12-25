@@ -1,0 +1,91 @@
+// AVON v0.0.7 Showcase: Structs, Enums, Tuples, Field Access & Pattern Matching
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+struct Line {
+    start: Point,
+    end: Point,
+}
+
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+enum Shape {
+    Empty,
+    Circle(f64),
+    Rect(i32, i32),
+}
+
+fn make_point(x: i32, y: i32) -> Point {
+    return Point { x: x, y: y }
+}
+
+fn scale_shape(s: Shape, factor: f64) -> Shape {
+    return match s {
+        Shape::Empty => Shape::Empty,
+        Shape::Circle(r) => Shape::Circle(r * factor),
+        Shape::Rect(w, h) => Shape::Rect(w, h),
+    }
+}
+
+fn shape_area(s: Shape) -> f64 {
+    match s {
+        Shape::Empty => { return 0.0 }
+        Shape::Circle(r) => { return 3.0 * r * r }
+        Shape::Rect(w, h) => { return (w * h) as f64 }
+    }
+}
+
+fn swap_pair(p: (i32, str)) -> (str, i32) {
+    return (p.1, p.0)
+}
+
+fn main() {
+    // 1. Structs, nested structs, field mutation, sret return
+    mut p = make_point(10, 20)
+    p.x = 30
+    print(p.x)
+    print(p.y)
+
+    let seg = Line {
+        start: Point { x: 1, y: 2 },
+        end: p,
+    }
+    print(seg.start.y)
+    print(seg.end.x)
+
+    // 2. Unit enum equality & matching
+    let c = Color::Green
+    print(c == Color::Green)
+    print(c != Color::Red)
+    match c {
+        Color::Red => print("red"),
+        Color::Green => print("green"),
+        Color::Blue => print("blue"),
+    }
+
+    // 3. Payload enums, match expression & exhaustive return
+    let s1 = Shape::Circle(2.0)
+    let s2 = scale_shape(s1, 3.0)
+    let s3 = Shape::Rect(4, 5)
+    print(shape_area(Shape::Empty))
+    print(shape_area(s2))
+    print(shape_area(s3))
+
+    // 4. Tuples & aggregate return
+    let res = swap_pair((42, "AVON"))
+    print(res.0)
+    print(res.1)
+
+    // 5. Arrays of structs + indexed field mutation
+    mut pts = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+    pts[1].x = 99
+    print(pts[0].x)
+    print(pts[1].x)
+}

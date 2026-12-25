@@ -162,13 +162,14 @@ def main() -> int:
         assert h1 == h2, f"Mismatch: {h1} != {h2}"
         return f"SHA256={h1[:16]}..."
 
-    # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) both run accurately
+    # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6/v0.0.7+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V006 = "avon 0.0.6" in _ver_out
+    IS_V007 = "avon 0.0.7" in _ver_out
+    IS_V006 = IS_V007 or ("avon 0.0.6" in _ver_out)
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        exp_ver = "avon 0.0.6" if IS_V006 else "avon 0.0.5"
+        exp_ver = "avon 0.0.7" if IS_V007 else ("avon 0.0.6" if IS_V006 else "avon 0.0.5")
         r = run([AV_EXE, "--version"])
         assert r.returncode == 0 and exp_ver in r.stdout, r.stdout
         r = run([AV_EXE, "version"])
@@ -1287,6 +1288,237 @@ fn main() {
         ]
         for n, src, code, sub in v006_negs:
             test(f"v006/err_{n}", make_inline_neg(f"v006_{n}", src, code, sub))
+
+    # 18. v0.0.7 Structs, Enums, Tuples, Field Access, Pattern Matching & sret ABI
+    if IS_V007:
+        def t_v007_example():
+            src = os.path.join(ROOT, "examples", "basics", "data_structures.av")
+            _, e, out_exe = compile_and_run(src, "v007_example")
+            assert e.returncode == 0, e.stderr
+            expected = (
+                "30\n20\n2\n30\ntrue\ntrue\ngreen\n"
+                "0.0\n108.0\n20.0\nAVON\n42\n1\n99\n"
+            )
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            pe = parse_pe32plus(out_exe)
+            assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
+            assert len(pe["imports"][0][1]) == 3  # zero heap alloc, compact 3-import PE32+!
+            return f"14 lines ok, {pe['size']}B PE32+, 3 imports"
+
+        def t_v007_forward_refs_and_nested():
+            src = os.path.join(OUT_DIR, "v007_fwd.av")
+            code = """fn read_label(o: Outer) -> str {
+    return o.inner.label
+}
+struct Outer {
+    inner: Inner,
+    arr: [i32; 3],
+}
+struct Inner {
+    label: str,
+    val: f64,
+}
+fn main() {
+    mut o = Outer {
+        inner: Inner { label: "first", val: 2.5 },
+        arr: [10, 20, 30],
+    }
+    let copy = o
+    o.inner.label = "second"
+    o.arr[1] = 88
+    print(read_label(o))
+    print(read_label(copy))
+    print(o.arr[1])
+    print(copy.arr[1])
+    print(o.inner.val)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v007_fwd")
+            assert e.returncode == 0, e.stderr
+            expected = "second\nfirst\n88\n20\n2.5\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "forward refs, nested mut, arrays-in-struct, copy isolation ok"
+
+        def t_v007_sret_abi_and_recursion():
+            src = os.path.join(OUT_DIR, "v007_sret.av")
+            code = """struct Vec3 {
+    x: i64,
+    y: f64,
+    z: i64,
+}
+fn make_mixed(a: i64, b: f64, c: i64, d: f64, e: i64, f: f64) -> Vec3 {
+    return Vec3 { x: a + c + e, y: b + d + f, z: a * e }
+}
+fn countdown(n: i64) -> Vec3 {
+    if n <= 0 { return Vec3 { x: 0, y: 0.0, z: 0 } }
+    let prev = countdown(n - 1)
+    return Vec3 { x: prev.x + n, y: prev.y + 1.5, z: n }
+}
+fn main() {
+    let v = make_mixed(2, 1.5, 3, 2.5, 4, 3.0)
+    print(v.x)
+    print(v.y)
+    print(v.z)
+    print(make_mixed(5, 1.0, 5, 1.0, 5, 1.0).x)
+    let r = countdown(4)
+    print(r.x)
+    print(r.y)
+    print(r.z)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v007_sret")
+            assert e.returncode == 0, e.stderr
+            expected = "9\n7.0\n8\n15\n10\n6.0\n4\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "sret + mixed xmm/int + stack args + recursion + chaining ok"
+
+        def t_v007_enums_and_match():
+            src = os.path.join(OUT_DIR, "v007_match.av")
+            code = """struct Pair {
+    a: i32,
+    b: str,
+}
+enum Msg {
+    Quit,
+    Num(i32),
+    Data(Pair, bool),
+}
+fn eval_int(n: i32) -> str {
+    return match n {
+        -1 => "neg",
+        0 => "zero",
+        1 => "one",
+        _ => "many",
+    }
+}
+fn eval_bool(b: bool) -> i32 {
+    return match b {
+        true => 1,
+        false => 0,
+    }
+}
+fn eval_str(s: str) -> i32 {
+    return match s {
+        "alpha" => 10,
+        "beta" => 20,
+        _ => 99,
+    }
+}
+fn eval_char(c: char) -> i32 {
+    return match c {
+        'a' => 1,
+        'b' => 2,
+        _ => 3,
+    }
+}
+fn main() {
+    print(eval_int(-1))
+    print(eval_int(0))
+    print(eval_int(1))
+    print(eval_int(42))
+    print(eval_bool(true))
+    print(eval_bool(false))
+    print(eval_str("alpha"))
+    print(eval_str("gamma"))
+    print(eval_char('b'))
+    print(eval_char('z'))
+
+    let m = Msg::Data(Pair { a: 7, b: "ok" }, true)
+    match m {
+        Msg::Quit => print("quit"),
+        Msg::Num(_) => print("num"),
+        Msg::Data(p, flag) => {
+            print(p.a)
+            print(p.b)
+            print(flag)
+        }
+    }
+    let m2 = Msg::Num(55)
+    let x = match m2 {
+        Msg::Num(v) => v + 1,
+        _ => 0,
+    }
+    print(x)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v007_match")
+            assert e.returncode == 0, e.stderr
+            expected = "neg\nzero\none\nmany\n1\n0\n10\n99\n2\n3\n7\nok\ntrue\n56\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "int/bool/str/char/enum/struct-payload/wildcard match ok"
+
+        def t_v007_tuples_and_agg_slices():
+            src = os.path.join(OUT_DIR, "v007_tuples.av")
+            code = """struct Item {
+    id: i32,
+    tag: str,
+}
+fn print_items(xs: [Item]) {
+    for it in xs {
+        print(it.id)
+        print(it.tag)
+    }
+}
+fn main() {
+    mut t: (i32, str, f64) = (1, "hi", 3.5)
+    t.0 = 42
+    print(t.0)
+    print(t.1)
+    print(t.2)
+    let nested = ((10, 20), (30, 40))
+    print(nested.0.1)
+    print(nested.1.0)
+    let items = [Item { id: 1, tag: "A" }, Item { id: 2, tag: "B" }]
+    print_items(items)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v007_tuples")
+            assert e.returncode == 0, e.stderr
+            expected = "42\nhi\n3.5\n20\n30\n1\nA\n2\nB\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "tuples, nested tuple idx, slice of structs, for-in ok"
+
+        test("v007/example_data_structures", t_v007_example)
+        test("v007/forward_refs_and_nested", t_v007_forward_refs_and_nested)
+        test("v007/sret_abi_and_recursion", t_v007_sret_abi_and_recursion)
+        test("v007/enums_and_match_patterns", t_v007_enums_and_match)
+        test("v007/tuples_and_agg_slices", t_v007_tuples_and_agg_slices)
+
+        v007_negs = [
+            ("dup_struct_E070", "struct A { x: i32 }\nstruct A { y: i32 }\nfn main() {}\n", "E070", ""),
+            ("dup_enum_E070", "enum E { A }\nenum E { B }\nfn main() {}\n", "E070", ""),
+            ("struct_enum_conflict_E070", "struct X { a: i32 }\nenum X { A }\nfn main() {}\n", "E070", ""),
+            ("dup_field_E070", "struct A { x: i32, x: i32 }\nfn main() {}\n", "E070", ""),
+            ("dup_variant_E070", "enum E { A, A }\nfn main() {}\n", "E070", ""),
+            ("unknown_type_E071", "fn main() { let x: Nope = 1 }\n", "E071", ""),
+            ("non_struct_lit_E071", "enum E { A }\nfn main() { let x = E { } }\n", "E071", ""),
+            ("non_enum_init_E071", "struct A { x: i32 }\nfn main() { let x = A::B }\n", "E071", ""),
+            ("unknown_field_E072", "struct A { x: i32 }\nfn main() { let a = A { x: 1 }; print(a.y) }\n", "E072", ""),
+            ("unknown_variant_E072", "enum E { A }\nfn main() { let e = E::B }\n", "E072", ""),
+            ("missing_field_E073", "struct A { x: i32, y: i32 }\nfn main() { let a = A { x: 1 } }\n", "E073", ""),
+            ("dup_lit_field_E073", "struct A { x: i32 }\nfn main() { let a = A { x: 1, x: 2 } }\n", "E073", ""),
+            ("wrong_variant_argc_E074", "enum E { A(i32) }\nfn main() { let e = E::A(1, 2) }\n", "E074", ""),
+            ("wrong_match_binds_E074", "enum E { A(i32, i32) }\nfn main() { let e = E::A(1, 2); match e { E::A(x) => print(x) } }\n", "E074", ""),
+            ("tuple_oob_E075", "fn main() { let t = (1, 2); print(t.2) }\n", "E075", ""),
+            ("field_on_int_E075", "fn main() { let x = 1; print(x.a) }\n", "E075", ""),
+            ("non_exhaustive_enum_E076", "enum E { A, B }\nfn main() { let e = E::A; match e { E::A => print(1) } }\n", "E076", ""),
+            ("non_exhaustive_bool_E076", "fn main() { let b = true; match b { true => print(1) } }\n", "E076", ""),
+            ("non_exhaustive_int_E076", "fn main() { let n = 1; match n { 1 => print(1) } }\n", "E076", ""),
+            ("recursive_struct_E077", "struct A { b: B }\nstruct B { a: A }\nfn main() {}\n", "E077", ""),
+            ("recursive_enum_E077", "enum E { Self(E) }\nfn main() {}\n", "E077", ""),
+            ("immut_field_assign_E064", "struct A { x: i32 }\nfn main() { let a = A { x: 1 }; a.x = 2 }\n", "E064", ""),
+            ("payload_enum_eq_E027", "enum E { A(i32), B }\nfn main() { let x = E::A(1) == E::B }\n", "E027", ""),
+        ]
+        for n, src, code, sub in v007_negs:
+            test(f"v007/err_{n}", make_inline_neg(f"v007_{n}", src, code, sub))
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
