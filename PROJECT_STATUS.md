@@ -40,7 +40,7 @@
 
 ## 4. Known Limitations
 
-- Linux ELF64 binaries are structurally, segment/section, and syscall-trampoline verified on Windows (no WSL distro installed on the build host); live Linux kernel execution will be added in CI/Linux host testing.
+- Linux x86-64 static ELF64 binaries are now **live-verified on real Ubuntu Linux (`ubuntu-latest`) in GitHub Actions CI** (all 10 core examples match Windows PE32+ stdout byte-for-byte, plus native `std.fs` syscall smoke test).
 - Traits/interface bounds, `Arena`/`Rc<T>`/`unsafe`, networking/concurrency, and ARM64/macOS/Android targets are planned for `v0.5.0`–`v0.7.0`.
 
 ---
