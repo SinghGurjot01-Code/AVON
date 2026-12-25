@@ -1,7 +1,7 @@
-# Project AVON — Status Report (`v0.0.7` Verified Self-Hosted Fixpoint!)
+# Project AVON — Status Report (`v0.0.8` Verified Self-Hosted Fixpoint!)
 
 **Date:** 2026-12-25
-**Current Version:** **`v0.0.7` (self-hosted Stage 2 compiler `av2.av`)**
+**Current Version:** **`v0.0.8` (self-hosted Stage 2 compiler `av2.av`)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
 **Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **private**, branch `main`)
 **Project Root:** `D:\AVON` (zero files outside `D:\AVON`)
@@ -12,17 +12,17 @@
 
 | Artifact | Built By | Size | SHA-256 | Notes |
 | --- | --- | --- | --- | --- |
-| `D:\AVON\build\bootstrap\av.exe` (`av1`) | `asm64.py` | **53,248 B** | `282CF43DF359A401FD7196050F8EA4B529F57E335B648EB4E228B158D6B8C860` | Stage 1 Intel x86-64 asm seed (`v0.0.5`) + 22 minimal intrinsics |
-| `D:\AVON\build\compiler\av2.exe` | `av1` | **586,240 B** | `CC82A0D5F55CA8FDBFE2D1668B6CBF9A617908D6B55F28DACC1F27F22C236233` | Pure AVON (`bootstrap/stage2/av2.av`, `v0.0.7`) |
-| `D:\AVON\build\compiler\av2_gen2.exe` | `av2.exe` | **586,240 B** | `C9096002C94708047F3ADC670AADFF33C5B3B3A02FEE0F54D85201814437BB78` | **Self-hosted `v0.0.7`** (`kernel32.dll` only, zero LLVM, zero CRT) |
-| `D:\AVON\build\compiler\av2_gen3.exe` | `av2_gen2.exe` | **586,240 B** | `C9096002C94708047F3ADC670AADFF33C5B3B3A02FEE0F54D85201814437BB78` | **Exact SHA-256 fixpoint with `av2_gen2.exe`!** |
+| `D:\AVON\build\bootstrap\av.exe` (`av1`) | `asm64.py` | **53,760 B** | `8321C7CD8BCB2B6223C0D84E310BC379D94BC15BCF46C0D66878AA5B58DCAC46` | Stage 1 Intel x86-64 asm seed (`v0.0.5`) + 22 intrinsics + `_chkstk` |
+| `D:\AVON\build\compiler\av2.exe` | `av1` | **662,016 B** | `A0D6DC765652F84FFA03D3B8305635C3FF0348AD8E8B3F9B73A89BEF1D7FF6C3` | Pure AVON (`bootstrap/stage2/av2.av`, `v0.0.8`) |
+| `D:\AVON\build\compiler\av2_gen2.exe` | `av2.exe` | **662,528 B** | `D7BAE949A6033E203062C12B87219FDE7084D26CF5F4CAC6FDA5F00BA9FD42C7` | **Self-hosted `v0.0.8`** (`kernel32.dll` only, zero LLVM, zero CRT) |
+| `D:\AVON\build\compiler\av2_gen3.exe` | `av2_gen2.exe` | **662,528 B** | `D7BAE949A6033E203062C12B87219FDE7084D26CF5F4CAC6FDA5F00BA9FD42C7` | **Exact SHA-256 fixpoint with `av2_gen2.exe`!** |
 | `D:\AVON\build\binaries\hello.exe` | `av1` / `av2_gen2` | **2,560 B** | `D6AC7C5A20B31D3F8FF54A2DF8FCFD6C84D656D7D9BFA118F1386536373142F7` | Compact 3-import PE32+ (`GetStdHandle`, `WriteFile`, `ExitProcess`) |
 
 ---
 
 ## 2. Test Totals
 
-- **Stage 2 self-hosted `v0.0.7` (`av2_gen2.exe`):** **`167/167 passed, 0 failed`** (`$env:AV_COMPILER="D:\AVON\build\compiler\av2_gen2.exe"; python D:\AVON\tools\test\run_tests.py`)
+- **Stage 2 self-hosted `v0.0.8` (`av2_gen2.exe`):** **`186/186 passed, 0 failed`** (`$env:AV_COMPILER="D:\AVON\build\compiler\av2_gen2.exe"; python D:\AVON\tools\test\run_tests.py`)
 - **Stage 1 seed `v0.0.5` (`av1`):** **`113/113 passed, 0 failed`** (`python D:\AVON\tools\test\run_tests.py`)
 - Covers: PE32+ headers, deterministic rebuild / self-host fixpoint, CLI (`build`/`run`/`check`/`--version`/`--help`), `v0.0.1`–`v0.0.7` features, bitwise ops, `f32`/`f64` SSE2 + NaN/inf, string ops + `str_concat`, arrays/slices + OOB traps, `struct`/`enum`/`tuple`, forward references, nested & in-place array-field mutation (`o.arr[1] = 88`), nested tuple indexing (`nested.0.1`), exhaustive `match` stmt/expr, Win64 `sret` aggregate returns with mixed int/float/stack args & recursion, all `E001`–`E077` diagnostics, and all 22 bootstrap intrinsics.
 

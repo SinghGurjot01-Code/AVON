@@ -162,14 +162,26 @@ def main() -> int:
         assert h1 == h2, f"Mismatch: {h1} != {h2}"
         return f"SHA256={h1[:16]}..."
 
-    # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6/v0.0.7+) all run accurately
+    # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V007 = "avon 0.0.7" in _ver_out
+    IS_V008 = "avon 0.0.8" in _ver_out or "avon 0.0.9" in _ver_out or "avon 0.1.0" in _ver_out
+    IS_V007 = IS_V008 or ("avon 0.0.7" in _ver_out)
     IS_V006 = IS_V007 or ("avon 0.0.6" in _ver_out)
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        exp_ver = "avon 0.0.7" if IS_V007 else ("avon 0.0.6" if IS_V006 else "avon 0.0.5")
+        if "avon 0.1.0" in _ver_out:
+            exp_ver = "avon 0.1.0"
+        elif "avon 0.0.9" in _ver_out:
+            exp_ver = "avon 0.0.9"
+        elif "avon 0.0.8" in _ver_out:
+            exp_ver = "avon 0.0.8"
+        elif IS_V007:
+            exp_ver = "avon 0.0.7"
+        elif IS_V006:
+            exp_ver = "avon 0.0.6"
+        else:
+            exp_ver = "avon 0.0.5"
         r = run([AV_EXE, "--version"])
         assert r.returncode == 0 and exp_ver in r.stdout, r.stdout
         r = run([AV_EXE, "version"])
@@ -1056,8 +1068,9 @@ fn inner_x(x: i32) -> i32 {
         assert res.stdout == expected, f"got {res.stdout!r} want {expected!r}"
         pe = parse_pe32plus(out_exe)
         assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
-        assert len(pe["imports"][0][1]) == 13
-        return "22/22 intrinsics, 13 kernel32 imports, exit=42"
+        exp_imps = 14 if IS_V008 else 13
+        assert len(pe["imports"][0][1]) == exp_imps, f"got {len(pe['imports'][0][1])} imports"
+        return f"22/22 intrinsics, {exp_imps} kernel32 imports, exit=42"
 
     test("stage2/intrinsics_smoke_all_22", t_intrinsics_smoke)
 
@@ -1075,8 +1088,9 @@ fn inner_x(x: i32) -> i32 {
             assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
             pe = parse_pe32plus(out_exe)
             assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
-            assert len(pe["imports"][0][1]) == 13  # str_concat pulls in VirtualAlloc
-            return f"22 lines ok, {pe['size']}B PE32+, 13 imports (str_concat)"
+            exp_imps = 14 if IS_V008 else 13
+            assert len(pe["imports"][0][1]) == exp_imps  # str_concat pulls in VirtualAlloc
+            return f"22 lines ok, {pe['size']}B PE32+, {exp_imps} imports (str_concat)"
 
         def t_v006_bitwise():
             src = os.path.join(OUT_DIR, "v006_bitwise.av")
@@ -1519,6 +1533,106 @@ fn main() {
         ]
         for n, src, code, sub in v007_negs:
             test(f"v007/err_{n}", make_inline_neg(f"v007_{n}", src, code, sub))
+
+    # 19. v0.0.8 Option<T>, Result<T, E>, '?' Propagation, Box<T>, Move Semantics, panic/assert
+    if IS_V008:
+        def t_v008_example():
+            src = os.path.join(ROOT, "examples", "basics", "memory_and_errors.av")
+            _, e, out_exe = compile_and_run(src, "v008_example")
+            assert e.returncode == 0, e.stderr
+            expected = "15.0\ndivision by zero\n14\n0\n42\n99\ndone\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            pe = parse_pe32plus(out_exe)
+            assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
+            assert "VirtualFree" in pe["imports"][0][1]
+            return f"7 lines ok, {pe['size']}B PE32+, VirtualAlloc+VirtualFree"
+
+        def t_v008_option_result_nested_box():
+            src = os.path.join(OUT_DIR, "v008_opt_res.av")
+            code = """struct Node {
+    val: i32,
+    tag: str,
+}
+fn wrap_box(v: i32) -> Option<Box<i32>> {
+    if v < 0 { return None }
+    return Some(Box::new(v))
+}
+fn consume_box(b: Box<i32>) -> i32 {
+    let v = b.get()
+    b.free()
+    return v
+}
+fn main() {
+    let o1: Option<i32> = Some(10)
+    let o2: Option<i32> = None
+    print(o1.is_some())
+    print(o1.is_none())
+    print(o2.is_some())
+    print(o2.is_none())
+    print(o1.unwrap_or(99))
+    print(o2.unwrap_or(99))
+
+    let r1: Result<str, i32> = Ok("great")
+    let r2: Result<str, i32> = Error(404)
+    print(r1.is_ok())
+    print(r1.is_err())
+    print(r2.unwrap_or("fallback"))
+
+    // Nested generics '>>' splitting: Option<Box<i32>>
+    let ob = wrap_box(77)
+    match ob {
+        Some(bx) => print(consume_box(bx)),
+        None => print(0),
+    }
+
+    // Box<struct> + move & restore on mut variable
+    mut bn = Box::new(Node { val: 5, tag: "hi" })
+    let n = bn.get()
+    print(n.val)
+    print(n.tag)
+    bn.free()
+    bn = Box::new(Node { val: 8, tag: "restored" })
+    print(bn.get().tag)
+    bn.free()
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v008_opt_res")
+            assert e.returncode == 0, e.stderr
+            expected = "true\nfalse\nfalse\ntrue\n10\n99\ntrue\nfalse\nfallback\n77\n5\nhi\nrestored\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "Option/Result methods, Option<Box<i32>> '>>', Box<struct>, mut restore ok"
+
+        test("v008/example_memory_and_errors", t_v008_example)
+        test("v008/option_result_nested_box", t_v008_option_result_nested_box)
+
+        v008_traps = [
+            ("unwrap_none", "fn main() {\n    let o: Option<i32> = None\n    print(o.unwrap())\n}\n", "called unwrap on None/Error"),
+            ("unwrap_err", 'fn main() {\n    let r: Result<i32, str> = Error("bad")\n    print(r.unwrap())\n}\n', "called unwrap on None/Error"),
+            ("panic_msg", 'fn main() {\n    panic("boom!")\n}\n', "runtime panic: boom!"),
+            ("assert_default", "fn main() {\n    assert(1 == 2)\n}\n", "runtime panic: assertion failed"),
+            ("assert_custom", 'fn main() {\n    assert(false, "custom fail")\n}\n', "runtime panic: custom fail"),
+        ]
+        for tn, tsrc, terr in v008_traps:
+            test(f"v008/trap_{tn}", make_trap_test(f"v008_{tn}", tsrc, terr))
+
+        v008_negs = [
+            ("use_after_move_let_E080", "fn main() {\n    let a = Box::new(1)\n    let b = a\n    print(a.get())\n}\n", "E080", "moved on line 3"),
+            ("use_after_free_E080", "fn main() {\n    let a = Box::new(1)\n    a.free()\n    print(a.get())\n}\n", "E080", "moved on line 3"),
+            ("use_after_call_move_E080", "fn take(b: Box<i32>) { b.free() }\nfn main() {\n    let a = Box::new(1)\n    take(a)\n    a.free()\n}\n", "E080", "moved on line 4"),
+            ("unconstrained_none_E081", "fn main() {\n    let x = None\n}\n", "E081", ""),
+            ("unconstrained_ok_E081", "fn main() {\n    let x = Ok(1)\n}\n", "E081", ""),
+            ("unconstrained_err_E081", 'fn main() {\n    let x = Error("e")\n}\n', "E081", ""),
+            ("try_in_void_fn_E082", "fn main() {\n    let o: Option<i32> = Some(1)\n    let v = o?\n}\n", "E082", ""),
+            ("try_mismatched_err_E082", 'fn f() -> Result<i32, i32> {\n    let r: Result<i32, str> = Error("x")\n    let v = r?\n    return Ok(v)\n}\nfn main() {}\n', "E082", ""),
+            ("try_on_int_E082", "fn f() -> Option<i32> {\n    let x = 5?\n    return Some(x)\n}\nfn main() {}\n", "E082", ""),
+            ("immut_box_set_E064", "fn main() {\n    let b = Box::new(1)\n    b.set(2)\n}\n", "E064", ""),
+            ("non_exhaustive_opt_E076", "fn main() {\n    let o: Option<i32> = Some(1)\n    match o { Some(v) => print(v) }\n}\n", "E076", ""),
+            ("non_exhaustive_res_E076", 'fn main() {\n    let r: Result<i32, str> = Ok(1)\n    match r { Ok(v) => print(v) }\n}\n', "E076", ""),
+        ]
+        for n, src, code, sub in v008_negs:
+            test(f"v008/err_{n}", make_inline_neg(f"v008_{n}", src, code, sub))
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

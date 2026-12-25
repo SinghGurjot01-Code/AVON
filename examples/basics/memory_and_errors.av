@@ -1,0 +1,55 @@
+// AVON v0.0.8 Showcase: Option<T>, Result<T, E>, '?' Propagation, Box<T> & assert
+
+fn safe_div(a: f64, b: f64) -> Result<f64, str> {
+    if b == 0.0 {
+        return Error("division by zero")
+    }
+    return Ok(a / b)
+}
+
+fn compute_ratio(a: f64, b: f64, scale: f64) -> Result<f64, str> {
+    let q = safe_div(a, b)?
+    return Ok(q * scale)
+}
+
+fn find_positive(xs: [i32]) -> Option<i32> {
+    for x in xs {
+        if x > 0 {
+            return Some(x)
+        }
+    }
+    return None
+}
+
+fn double_first_positive(xs: [i32]) -> Option<i32> {
+    let v = find_positive(xs)?
+    return Some(v * 2)
+}
+
+fn main() {
+    // 1. Result<T, E> + '?' propagation + match
+    let r1 = compute_ratio(10.0, 2.0, 3.0)
+    assert(r1.is_ok(), "r1 should be Ok")
+    print(r1.unwrap())
+
+    let r2 = compute_ratio(10.0, 0.0, 3.0)
+    assert(r2.is_err())
+    match r2 {
+        Ok(v) => print(v),
+        Error(msg) => print(msg),
+    }
+
+    // 2. Option<T> + '?' propagation + unwrap_or
+    let a = [-5, -2, 7, 9]
+    let b = [-5, -2, -1]
+    print(double_first_positive(a).unwrap())
+    print(double_first_positive(b).unwrap_or(0))
+
+    // 3. Owned heap allocation via Box<T> (explicit free + move safety)
+    mut bx = Box::new(42)
+    print(bx.get())
+    bx.set(99)
+    print(bx.get())
+    bx.free()
+    print("done")
+}

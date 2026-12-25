@@ -3,6 +3,27 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.8] — 2026-12-25 (Memory & Errors Foundation: `Option<T>`, `Result<T, E>`, `?`, `Box<T>`, Move Tracking & `panic`/`assert` — Built in Pure AVON)
+
+### Added
+- **Built-in generic error & optionality types (`bootstrap/stage2/av2.av`):**
+  - `Option<T>` (`Some(v)`, `None`, `.is_some()`, `.is_none()`, `.unwrap()`, `.unwrap_or(def)`, exhaustive `match` with `Some(v)` / `None`).
+  - `Result<T, E>` (`Ok(v)`, `Error(e)`, `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(def)`, exhaustive `match` with `Ok(v)` / `Error(e)`).
+  - Nested generic `>>` token splitting (`Option<Box<i32>>`, `Result<Option<i32>, str>`).
+- **Error propagation operator (`?`):** Early-returns `None` or `Error(e)` via Win64 `sret` when enclosing function returns compatible `Option<...>` / `Result<..., E>` (`E082` on mismatch or non-`Option`/`Result`).
+- **Owned heap allocation & move-semantics foundation (`Box<T>`):**
+  - `Box::new(v)` allocates via Win32 `VirtualAlloc`, `.get()` reads without moving, `.set(v)` mutates (requires `mut`, else `E064`), `.free()` releases via Win32 `VirtualFree` (added as 14th on-demand import in extended 1024B `.idata`; compact 3-import PE32+ untouched for normal programs).
+  - Compile-time **use-after-move tracking (`E080`)** with `= note: value moved on line N` across `let`, assignment, function calls, `return`, constructors, and `.free()`, plus liveness restoration on `mut` reassignment.
+- **`panic(msg)` and `assert(cond[, msg])`:** Runtime traps printing `runtime panic: <msg>\n` to stderr and exiting `101`; `panic` contributes to definite-return analysis.
+- **Bulletproof Windows x86-64 stack page probing (`_chkstk`):** Added inline 23-byte stack probe loop when `frame_size >= 4096` + `SizeOfStackReserve = 4 MiB` / `SizeOfStackCommit = 256 KiB` in both `av1` (`codegen_x64.asm`, `pe_writer.asm`) and `av2` (`av2.av`).
+- **Diagnostics:** Added `E080` (use of moved value), `E081` (unconstrained `None`/`Ok`/`Error`), and `E082` (invalid `?` propagation).
+- Added [examples/basics/memory_and_errors.av](examples/basics/memory_and_errors.av) and expanded `tools/test/run_tests.py` to **186 tests** on `v0.0.8` (`av2_gen2.exe`) while keeping `113/113` passing on `av1`.
+- **Verified `v0.0.8` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av1` (`build/bootstrap/av.exe`): `53,760 B`, SHA-256 `8321C7CD8BCB2B6223C0D84E310BC379D94BC15BCF46C0D66878AA5B58DCAC46`
+  - `av2.exe` (by `av1`): `662,016 B`, SHA-256 `A0D6DC765652F84FFA03D3B8305635C3FF0348AD8E8B3F9B73A89BEF1D7FF6C3`
+  - `av2_gen2.exe` (by `av2.exe`): `662,528 B`, SHA-256 `D7BAE949A6033E203062C12B87219FDE7084D26CF5F4CAC6FDA5F00BA9FD42C7`
+  - `av2_gen3.exe` (by `av2_gen2.exe`): `662,528 B`, SHA-256 `D7BAE949A6033E203062C12B87219FDE7084D26CF5F4CAC6FDA5F00BA9FD42C7`
+
 ## [0.0.7] — 2026-12-25 (Data Structures: `struct`, `enum`, Tuples, Pattern Matching & `sret` ABI — Built in Pure AVON)
 
 ### Added
