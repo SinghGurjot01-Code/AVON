@@ -4013,6 +4013,24 @@ fn parse_module_decls(s: i64, mid: i64) -> bool {
                 }
                 __mem_copy(pbuf + plen, __str_ptr(".av"), 3)
                 plen = plen + 3
+                if mid != 0 && __file_attrs(pbuf, plen) < 0 {
+                    let rp = mod_at(s, 0)
+                    let root_p = gget(s, 1216) + i64_get(rp, 0)
+                    let rdlen = mod_dir_len(root_p, i64_get(rp, 8))
+                    mut rlen2: i64 = 0
+                    if rdlen > 0 { __mem_copy(pbuf, root_p, rdlen); rlen2 = rdlen }
+                    k = 0
+                    while k < scnt {
+                        if k > 0 { u8_set(pbuf, rlen2, 92); rlen2 = rlen2 + 1 }
+                        let so = i64_get(seg_offs, __bit_shl(k, 3))
+                        let sl = i64_get(seg_lens, __bit_shl(k, 3))
+                        __mem_copy(pbuf + rlen2, src + so, sl)
+                        rlen2 = rlen2 + sl
+                        k = k + 1
+                    }
+                    __mem_copy(pbuf + rlen2, __str_ptr(".av"), 3)
+                    plen = rlen2 + 3
+                }
             }
             let cmid = load_and_parse_mod(s, pbuf, plen, iln, icl)
             if cmid < 0 { return false }

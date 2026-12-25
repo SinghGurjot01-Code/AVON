@@ -1,0 +1,185 @@
+// AVON Stage 3 Modular Compiler — A-IR optimizer (string dedup & constant folding)
+
+import types.types
+import ir.ir
+
+pub fn opt_try_fold(op: i64, ty: i64, a: i64, b: i64, out_ptr: i64) -> bool {
+    if ty == 15 || ty == 16 || ty == 14 || ty >= 17 { return false }
+    if op >= 14 { return false }
+    if op == 6 {
+        if a == b { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 7 {
+        if a != b { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    let uns = ty_is_unsigned(ty) || ty == 13
+    if op == 8 {
+        mut r = false
+        if uns { r = u64_le(a, b) && a != b } else { r = a < b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 9 {
+        mut r = false
+        if uns { r = u64_le(a, b) } else { r = a <= b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 10 {
+        mut r = false
+        if uns { r = !u64_le(a, b) } else { r = a > b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    if op == 11 {
+        mut r = false
+        if uns { r = !u64_le(a, b) || a == b } else { r = a >= b }
+        if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
+        return true
+    }
+    // Fold +, -, * only when provably safe inside [-1000000000, 1000000000] & fits in target ty
+    if op == 1 || op == 2 || op == 3 {
+        if a < -1000000 || a > 1000000 || b < -1000000 || b > 1000000 { return false }
+        mut res: i64 = 0
+        if op == 1 { res = a + b }
+        else if op == 2 { res = a - b }
+        else { res = a * b }
+        if res < 0 {
+            if !int_fits(-res, 1, ty) { return false }
+        } else {
+            if !int_fits(res, 0, ty) { return false }
+        }
+        i64_set(out_ptr, 0, res)
+        return true
+    }
+    if (op == 4 || op == 5) && b != 0 {
+        if uns { return false }
+        if b == -1 && a == -9223372036854775808 { return false }
+        if b == -1 && (ty == 2 && a == -128 || ty == 3 && a == -32768 || ty == 4 && a == -2147483648) { return false }
+        if op == 4 { i64_set(out_ptr, 0, a / b) } else { i64_set(out_ptr, 0, a % b) }
+        return true
+    }
+    return false
+}
+
+pub fn opt_run(s: i64) -> bool {
+    gset(s, 288, 0)
+    gset(s, 304, 0)
+    gset(s, 312, 0)
+    gset(s, 320, 0)
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    let sraw = gget(s, 40)
+    let pool = gget(s, 280)
+    let pm = gget(s, 296)
+    let s2p = gget(s, 264)
+
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        if i64_get(p, 0) == 2 {
+            let slot = i64_get(p, 8)
+            let roff = i64_get(p, 16)
+            let rlen = i64_get(p, 24)
+            let pcnt = gget(s, 304)
+            mut found: i64 = -1
+            mut j: i64 = 0
+            while j < pcnt {
+                let mp = pm + __bit_shl(j, 5)
+                if i64_get(mp, 16) == rlen && mem_eq(pool + i64_get(mp, 0), sraw + roff, rlen) {
+                    found = j
+                    break
+                }
+                j = j + 1
+            }
+            if found >= 0 {
+                i64_set(s2p, __bit_shl(slot, 3), found)
+                i64_set(p, 0, 6)
+                i64_set(p, 32, 1)
+                gset(s, 312, gget(s, 312) + 1)
+            } else {
+                if pcnt >= 16384 {
+                    diag_err(s, "E013", "string pool metadata exceeded")
+                    return false
+                }
+                let plen = gget(s, 288)
+                if plen + rlen + 1 > 2097152 {
+                    diag_err(s, "E013", "string pool exceeded")
+                    return false
+                }
+                __mem_copy(pool + plen, sraw + roff, rlen)
+                u8_set(pool, plen + rlen, 10)
+                let mp = pm + __bit_shl(pcnt, 5)
+                i64_set(mp, 0, plen)
+                i64_set(mp, 8, rlen + 1)
+                i64_set(mp, 16, rlen)
+                i64_set(mp, 24, 0)
+                i64_set(s2p, __bit_shl(slot, 3), pcnt)
+                gset(s, 288, plen + rlen + 1)
+                gset(s, 304, pcnt + 1)
+            }
+        }
+        i = i + 1
+    }
+
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 3 || op == 9 {
+            let pid = i64_get(s2p, __bit_shl(i64_get(p, 16), 3))
+            i64_set(p, 16, pid)
+        }
+        i = i + 1
+    }
+
+    // Pass 2: Safe straight-line constant folding (track max cleared index for speed!)
+    let isc = gget(s, 328)
+    let cval = gget(s, 336)
+    let out_slot = gget(s, 408)
+    mem_zero(isc, 65536)
+    mut max_c: i64 = 0
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 20 || op == 1 || op == 26 || op == 25 {
+            if max_c > 0 { mem_zero(isc, max_c) }
+            max_c = 0
+        } else if op == 13 {
+            let d = i64_get(p, 8)
+            u8_set(isc, d, 1)
+            i64_set(cval, __bit_shl(d, 3), i64_get(p, 24))
+            if d + 1 > max_c { max_c = d + 1 }
+        } else if op == 17 {
+            let meta = i64_get(p, 16)
+            let bop = __bit_shr(meta, 32)
+            let oty = __bit_and(meta, 65535)
+            let ops = i64_get(p, 24)
+            let lt = __bit_shr(ops, 32)
+            let rt = __bit_and(ops, 4294967295)
+            if u8_get(isc, lt) != 0 && u8_get(isc, rt) != 0 {
+                let lv = i64_get(cval, __bit_shl(lt, 3))
+                let rv = i64_get(cval, __bit_shl(rt, 3))
+                if opt_try_fold(bop, oty, lv, rv, out_slot) {
+                    let fval = i64_get(out_slot, 0)
+                    mut rty = oty
+                    if bop >= 6 { rty = 12 }
+                    i64_set(p, 0, 13)
+                    i64_set(p, 16, rty)
+                    i64_set(p, 24, fval)
+                    i64_set(p, 32, 2)
+                    let d = i64_get(p, 8)
+                    u8_set(isc, d, 1)
+                    i64_set(cval, __bit_shl(d, 3), fval)
+                    if d + 1 > max_c { max_c = d + 1 }
+                    gset(s, 320, gget(s, 320) + 1)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return true
+}

@@ -1,0 +1,453 @@
+// AVON Stage 3 Modular Compiler — lexer & token stream
+
+import types.types
+
+pub fn is_alpha(ch: i64) -> bool {
+    return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
+}
+
+pub fn is_digit(ch: i64) -> bool { return ch >= 48 && ch <= 57 }
+
+pub fn is_alnum(ch: i64) -> bool { return is_alpha(ch) || is_digit(ch) }
+
+pub fn hex_val(ch: i64) -> i64 {
+    if ch >= 48 && ch <= 57 { return ch - 48 }
+    if ch >= 65 && ch <= 70 { return ch - 55 }
+    if ch >= 97 && ch <= 102 { return ch - 87 }
+    return -1
+}
+
+pub fn kw_lookup(p: i64, n: i64) -> i64 {
+    if str_eq_buf(p, n, "fn") { return 2 }
+    if str_eq_buf(p, n, "let") { return 10 }
+    if str_eq_buf(p, n, "mut") { return 11 }
+    if str_eq_buf(p, n, "true") { return 12 }
+    if str_eq_buf(p, n, "false") { return 13 }
+    if str_eq_buf(p, n, "as") { return 32 }
+    if str_eq_buf(p, n, "if") { return 33 }
+    if str_eq_buf(p, n, "else") { return 34 }
+    if str_eq_buf(p, n, "while") { return 35 }
+    if str_eq_buf(p, n, "for") { return 36 }
+    if str_eq_buf(p, n, "in") { return 37 }
+    if str_eq_buf(p, n, "loop") { return 38 }
+    if str_eq_buf(p, n, "break") { return 39 }
+    if str_eq_buf(p, n, "continue") { return 40 }
+    if str_eq_buf(p, n, "return") { return 45 }
+    if str_eq_buf(p, n, "struct") { return 56 }
+    if str_eq_buf(p, n, "enum") { return 57 }
+    if str_eq_buf(p, n, "match") { return 58 }
+    if str_eq_buf(p, n, "import") { return 62 }
+    if str_eq_buf(p, n, "pub") { return 63 }
+    if str_eq_buf(p, n, "impl") { return 64 }
+    return 1
+}
+
+pub fn tok_emit(s: i64, kind: i64, line: i64, col: i64, len: i64, val: i64) -> bool {
+    let cnt = gget(s, 32)
+    if cnt >= 262144 {
+        diag_err(s, "E013", "token buffer capacity exceeded")
+        return false
+    }
+    let p = gget(s, 24) + __bit_shl(cnt, 6)
+    i64_set(p, 0, kind)
+    i64_set(p, 8, line)
+    i64_set(p, 16, col)
+    i64_set(p, 24, len)
+    i64_set(p, 32, val)
+    gset(s, 32, cnt + 1)
+    return true
+}
+
+pub fn decode_escape(ch: i64) -> i64 {
+    if ch == 110 { return 10 }   // \n
+    if ch == 114 { return 13 }   // \r
+    if ch == 116 { return 9 }    // \t
+    if ch == 92 { return 92 }    // \\
+    if ch == 34 { return 34 }    // \"
+    if ch == 39 { return 39 }    // \'
+    if ch == 48 { return 0 }     // \0
+    return -1
+}
+
+pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
+    let src = gget(s, 0)
+    let slen = start_off + range_len
+    let sraw = gget(s, 40)
+    mut i: i64 = start_off
+    mut line: i64 = 1
+    mut col: i64 = 1
+
+    while i < slen {
+        let ch = u8_get(src, i)
+        if ch == 32 || ch == 9 {
+            i = i + 1
+            col = col + 1
+        } else if ch == 13 {
+            if !tok_emit(s, 9, line, col, 1, 0) { return false }
+            i = i + 1
+            if i < slen && u8_get(src, i) == 10 { i = i + 1 }
+            line = line + 1
+            col = 1
+        } else if ch == 10 {
+            if !tok_emit(s, 9, line, col, 1, 0) { return false }
+            i = i + 1
+            line = line + 1
+            col = 1
+        } else if ch == 47 && i + 1 < slen && u8_get(src, i + 1) == 47 {
+            i = i + 2
+            while i < slen && u8_get(src, i) != 10 && u8_get(src, i) != 13 {
+                i = i + 1
+            }
+        } else if ch == 47 && i + 1 < slen && u8_get(src, i + 1) == 42 {
+            let sl = line
+            let sc = col
+            i = i + 2
+            col = col + 2
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 42 && i + 1 < slen && u8_get(src, i + 1) == 47 {
+                    i = i + 2
+                    col = col + 2
+                    closed = true
+                    break
+                } else if c2 == 13 {
+                    i = i + 1
+                    if i < slen && u8_get(src, i) == 10 { i = i + 1 }
+                    line = line + 1
+                    col = 1
+                } else if c2 == 10 {
+                    i = i + 1
+                    line = line + 1
+                    col = 1
+                } else {
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_at(s, "E014", "unterminated block comment", sl, sc)
+                return false
+            }
+        } else if ch == 34 {
+            let sl = line
+            let sc = col
+            let raw_start = gget(s, 48)
+            mut rpos = raw_start
+            i = i + 1
+            col = col + 1
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 34 {
+                    i = i + 1
+                    col = col + 1
+                    closed = true
+                    break
+                } else if c2 == 10 || c2 == 13 {
+                    break
+                } else if c2 == 92 {
+                    if i + 1 >= slen { break }
+                    let esc = decode_escape(u8_get(src, i + 1))
+                    if esc < 0 {
+                        diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                        return false
+                    }
+                    u8_set(sraw, rpos, esc)
+                    rpos = rpos + 1
+                    i = i + 2
+                    col = col + 2
+                } else {
+                    u8_set(sraw, rpos, c2)
+                    rpos = rpos + 1
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_at(s, "E002", "unterminated string literal", sl, sc)
+                return false
+            }
+            gset(s, 48, rpos)
+            if !tok_emit(s, 3, sl, sc, rpos - raw_start, raw_start) { return false }
+        } else if ch == 39 {
+            let sl = line
+            let sc = col
+            i = i + 1
+            col = col + 1
+            if i >= slen {
+                diag_at(s, "E002", "unterminated char literal", sl, sc)
+                return false
+            }
+            mut cv = u8_get(src, i)
+            if cv == 92 {
+                if i + 1 >= slen {
+                    diag_at(s, "E002", "unterminated char literal", sl, sc)
+                    return false
+                }
+                cv = decode_escape(u8_get(src, i + 1))
+                if cv < 0 {
+                    diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                    return false
+                }
+                i = i + 2
+                col = col + 2
+            } else {
+                i = i + 1
+                col = col + 1
+            }
+            if i >= slen || u8_get(src, i) != 39 {
+                diag_at(s, "E002", "unterminated char literal", sl, sc)
+                return false
+            }
+            i = i + 1
+            col = col + 1
+            if !tok_emit(s, 15, sl, sc, 1, cv) { return false }
+        } else if is_digit(ch) {
+            let start = i
+            let sl = line
+            let sc = col
+            mut base: i64 = 10
+            mut val: i64 = 0
+            mut ndig: i64 = 0
+            if ch == 48 && i + 1 < slen && (u8_get(src, i + 1) == 120 || u8_get(src, i + 1) == 88) {
+                base = 16
+                i = i + 2
+                col = col + 2
+            } else if ch == 48 && i + 1 < slen && (u8_get(src, i + 1) == 98 || u8_get(src, i + 1) == 66) {
+                base = 2
+                i = i + 2
+                col = col + 2
+            }
+            // Exact unsigned u64::MAX / 10 = 1844674407370955161
+            let q10 = __bit_or(__bit_shl(429496729, 32), 2576980377)
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 95 {
+                    i = i + 1
+                    col = col + 1
+                } else {
+                    mut d: i64 = -1
+                    if base == 16 { d = hex_val(c2) }
+                    else if base == 2 {
+                        if c2 == 48 || c2 == 49 { d = c2 - 48 }
+                    } else if is_digit(c2) { d = c2 - 48 }
+                    if d < 0 { break }
+                    if base == 16 {
+                        if !u64_le(val, __bit_shr(-1, 4)) {
+                            diag_at(s, "E024", "integer literal exceeds maximum u64 range", sl, sc)
+                            return false
+                        }
+                        val = __bit_or(__bit_shl(val, 4), d)
+                    } else if base == 2 {
+                        if !u64_le(val, __bit_shr(-1, 1)) {
+                            diag_at(s, "E024", "integer literal exceeds maximum u64 range", sl, sc)
+                            return false
+                        }
+                        val = __bit_or(__bit_shl(val, 1), d)
+                    } else {
+                        if !u64_le(val, q10) || (val == q10 && d > 5) {
+                            diag_at(s, "E024", "integer literal exceeds maximum u64 range", sl, sc)
+                            return false
+                        }
+                        // Wrapping 64-bit val * 10 + d
+                        val = w64_add(w64_add(__bit_shl(val, 3), __bit_shl(val, 1)), d)
+                    }
+                    ndig = ndig + 1
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if ndig == 0 {
+                diag_at(s, "E004", "expected digits in integer literal", sl, sc)
+                return false
+            }
+            // Float literal when base == 10, not immediately after '.' (tuple index chaining), and followed by '.<digit>' or 'e'/'E'
+            mut is_flt = false
+            let tcnt_now = gget(s, 32)
+            let after_dot = tcnt_now > 0 && i64_get(tok_at(s, tcnt_now - 1), 0) == 49
+            if base == 10 && !after_dot && i < slen {
+                let nc = u8_get(src, i)
+                if nc == 46 && i + 1 < slen && is_digit(u8_get(src, i + 1)) {
+                    is_flt = true
+                    i = i + 1
+                    col = col + 1
+                    while i < slen && (is_digit(u8_get(src, i)) || u8_get(src, i) == 95) {
+                        i = i + 1
+                        col = col + 1
+                    }
+                }
+                if i < slen && (u8_get(src, i) == 101 || u8_get(src, i) == 69) {
+                    is_flt = true
+                    i = i + 1
+                    col = col + 1
+                    if i < slen && (u8_get(src, i) == 43 || u8_get(src, i) == 45) {
+                        i = i + 1
+                        col = col + 1
+                    }
+                    mut edig: i64 = 0
+                    while i < slen && (is_digit(u8_get(src, i)) || u8_get(src, i) == 95) {
+                        if u8_get(src, i) != 95 { edig = edig + 1 }
+                        i = i + 1
+                        col = col + 1
+                    }
+                    if edig == 0 {
+                        diag_at(s, "E004", "expected digits in float exponent", sl, sc)
+                        return false
+                    }
+                }
+            }
+            if is_flt {
+                let fbits = parse_f64_bits(src, start, i - start)
+                if !tok_emit(s, 46, sl, sc, i - start, fbits) { return false }
+            } else {
+                if !tok_emit(s, 14, sl, sc, base, val) { return false }
+            }
+        } else if is_alpha(ch) {
+            let start = i
+            let sl = line
+            let sc = col
+            while i < slen && is_alnum(u8_get(src, i)) {
+                i = i + 1
+                col = col + 1
+            }
+            let n = i - start
+            let k = kw_lookup(src + start, n)
+            if !tok_emit(s, k, sl, sc, n, start) { return false }
+        } else {
+            let sl = line
+            let sc = col
+            mut nxt: i64 = 0
+            if i + 1 < slen { nxt = u8_get(src, i + 1) }
+            if ch == 40 { i = i + 1; col = col + 1; if !tok_emit(s, 4, sl, sc, 1, 0) { return false } }
+            else if ch == 41 { i = i + 1; col = col + 1; if !tok_emit(s, 5, sl, sc, 1, 0) { return false } }
+            else if ch == 123 { i = i + 1; col = col + 1; if !tok_emit(s, 6, sl, sc, 1, 0) { return false } }
+            else if ch == 125 { i = i + 1; col = col + 1; if !tok_emit(s, 7, sl, sc, 1, 0) { return false } }
+            else if ch == 59 { i = i + 1; col = col + 1; if !tok_emit(s, 8, sl, sc, 1, 0) { return false } }
+            else if ch == 58 {
+                if nxt == 58 { i = i + 2; col = col + 2; if !tok_emit(s, 59, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 16, sl, sc, 1, 0) { return false } }
+            }
+            else if ch == 44 { i = i + 1; col = col + 1; if !tok_emit(s, 43, sl, sc, 1, 0) { return false } }
+            else if ch == 43 { i = i + 1; col = col + 1; if !tok_emit(s, 19, sl, sc, 1, 0) { return false } }
+            else if ch == 42 { i = i + 1; col = col + 1; if !tok_emit(s, 20, sl, sc, 1, 0) { return false } }
+            else if ch == 47 { i = i + 1; col = col + 1; if !tok_emit(s, 21, sl, sc, 1, 0) { return false } }
+            else if ch == 37 { i = i + 1; col = col + 1; if !tok_emit(s, 22, sl, sc, 1, 0) { return false } }
+            else if ch == 45 {
+                if nxt == 62 { i = i + 2; col = col + 2; if !tok_emit(s, 44, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 18, sl, sc, 1, 0) { return false } }
+            } else if ch == 61 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 23, sl, sc, 2, 0) { return false } }
+                else if nxt == 62 { i = i + 2; col = col + 2; if !tok_emit(s, 60, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 17, sl, sc, 1, 0) { return false } }
+            } else if ch == 33 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 24, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 31, sl, sc, 1, 0) { return false } }
+            } else if ch == 60 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 26, sl, sc, 2, 0) { return false } }
+                else if nxt == 60 { i = i + 2; col = col + 2; if !tok_emit(s, 54, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 25, sl, sc, 1, 0) { return false } }
+            } else if ch == 62 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 28, sl, sc, 2, 0) { return false } }
+                else if nxt == 62 { i = i + 2; col = col + 2; if !tok_emit(s, 55, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 27, sl, sc, 1, 0) { return false } }
+            } else if ch == 38 {
+                if nxt == 38 { i = i + 2; col = col + 2; if !tok_emit(s, 29, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 50, sl, sc, 1, 0) { return false } }
+            } else if ch == 124 {
+                if nxt == 124 { i = i + 2; col = col + 2; if !tok_emit(s, 30, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 51, sl, sc, 1, 0) { return false } }
+            } else if ch == 94 {
+                i = i + 1; col = col + 1; if !tok_emit(s, 52, sl, sc, 1, 0) { return false }
+            } else if ch == 126 {
+                i = i + 1; col = col + 1; if !tok_emit(s, 53, sl, sc, 1, 0) { return false }
+            } else if ch == 91 {
+                i = i + 1; col = col + 1; if !tok_emit(s, 47, sl, sc, 1, 0) { return false }
+            } else if ch == 93 {
+                i = i + 1; col = col + 1; if !tok_emit(s, 48, sl, sc, 1, 0) { return false }
+            } else if ch == 63 {
+                i = i + 1; col = col + 1; if !tok_emit(s, 61, sl, sc, 1, 0) { return false }
+            } else if ch == 46 {
+                if nxt == 46 {
+                    if i + 2 < slen && u8_get(src, i + 2) == 61 {
+                        i = i + 3; col = col + 3; if !tok_emit(s, 42, sl, sc, 3, 0) { return false }
+                    } else {
+                        i = i + 2; col = col + 2; if !tok_emit(s, 41, sl, sc, 2, 0) { return false }
+                    }
+                } else {
+                    i = i + 1; col = col + 1; if !tok_emit(s, 49, sl, sc, 1, 0) { return false }
+                }
+            } else {
+                diag_at(s, "E004", "unexpected character in source file", sl, sc)
+                return false
+            }
+        }
+    }
+    return tok_emit(s, 0, line, col, 0, 0)
+}
+
+pub fn lex_all(s: i64) -> bool {
+    gset(s, 32, 0)
+    gset(s, 48, 0)
+    return lex_range(s, 0, gget(s, 8))
+}
+
+pub fn emit_tokens(s: i64) {
+    put_str(0, "=== TOKENS ===\n")
+    let cnt = gget(s, 32)
+    let tb = gget(s, 24)
+    let src = gget(s, 0)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = tb + __bit_shl(i, 6)
+        let k = i64_get(p, 0)
+        if k == 1 { put_str(0, "  IDENT   ") }
+        else {
+            put_str(0, "  TOK#")
+            put_u64(s, 0, k)
+            put_str(0, " ")
+        }
+        put_u64(s, 0, i64_get(p, 8))
+        put_str(0, ":")
+        put_u64(s, 0, i64_get(p, 16))
+        if k == 1 || k == 2 || k == 10 || k == 11 || k == 32 || k == 33 || k == 34 || k == 35 || k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 45 {
+            put_str(0, " ")
+            put_bytes(0, src + i64_get(p, 32), i64_get(p, 24))
+        }
+        put_nl(0)
+        i = i + 1
+    }
+}
+
+pub fn tok_at(s: i64, pos: i64) -> i64 {
+    return gget(s, 24) + __bit_shl(pos, 6)
+}
+
+pub fn cur_tok(s: i64) -> i64 { return tok_at(s, gget(s, 752)) }
+
+pub fn cur_kind(s: i64) -> i64 { return i64_get(cur_tok(s), 0) }
+
+pub fn tok_adv(s: i64) { gset(s, 752, gget(s, 752) + 1) }
+
+pub fn skip_nl(s: i64) {
+    while cur_kind(s) == 9 { tok_adv(s) }
+}
+
+pub fn consume_gt(s: i64) -> bool {
+    if gget(s, 1088) != 0 {
+        gset(s, 1088, 0)
+        return true
+    }
+    if cur_kind(s) == 27 {
+        tok_adv(s)
+        return true
+    }
+    if cur_kind(s) == 55 {
+        tok_adv(s)
+        gset(s, 1088, 1)
+        return true
+    }
+    let t = cur_tok(s)
+    diag_at(s, "E006", "expected '>' to close generic type", i64_get(t, 8), i64_get(t, 16))
+    return false
+}

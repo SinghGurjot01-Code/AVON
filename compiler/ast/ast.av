@@ -1,0 +1,101 @@
+// AVON Stage 3 Modular Compiler — AST arena & queries
+
+import types.types
+
+pub fn ast_at(s: i64, idx: i64) -> i64 {
+    return gget(s, 56) + __bit_shl(idx, 6)
+}
+
+pub fn ast_alloc(s: i64, kind: i64, line: i64, col: i64) -> i64 {
+    let idx = gget(s, 64)
+    if idx >= 131072 {
+        diag_err(s, "E013", "AST buffer capacity exceeded")
+        return -1
+    }
+    let p = ast_at(s, idx)
+    i64_set(p, 0, kind)
+    i64_set(p, 8, line)
+    i64_set(p, 16, col)
+    i64_set(p, 24, 0)
+    i64_set(p, 32, 0)
+    i64_set(p, 40, 0)
+    i64_set(p, 48, 0)
+    i64_set(p, 56, 0)
+    gset(s, 64, idx + 1)
+    return idx
+}
+
+pub fn emit_ast(s: i64) {
+    put_str(0, "=== AST ===\n")
+    let src = gget(s, 0)
+    let fcnt = gget(s, 112)
+    mut i: i64 = 0
+    while i < fcnt {
+        let fp = gget(s, 104) + __bit_shl(i, 7)
+        put_str(0, "FN ")
+        put_bytes(0, src + i64_get(fp, 0), i64_get(fp, 8))
+        put_str(0, " -> ")
+        put_str(0, ty_name(i64_get(fp, 32)))
+        put_nl(0)
+        i = i + 1
+    }
+}
+
+pub fn node_always_returns(s: i64, idx: i64) -> bool {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 22 || k == 41 { return true }
+    if k == 14 {
+        let en = i64_get(p, 40)
+        if en < 0 { return false }
+        return node_always_returns(s, i64_get(p, 32)) && node_always_returns(s, en)
+    }
+    if k == 34 {
+        let astart = i64_get(p, 32)
+        let acnt = i64_get(p, 40)
+        if acnt == 0 { return false }
+        mut i: i64 = 0
+        while i < acnt {
+            let ap = arm_at(s, astart + i)
+            if i64_get(ap, 56) == 0 || !node_always_returns(s, i64_get(ap, 32)) { return false }
+            i = i + 1
+        }
+        return true
+    }
+    if k == 13 {
+        let cnt = i64_get(p, 24)
+        let st = i64_get(p, 32)
+        let sl = gget(s, 72)
+        mut i: i64 = 0
+        while i < cnt {
+            if node_always_returns(s, i64_get(sl, __bit_shl(st + i, 3))) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+pub fn ast_expr_ty(s: i64, idx: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 5 { return 14 }
+    if k == 6 { return i64_get(p, 40) }
+    if k == 7 { return 12 }
+    if k == 8 { return 13 }
+    if k == 9 { return i64_get(p, 48) }
+    if k == 10 { return i64_get(p, 48) }
+    if k == 11 { return i64_get(p, 40) }
+    if k == 12 { return i64_get(p, 24) }
+    if k == 21 || k == 49 { return __bit_and(__bit_shr(i64_get(p, 56), 16), 65535) }
+    if k == 24 { return i64_get(p, 40) }
+    if k == 25 { return i64_get(p, 40) }
+    if k == 26 { return i64_get(p, 40) }
+    if k == 28 { return __bit_and(__bit_shr(i64_get(p, 56), 32), 65535) }
+    if k == 29 { return i64_get(p, 24) }
+    if k == 30 { return __bit_and(__bit_shr(i64_get(p, 56), 16), 65535) }
+    if k == 32 { return i64_get(p, 24) }
+    if k == 33 { return i64_get(p, 40) }
+    if k == 35 { return i64_get(p, 56) }
+    if k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 41 || k == 42 || k == 44 || k == 45 || k == 46 || k == 47 || k == 48 { return i64_get(p, 40) }
+    return 0
+}

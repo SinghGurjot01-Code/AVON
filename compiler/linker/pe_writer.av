@@ -1,0 +1,181 @@
+// AVON Stage 3 Modular Compiler — 4-section Windows PE32+ executable writer
+
+import types.types
+import codegen.codegen
+
+pub fn idata_add_imp(buf: i64, idata_rva: i64, iat_off: i64, idx: i64, cursor: i64, name: str) -> i64 {
+    let rva = idata_rva + cursor
+    i64_set(buf, 40 + idx * 8, rva)
+    i64_set(buf, iat_off + idx * 8, rva)
+    u16_set(buf, cursor, 0)
+    let len = __str_len(name)
+    __mem_copy(buf + cursor + 2, __str_ptr(name), len)
+    u8_set(buf, cursor + 2 + len, 0)
+    mut nxt = cursor + 3 + len
+    if __bit_and(nxt, 1) != 0 { nxt = nxt + 1 }
+    return nxt
+}
+
+pub fn pe_build(s: i64) -> bool {
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 1 }
+    let t_raw = align_up(clen, 512)
+    let rdata_rva = align_up(4096 + clen, 4096)
+
+    mut plen = gget(s, 288)
+    if plen == 0 { plen = 1 }
+    let r_raw = align_up(plen, 512)
+    let idata_rva = align_up(rdata_rva + plen, 4096)
+    let bss_rva = idata_rva + 4096
+
+    let is_sys = gget(s, 584) != 0
+    mut iat_off: i64 = 72
+    mut iat_sz: i64 = 32
+    mut id_raw: i64 = 512
+    if is_sys {
+        iat_off = 240
+        iat_sz = 200
+        id_raw = 1536
+    }
+    mut bss_vs: i64 = 16
+    mut bss_aligned: i64 = 4096
+    if gget(s, 592) != 0 {
+        bss_vs = 4352
+        bss_aligned = 8192
+    }
+    gset(s, 688, iat_off)
+
+    let pe_sz = 1024 + t_raw + r_raw + id_raw
+    if pe_sz > 4194304 {
+        diag_err(s, "E013", "PE32+ buffer exceeded")
+        return false
+    }
+    gset(s, 424, pe_sz)
+    apply_fixups(s, rdata_rva, idata_rva, bss_rva)
+
+    let pe = gget(s, 416)
+    mem_zero(pe, pe_sz)
+
+    // DOS header + stub
+    u8_set(pe, 0, 77)
+    u8_set(pe, 1, 90)
+    u16_set(pe, 4, 1)
+    u16_set(pe, 8, 4)
+    u16_set(pe, 12, 65535)
+    u16_set(pe, 16, 184)
+    u16_set(pe, 24, 64)
+    u32_set(pe, 60, 128)
+    let stub_msg = "This program cannot be run in DOS mode.\r\n$"
+    __mem_copy(pe + 64 + 14, __str_ptr(stub_msg), __str_len(stub_msg))
+
+    // COFF header
+    u32_set(pe, 128, 17744)
+    u16_set(pe, 132, 34404)
+    u16_set(pe, 134, 4)
+    u16_set(pe, 148, 240)
+    u16_set(pe, 150, 34)
+
+    // Optional header PE32+
+    let opt = 152
+    u16_set(pe, opt + 0, 523)
+    u8_set(pe, opt + 3, 5)
+    u32_set(pe, opt + 4, t_raw)
+    u32_set(pe, opt + 8, r_raw + id_raw)
+    u32_set(pe, opt + 12, bss_aligned)
+    u32_set(pe, opt + 16, 4096)
+    u32_set(pe, opt + 20, 4096)
+    i64_set(pe, opt + 24, __bit_shl(1, 32) + 1073741824)
+    u32_set(pe, opt + 32, 4096)
+    u32_set(pe, opt + 36, 512)
+    u16_set(pe, opt + 40, 6)
+    u16_set(pe, opt + 46, 5)
+    u16_set(pe, opt + 48, 6)
+    u32_set(pe, opt + 56, bss_rva + bss_aligned)
+    u32_set(pe, opt + 60, 1024)
+    u16_set(pe, opt + 68, 3)
+    u16_set(pe, opt + 70, 256)
+    u32_set(pe, opt + 72, 4194304)
+    u32_set(pe, opt + 80, 262144)
+    u32_set(pe, opt + 88, 1048576)
+    u32_set(pe, opt + 96, 4096)
+    u32_set(pe, opt + 108, 16)
+    u32_set(pe, opt + 120, idata_rva)
+    u32_set(pe, opt + 124, 40)
+    u32_set(pe, opt + 208, idata_rva + iat_off)
+    u32_set(pe, opt + 212, iat_sz)
+
+    // .text
+    let s0 = 392
+    __mem_copy(pe + s0, __str_ptr(".text"), 5)
+    u32_set(pe, s0 + 8, clen)
+    u32_set(pe, s0 + 12, 4096)
+    u32_set(pe, s0 + 16, t_raw)
+    u32_set(pe, s0 + 20, 1024)
+    u32_set(pe, s0 + 36, 1610612768)
+
+    // .rdata
+    let s1 = 432
+    __mem_copy(pe + s1, __str_ptr(".rdata"), 6)
+    u32_set(pe, s1 + 8, plen)
+    u32_set(pe, s1 + 12, rdata_rva)
+    u32_set(pe, s1 + 16, r_raw)
+    u32_set(pe, s1 + 20, 1024 + t_raw)
+    u32_set(pe, s1 + 36, 1073741888)
+
+    // .idata
+    let id_file = 1024 + t_raw + r_raw
+    let idp = pe + id_file
+    u32_set(idp, 0, idata_rva + 40)
+    u32_set(idp, 16, idata_rva + iat_off)
+    mut cur: i64 = 104
+    if is_sys { cur = 440 }
+    cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
+    cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
+    cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
+    if is_sys {
+        cur = idata_add_imp(idp, idata_rva, iat_off, 3, cur, "VirtualAlloc")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 4, cur, "GetCommandLineA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 5, cur, "CreateFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 6, cur, "ReadFile")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 7, cur, "CloseHandle")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 8, cur, "DeleteFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 9, cur, "CreateProcessA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 10, cur, "WaitForSingleObject")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 11, cur, "GetExitCodeProcess")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 12, cur, "GetFileSize")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 13, cur, "VirtualFree")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 14, cur, "CreateDirectoryA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 15, cur, "RemoveDirectoryA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 16, cur, "GetFileAttributesA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 17, cur, "FindFirstFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 18, cur, "FindNextFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 19, cur, "FindClose")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 20, cur, "GetEnvironmentVariableA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 21, cur, "GetCurrentDirectoryA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 22, cur, "GetTickCount64")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 23, cur, "Sleep")
+    }
+    u32_set(idp, 12, idata_rva + cur)
+    let dll = "kernel32.dll"
+    __mem_copy(idp + cur, __str_ptr(dll), __str_len(dll))
+    cur = cur + __str_len(dll) + 1
+
+    let s2 = 472
+    __mem_copy(pe + s2, __str_ptr(".idata"), 6)
+    u32_set(pe, s2 + 8, cur)
+    u32_set(pe, s2 + 12, idata_rva)
+    u32_set(pe, s2 + 16, id_raw)
+    u32_set(pe, s2 + 20, id_file)
+    u32_set(pe, s2 + 36, 3221225536)
+
+    // .bss
+    let s3 = 512
+    __mem_copy(pe + s3, __str_ptr(".bss"), 4)
+    u32_set(pe, s3 + 8, bss_vs)
+    u32_set(pe, s3 + 12, bss_rva)
+    u32_set(pe, s3 + 36, 3221225600)
+
+    if gget(s, 400) > 0 { __mem_copy(pe + 1024, gget(s, 392), gget(s, 400)) }
+    if gget(s, 288) > 0 { __mem_copy(pe + 1024 + t_raw, gget(s, 280), gget(s, 288)) }
+    return true
+}

@@ -2,7 +2,7 @@
   "name": "avon-lang",
   "displayName": "AVON Language Support",
   "description": "Syntax highlighting, bracket matching, and code snippets for the AVON programming language (.av).",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "laroft",
   "license": "MIT",
   "repository": {

@@ -1,9 +1,9 @@
-﻿# AVON v0.3.0 Release Packager (Windows x86-64)
+﻿# AVON v0.4.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.3.0"
+$Version = "0.4.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -52,11 +52,10 @@ $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
 
 ## Highlights
-- **`impl` Methods & Associated Functions:** `impl Type { pub fn new(...) -> Self; pub fn get(&self); pub fn inc(&mut self); pub fn into_val(self) }` with auto-deref, borrow/mutability/move checking, and cross-module visibility.
-- **User-Defined Generics:** `struct Pair<A, B>`, `enum Either<L, R>`, `fn id<T>`, `impl<T> Stack<T>` via compile-time monomorphization, turbofish (`::<T>`), expected-type inference, and automatic generic function type-argument inference.
-- **Standard Library Upgrades:** `std.io` (`print_str`, `eprint`, `eprintln`, `read_line`), `std.env` (`args`, `var`, `current_dir`), `std.time` (`now_ms`, `sleep_ms`, `elapsed_ms`), and `std.collections` (`impl` methods on `IntMap`/`StrMap`/`IntSet`/`StrSet` + generic `Stack<T>`).
-- **VS Code Extension:** Official `.av` TextMate grammar, language config, and snippets bundled under `editors/vscode/`.
-- **Borrowing, RAII & Toolchain:** Full v0.2.0 borrowing/lifetimes, RAII auto-drop, `Box<T>`, `Vec<T>`, `av fmt`, `av new`, `av build --release`, `av run`, `av check`, `av test`, `av clean`.
+- **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`):** Compiler split into 11 clean pure-AVON modules (`types`, `lexer`, `ast`, `parser`, `semantic`, `ir`, `optimizer`, `codegen`, `linker/pe_writer`, `linker/elf_writer`, `main`) with verified 3-generation SHA-256 self-hosting fixpoint.
+- **Native Linux x86-64 Static ELF64 Backend (`--target linux-x64`):** Cross-compile `.av` programs directly to standalone static Linux x86-64 ELF64 executables (`ET_EXEC`, `EM_X86_64`, direct Linux `syscall` trampolines — zero libc, zero `ld`, zero LLVM).
+- **`impl` Methods & User-Defined Generics:** `impl Type`, `Self`, `struct Name<T>`, `enum Name<T>`, `fn f<T>`, `impl<T> Name<T>`, turbofish, inference, and full RAII/borrow checking.
+- **Standard Library & Tooling:** `std.io` (`read_line`, `eprintln`), `std.env`, `std.time`, `std.fs`, `std.path`, `std.collections` (`impl` methods + `Stack<T>`), `std.math`, `std.string`, `std.array`, `av fmt`, `av new`, `av test`, and bundled VS Code extension (`editors/vscode/`).
 
 ## Verified Checksums (SHA-256)
 - ``$ZipName`` ($ZipSize bytes): ``$ZipHash``

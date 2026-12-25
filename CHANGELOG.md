@@ -3,6 +3,21 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.4.0] — 2026-12-25 (Modular Stage 3 Self-Hosted Compiler `compiler/*.av` & Native Linux x86-64 Static ELF64 Backend)
+
+### Added
+- **Modular Stage 3 Self-Hosted Compiler (`compiler/`):**
+  - Split the monolithic Stage 2 compiler into an 11-module acyclic pure-AVON DAG under `compiler/`: [types.av](compiler/types/types.av), [lexer.av](compiler/lexer/lexer.av), [ast.av](compiler/ast/ast.av), [parser.av](compiler/parser/parser.av), [semantic.av](compiler/semantic/semantic.av), [ir.av](compiler/ir/ir.av), [optimizer.av](compiler/optimizer/optimizer.av), [codegen.av](compiler/codegen/codegen.av), [pe_writer.av](compiler/linker/pe_writer.av), [elf_writer.av](compiler/linker/elf_writer.av), and [main.av](compiler/main.av).
+  - Added root-relative `import` fallback in `parse_module_decls` so multi-directory AVON projects cleanly share modules without circular imports.
+  - Added [tools/build/build_stage3.ps1](tools/build/build_stage3.ps1) implementing the full reproducible `av1 -> av2 -> av3_gen1 -> av3_gen2 == av3_gen3` Stage 3 self-hosting chain.
+- **Native Linux x86-64 Static ELF64 Backend (`--target linux-x64`):**
+  - Added [compiler/linker/elf_writer.av](compiler/linker/elf_writer.av) emitting standalone static 64-bit ELF64 executables (`ET_EXEC`, `EM_X86_64`, `e_entry = 0x401000`, 3 page-aligned `PT_LOAD` segments, 5 section headers `.text`/`.rdata`/`.bss`/`.shstrtab`, zero libc, zero `ld`, zero LLVM).
+  - Added 16 verified x86-64 Linux `syscall` trampolines (`emit_linux_trampolines`, assembled via `bootstrap/stage0/asm64.py`) dispatched through a 24-qword Linux Syscall Dispatch Table in `.rdata`: `write`, `read`, `exit_group`, `mmap`/`munmap` (powering `Box<T>`/`Vec<T>` RAII), `open`/`close`/`unlink`/`fstat`/`mkdir`/`rmdir`, `getcwd`, `clock_gettime`, and `nanosleep`.
+  - CLI `--target windows-x64|linux-x64` support with extensionless default Linux output and `av run` non-host guard (`E001`).
+- **Tests & Packaging:** Added `parse_elf64` binary validator and `v040/*` tests in `tools/test/run_tests.py` (**232/232 passed** on modular Stage 3 `build/compiler/av.exe`, **113/113 passed** on `av1`), bumped `package_release.ps1` / `dist/npm` / `editors/vscode` / WinGet `0.4.0` manifests.
+- **Verified `v0.4.0` 3-generation Stage 3 modular self-hosting fixpoint (`tools/build/build_stage3.ps1`):**
+  - `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `999,424 B`, SHA-256 `4C91A8E06EE3E3A49B1F3A17DB21F9B581FFDCCE53133E56F2358877E1A6D890`
+
 ## [0.3.0] — 2026-12-25 (`impl` Methods, User-Defined Generics, `std.env`/`std.time`/`read_line` & VS Code Extension)
 
 ### Added

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 0.4.0
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://github.com/SinghGurjot01-Code/AVON
+PackageName: AVON
+PackageUrl: https://github.com/SinghGurjot01-Code/AVON
+License: MIT OR Apache-2.0
+ShortDescription: Native compiled, modular self-hosted systems programming language by LaRoft (zero LLVM, zero CRT).
+Description: AVON is an open-source, statically typed, ahead-of-time native compiled programming language featuring a modular Stage 3 self-hosted compiler (compiler/*.av), Windows x86-64 PE32+ and Linux x86-64 static ELF64 backends, impl methods, user-defined generics, lexical borrowing & lifetimes, deterministic RAII, standard library, formatter, and VS Code support.
+ReleaseNotesUrl: https://github.com/SinghGurjot01-Code/AVON/releases/tag/v0.4.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

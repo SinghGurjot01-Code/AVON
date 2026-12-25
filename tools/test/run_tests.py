@@ -144,8 +144,16 @@ def main() -> int:
         assert b"LLVM" not in pe["raw"].upper()
         return f"{pe['size']}B, imports=kernel32.dll only, zero LLVM"
 
-    # 2. Deterministic rebuild (Stage 1 asm64 repro OR Stage 2 self-host fixpoint)
+    # 2. Deterministic rebuild (Stage 1 asm64 repro OR Stage 2/3 self-host fixpoint)
     def t_repro_av():
+        if IS_V040:
+            gen3 = os.path.join(OUT_DIR, "av3_repro_fixpoint.exe")
+            r = run([AV_EXE, "build", os.path.join(ROOT, "compiler", "main.av"), "-o", gen3])
+            assert r.returncode == 0, r.stderr
+            h1 = sha256_file(AV_EXE)
+            h2 = sha256_file(gen3)
+            assert h1 == h2, f"Stage 3 fixpoint mismatch: {h1} != {h2}"
+            return f"stage3 modular fixpoint SHA256={h1[:16]}..."
         if IS_V006:
             gen3 = os.path.join(OUT_DIR, "av2_repro_fixpoint.exe")
             r = run([AV_EXE, "build", os.path.join(ROOT, "bootstrap", "stage2", "av2.av"), "-o", gen3])
@@ -162,9 +170,10 @@ def main() -> int:
         assert h1 == h2, f"Mismatch: {h1} != {h2}"
         return f"SHA256={h1[:16]}..."
 
-    # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) all run accurately
+    # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V030 = "avon 0.3.0" in _ver_out
+    IS_V040 = "avon 0.4.0" in _ver_out
+    IS_V030 = IS_V040 or ("avon 0.3.0" in _ver_out)
     IS_V020 = IS_V030 or ("avon 0.2.0" in _ver_out)
     IS_V010 = IS_V020 or ("avon 0.1.0" in _ver_out)
     IS_V009 = IS_V010 or ("avon 0.0.9" in _ver_out)
@@ -174,7 +183,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V030:
+        if IS_V040:
+            exp_ver = "avon 0.4.0"
+        elif IS_V030:
             exp_ver = "avon 0.3.0"
         elif IS_V020:
             exp_ver = "avon 0.2.0"
@@ -2591,6 +2602,94 @@ fn main() {
             test("v030/std_env_and_time", t_v030_std_env_and_time)
             test("v030/std_collections_impl_and_stack", t_v030_std_collections_impl_stack)
             test("v030/example_generics_impl_env_time", t_v030_example_generics_impl_env_time)
+
+            # ---- v0.4.0: Modular Stage 3 compiler & Linux x86-64 static ELF64 backend ----
+            if IS_V040:
+                def parse_elf64(path: str) -> dict:
+                    raw = open(path, "rb").read()
+                    assert raw[:4] == b"\x7fELF", "Bad ELF magic"
+                    assert raw[4] == 2 and raw[5] == 1 and raw[6] == 1, "Expected 64-bit LE ELF v1"
+                    e_type, e_machine, e_version, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHIQQQIHHHHHH", raw, 16)
+                    assert e_type == 2 and e_machine == 62, f"Expected ET_EXEC EM_X86_64, got {e_type}/{e_machine}"
+                    assert e_ehsize == 64 and e_phentsize == 56 and e_shentsize == 64
+                    phdrs = []
+                    for i in range(e_phnum):
+                        p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = struct.unpack_from("<IIQQQQQQ", raw, e_phoff + i * 56)
+                        assert p_type == 1, f"Expected PT_LOAD, got {p_type}"
+                        if p_filesz > 0:
+                            assert (p_offset % 4096) == (p_vaddr % 4096), f"Misaligned PT_LOAD {i}"
+                        phdrs.append({"flags": p_flags, "offset": p_offset, "vaddr": p_vaddr, "filesz": p_filesz, "memsz": p_memsz})
+                    shdrs = []
+                    for i in range(e_shnum):
+                        sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size = struct.unpack_from("<IIQQQQ", raw, e_shoff + i * 64)
+                        shdrs.append({"name_off": sh_name, "type": sh_type, "flags": sh_flags, "addr": sh_addr, "offset": sh_offset, "size": sh_size})
+                    shstr = raw[shdrs[e_shstrndx]["offset"] : shdrs[e_shstrndx]["offset"] + shdrs[e_shstrndx]["size"]]
+                    names = []
+                    for sh in shdrs:
+                        end = shstr.index(b"\x00", sh["name_off"])
+                        names.append(shstr[sh["name_off"]:end].decode("ascii"))
+                    return {"raw": raw, "size": len(raw), "entry": e_entry, "phdrs": phdrs, "shdrs": shdrs, "names": names}
+
+                def t_v040_linux_elf64_hello():
+                    hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+                    out1 = os.path.join(OUT_DIR, "hello_linux")
+                    out2 = os.path.join(OUT_DIR, "hello_linux_2")
+                    c1 = run([AV_EXE, "build", "--target", "linux-x64", hello_av, "-o", out1])
+                    assert c1.returncode == 0, c1.stderr
+                    c2 = run([AV_EXE, "build", "--target", "linux-x64", hello_av, "-o", out2])
+                    assert c2.returncode == 0, c2.stderr
+                    assert sha256_file(out1) == sha256_file(out2), "Non-deterministic ELF64 output!"
+                    elf = parse_elf64(out1)
+                    assert elf["entry"] == 0x401000
+                    assert elf["names"] == ["", ".text", ".rdata", ".bss", ".shstrtab"], elf["names"]
+                    assert len(elf["phdrs"]) == 3
+                    assert [p["flags"] for p in elf["phdrs"]] == [5, 4, 6]
+                    assert b"Hello, World!\n" in elf["raw"]
+                    assert b"kernel32.dll" not in elf["raw"].lower()
+                    assert b"LLVM" not in elf["raw"].upper()
+                    # Verify every FF 15 [rip+disp32] in _start resolves to a valid dispatch slot -> .text syscall trampoline
+                    text_sh = elf["shdrs"][1]
+                    rdata_sh = elf["shdrs"][2]
+                    text = elf["raw"][text_sh["offset"] : text_sh["offset"] + text_sh["size"]]
+                    assert b"\x0f\x05" in text, "Missing x86-64 syscall instructions in Linux .text!"
+                    # Check dispatch table at end of .rdata (24 * 8B = 192B)
+                    disp_off = rdata_sh["offset"] + rdata_sh["size"] - 192
+                    for slot in range(24):
+                        ptr = struct.unpack_from("<Q", elf["raw"], disp_off + slot * 8)[0]
+                        assert 0x401000 <= ptr < 0x401000 + text_sh["size"], f"Bad dispatch ptr slot {slot}: 0x{ptr:x}"
+                    return f"static ELF64 {elf['size']}B, ET_EXEC EM_X86_64, 3 PT_LOAD, 24 syscall slots, deterministic"
+
+                def t_v040_linux_elf64_complex():
+                    ex_av = os.path.join(ROOT, "examples", "basics", "generics_impl_env_time.av")
+                    out_elf = os.path.join(OUT_DIR, "complex_linux")
+                    c = run([AV_EXE, "build", "--target", "linux-x64", ex_av, "-o", out_elf])
+                    assert c.returncode == 0, c.stderr
+                    elf = parse_elf64(out_elf)
+                    assert elf["entry"] == 0x401000
+                    text_sh = elf["shdrs"][1]
+                    text = elf["raw"][text_sh["offset"] : text_sh["offset"] + text_sh["size"]]
+                    # Must contain multiple Linux syscalls (write, exit_group, mmap, munmap, getcwd, clock_gettime, nanosleep)
+                    assert text.count(b"\x0f\x05") >= 10, f"Expected >=10 syscall stubs, got {text.count(b'\\x0f\\x05')}"
+                    assert b"kernel32.dll" not in elf["raw"].lower()
+                    return f"generics+impl+Vec+StrMap+std.env+std.time -> {elf['size']}B static ELF64 ok"
+
+                def t_v040_linux_cli_and_default_out():
+                    hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+                    r_bad = run([AV_EXE, "build", "--target", "solaris-sparc", hello_av])
+                    assert r_bad.returncode != 0 and "E001" in r_bad.stderr, r_bad.stderr
+                    r_run = run([AV_EXE, "run", "--target", "linux-x64", hello_av])
+                    assert r_run.returncode != 0 and "E001" in r_run.stderr, r_run.stderr
+                    ldir = os.path.join(OUT_DIR, "_linux_def_cwd")
+                    os.makedirs(ldir, exist_ok=True)
+                    r_def = run([AV_EXE, "build", "--target", "linux-x64", hello_av], cwd=ldir)
+                    assert r_def.returncode == 0, r_def.stderr
+                    assert os.path.isfile(os.path.join(ldir, "hello")), "Expected default Linux output 'hello' (no .exe)"
+                    assert not os.path.exists(os.path.join(ldir, "hello.exe"))
+                    return "--target validation + av run guard + extensionless Linux default out ok"
+
+                test("v040/linux_elf64_hello", t_v040_linux_elf64_hello)
+                test("v040/linux_elf64_complex_program", t_v040_linux_elf64_complex)
+                test("v040/linux_elf64_cli_and_default_out", t_v040_linux_cli_and_default_out)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

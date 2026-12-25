@@ -17,21 +17,21 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.3.0-0D0E12">
-  <img alt="Stage" src="https://img.shields.io/badge/stage-2%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-229%2F229%20passing-2EA043">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.4.0-0D0E12">
+  <img alt="Stage" src="https://img.shields.io/badge/stage-3%20modular%20self--hosted-0D0E12">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-232%2F232%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
-  <img alt="Target" src="https://img.shields.io/badge/target-Windows%20x86--64-0D0E12">
+  <img alt="Targets" src="https://img.shields.io/badge/targets-Windows%20x64%20%7C%20Linux%20ELF64-0D0E12">
 </p>
 
 AVON is an independent, open-source, statically typed, ahead-of-time (AOT) native compiled programming language designed for clean syntax, minimal boilerplate, native performance, and eventual complete self-hosting with **zero LLVM** and **zero permanent dependency on any other programming language**.
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.3.0` — `impl` Methods, User-Defined Generics, `std.env`/`std.time`/`read_line` & VS Code Extension** (`229/229` tests passing on self-hosted `build/compiler/av.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.4.0` — Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`) & Linux x86-64 ELF64 Target** (`232/232` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`)
 
-## Quick Start (`v0.3.0` Self-Hosted `av`)
+## Quick Start (`v0.4.0` Modular Self-Hosted `av`)
 
 ```avon
 fn main() {
@@ -46,9 +46,12 @@ av new my_app
 av fmt --check .
 av run examples/hello_world/hello.av
 
-# or build a standalone native .exe (2,560 bytes, kernel32.dll only):
+# or build a standalone native Windows .exe (2,560 bytes, kernel32.dll only):
 av build examples/hello_world/hello.av -o hello.exe
 .\hello.exe
+
+# or cross-compile a standalone static Linux x86-64 ELF64 executable (zero libc, zero ld):
+av build --target linux-x64 examples/hello_world/hello.av -o hello
 ```
 
 Output:
@@ -66,7 +69,7 @@ See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [d
 3. **True native executables** — Generated `.exe` binaries import only `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`). There is no interpreter, VM, CRT dependency, or hidden transpilation.
 4. **Honest incrementalism** — Only implemented and tested features are reported as working.
 
-## Implemented vs. Planned (`v0.3.0`)
+## Implemented vs. Planned (`v0.4.0`)
 
 | Feature | Status |
 | --- | --- |
@@ -84,9 +87,9 @@ See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [d
 | `impl` methods & associated functions (`self`, `&self`, `&mut self`, `Self`, auto-deref, borrow/move checking) | Implemented (`v0.3.0`) |
 | User-defined generics (`struct Name<T>`, `enum Name<T>`, `fn f<T>`, `impl<T> Name<T>`, monomorphization, turbofish, inference) | Implemented (`v0.3.0`) |
 | VS Code `.av` extension (`editors/vscode/`: TextMate grammar, language config, snippets) | Implemented (`v0.3.0`) |
-| Self-hosted `av.exe` (`av2.av`), custom x86-64 codegen + `_chkstk`, 4-section PE32+ writer | Implemented (fixpoint verified) |
-| CLI: `av build [--release]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new`, `av clean`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.3.0`) |
-| Modular self-hosted compiler (`compiler/*.av`), Linux ELF64 target, traits, `Arena`/`Rc<T>`/`unsafe`, macOS/Android | Planned (`v0.4.0`–`v1.0.0`) |
+| Modular Stage 3 self-hosted compiler (`compiler/*.av`, 11 modules), x86-64 codegen + `_chkstk`, PE32+ & static ELF64 writers | Implemented (`v0.4.0`, fixpoint verified) |
+| CLI: `av build [--target windows-x64\|linux-x64] [--release]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new`, `av clean`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.4.0`) |
+| Traits, `Arena`/`Rc<T>`/`unsafe`, networking/concurrency, ARM64/macOS/Android targets | Planned (`v0.5.0`–`v1.0.0`) |
 
 ## Build & Test
 
@@ -96,10 +99,10 @@ All commands run from the repository root using the scripts under `tools/`:
 # 1. Assemble Stage 1 x86-64 seed compiler into build/bootstrap/av.exe
 powershell -ExecutionPolicy Bypass -File .\tools\build\build_bootstrap.ps1
 
-# 2. Build & verify Stage 2 self-hosted fixpoint into build/compiler/av.exe
-powershell -ExecutionPolicy Bypass -File .\tools\build\build_stage2.ps1
+# 2. Build & verify Stage 3 modular self-hosted fixpoint into build/compiler/av.exe
+powershell -ExecutionPolicy Bypass -File .\tools\build\build_stage3.ps1
 
-# 3. Run the full v0.3.0 automated test suite (229/229)
+# 3. Run the full v0.4.0 automated test suite (232/232)
 $env:AV_COMPILER = ".\build\compiler\av.exe"
 python .\tools\test\run_tests.py
 ```
@@ -113,7 +116,7 @@ See [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) for the exact temporary role of `boot
 | `assets/` | Official AVON logo SVGs, badge icons, and hero banner ([assets/README.md](assets/README.md)) |
 | `docs/` | Formal language specification, syntax, architecture, compiler, memory, bootstrap, cross-platform, versioning |
 | `bootstrap/` | Stage 0 temporary x86-64 assembler (`stage0/`), Stage 1 compiler in x86-64 assembly (`assembly/`), Stage 1 handoff notes (`stage1/`) |
-| `compiler/` | Design contracts & future Stage 3 self-hosted compiler modules (`lexer` through `linker`) |
+| `compiler/` | Modular Stage 3 self-hosted compiler in pure AVON (`types`, `lexer`, `ast`, `parser`, `semantic`, `ir`, `optimizer`, `codegen`, `linker`, `main.av`) |
 | `runtime/` | Core runtime, memory, startup, and platform abstraction designs |
 | `std/` | Planned standard library modules (`io`, `math`, `strings`, `collections`, `filesystem`, `networking`, `concurrency`) |
 | `targets/` | Architecture and OS ABI specifications (`x86_64`, `arm64`, `windows`, `linux`, `macos`, `android`) |

@@ -1,0 +1,1156 @@
+// AVON Stage 3 Modular Compiler — types, state, diagnostics & intrinsics
+
+pub fn gget(s: i64, off: i64) -> i64 { return __mem_load_i64(s, off) }
+
+pub fn gset(s: i64, off: i64, v: i64) { __mem_store_i64(s, off, v) }
+
+pub fn u8_get(p: i64, off: i64) -> i64 { return __mem_load_u8(p, off) }
+
+pub fn u8_set(p: i64, off: i64, v: i64) { __mem_store_u8(p, off, __bit_and(v, 255)) }
+
+pub fn u32_get(p: i64, off: i64) -> i64 {
+    let b0 = __mem_load_u8(p, off)
+    let b1 = __mem_load_u8(p, off + 1)
+    let b2 = __mem_load_u8(p, off + 2)
+    let b3 = __mem_load_u8(p, off + 3)
+    return __bit_or(__bit_or(b0, __bit_shl(b1, 8)), __bit_or(__bit_shl(b2, 16), __bit_shl(b3, 24)))
+}
+
+pub fn u16_set(p: i64, off: i64, v: i64) {
+    u8_set(p, off, v)
+    u8_set(p, off + 1, __bit_shr(v, 8))
+}
+
+pub fn u32_set(p: i64, off: i64, v: i64) {
+    u8_set(p, off, v)
+    u8_set(p, off + 1, __bit_shr(v, 8))
+    u8_set(p, off + 2, __bit_shr(v, 16))
+    u8_set(p, off + 3, __bit_shr(v, 24))
+}
+
+pub fn i64_get(p: i64, off: i64) -> i64 { return __mem_load_i64(p, off) }
+
+pub fn i64_set(p: i64, off: i64, v: i64) { __mem_store_i64(p, off, v) }
+
+pub fn mem_zero(p: i64, n: i64) {
+    mut i: i64 = 0
+    while i + 8 <= n {
+        __mem_store_i64(p, i, 0)
+        i = i + 8
+    }
+    while i < n {
+        __mem_store_u8(p, i, 0)
+        i = i + 1
+    }
+}
+
+pub fn mem_eq(p1: i64, p2: i64, n: i64) -> bool {
+    mut i: i64 = 0
+    while i < n {
+        if u8_get(p1, i) != u8_get(p2, i) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn str_eq_buf(p: i64, n: i64, lit: str) -> bool {
+    let ln = __str_len(lit)
+    if n != ln { return false }
+    return mem_eq(p, __str_ptr(lit), ln)
+}
+
+pub fn align_up(v: i64, al: i64) -> i64 {
+    let rem = v % al
+    if rem == 0 { return v }
+    return v + (al - rem)
+}
+
+pub fn put_bytes(is_err: i64, p: i64, n: i64) {
+    if n > 0 { __print_buf(is_err, p, n) }
+}
+
+pub fn put_str(is_err: i64, msg: str) {
+    __print_buf(is_err, __str_ptr(msg), __str_len(msg))
+}
+
+pub fn put_nl(is_err: i64) {
+    let m = __mem_alloc(8)
+    u8_set(m, 0, 10)
+    __print_buf(is_err, m, 1)
+}
+
+pub fn put_u64(s: i64, is_err: i64, v: i64) {
+    let b = gget(s, 408)
+    if v == 0 {
+        u8_set(b, 0, 48)
+        __print_buf(is_err, b, 1)
+        return
+    }
+    mut n = v
+    mut pos: i64 = 31
+    if n < 0 {
+        // Print '-' using absolute value carefully (handles positive & typical negatives)
+        u8_set(b, 0, 45)
+        __print_buf(is_err, b, 1)
+        if n == -9223372036854775808 {
+            put_str(is_err, "9223372036854775808")
+            return
+        }
+        n = -n
+    }
+    while n > 0 {
+        u8_set(b, pos, 48 + (n % 10))
+        pos = pos - 1
+        n = n / 10
+    }
+    __print_buf(is_err, b + pos + 1, 31 - pos)
+}
+
+pub fn put_esc_bytes(s: i64, p: i64, n: i64) {
+    let b = gget(s, 408)
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(p, i)
+        if ch == 10 { put_str(0, "\\n") }
+        else if ch == 13 { put_str(0, "\\r") }
+        else if ch == 9 { put_str(0, "\\t") }
+        else if ch == 92 { put_str(0, "\\\\") }
+        else if ch == 34 { put_str(0, "\\\"") }
+        else if ch == 0 { put_str(0, "\\0") }
+        else {
+            u8_set(b, 0, ch)
+            __print_buf(0, b, 1)
+        }
+        i = i + 1
+    }
+}
+
+pub fn state_init() -> i64 {
+    let s = __mem_alloc(4096)
+    gset(s, 0, __mem_alloc(4194304))      // src 4 MiB (multi-module arena)
+    gset(s, 16, 4194304)
+    gset(s, 24, __mem_alloc(16777216))    // tok 262144 * 64B
+    gset(s, 40, __mem_alloc(2097152))     // str_raw 2 MiB
+    gset(s, 56, __mem_alloc(8388608))     // ast 131072 * 64B (8 qwords/node -> super simple!)
+    gset(s, 72, __mem_alloc(1048576))     // stmt_list 131072 * 8B
+    gset(s, 88, __mem_alloc(65536))       // stmt_tmp 8192 * 8B
+    gset(s, 104, __mem_alloc(262144))     // fn 2048 * 128B (16 qwords)
+    gset(s, 120, __mem_alloc(524288))     // param 8192 * 64B (8 qwords)
+    gset(s, 136, __mem_alloc(1048576))    // call_arg 131072 * 8B
+    gset(s, 152, __mem_alloc(16384))      // arg_tmp 2048 * 8B
+    gset(s, 168, __mem_alloc(1048576))    // sym 16384 * 64B (8 qwords)
+    gset(s, 184, __mem_alloc(131072))     // scope 16384 * 8B
+    gset(s, 216, __mem_alloc(4096))       // loop_brk 512 * 8B
+    gset(s, 224, __mem_alloc(4096))       // loop_cnt 512 * 8B
+    gset(s, 232, __mem_alloc(33554432))   // ir 524288 * 64B (8 qwords)
+    gset(s, 248, __mem_alloc(1048576))    // ir_arg 131072 * 8B
+    gset(s, 264, __mem_alloc(524288))     // slot_to_pool 65536 * 8B
+    gset(s, 280, __mem_alloc(2097152))    // pool 2 MiB
+    gset(s, 296, __mem_alloc(524288))     // pool_meta 16384 * 32B (4 qwords)
+    gset(s, 328, __mem_alloc(65536))      // opt_is_const 65536B
+    gset(s, 336, __mem_alloc(524288))     // opt_const_val 65536 * 8B
+    gset(s, 344, __mem_alloc(1048576))    // local_meta 65536 * 16B (2 qwords)
+    gset(s, 352, __mem_alloc(524288))     // label_offs 65536 * 8B
+    gset(s, 368, __mem_alloc(16384))      // fn_code_offs 2048 * 8B
+    gset(s, 376, __mem_alloc(8388608))    // fixup 262144 * 32B (4 qwords)
+    gset(s, 392, __mem_alloc(4194304))    // code 4 MiB
+    gset(s, 408, __mem_alloc(256))        // tmp_num
+    gset(s, 416, __mem_alloc(4194304))    // pe 4 MiB
+    gset(s, 432, __mem_alloc(1024))       // in_path
+    gset(s, 448, __mem_alloc(1024))       // out_path
+    gset(s, 672, __mem_alloc(512))        // intr_need (64 * 8B)
+    gset(s, 680, __mem_alloc(512))        // intr_offs (64 * 8B)
+    gset(s, 744, __mem_alloc(512))        // caret buf
+    gset(s, 768, __mem_alloc(1024))       // tmp_path
+    gset(s, 792, __mem_alloc(131072))     // type_buf (4096 * 32B)
+    gset(s, 800, 17)                      // type_count (0..16 primitives)
+    gset(s, 928, __mem_alloc(65536))      // ptr_struct (1024 * 64B)
+    gset(s, 936, 0)                       // struct_count
+    gset(s, 944, __mem_alloc(262144))     // ptr_field (4096 * 64B)
+    gset(s, 952, 0)                       // field_count
+    gset(s, 960, __mem_alloc(65536))      // ptr_enum (1024 * 64B)
+    gset(s, 968, 0)                       // enum_count
+    gset(s, 976, __mem_alloc(262144))     // ptr_variant (4096 * 64B)
+    gset(s, 984, 0)                       // variant_count
+    gset(s, 992, __mem_alloc(131072))     // ptr_pay (8192 * 16B)
+    gset(s, 1000, 0)                      // pay_count
+    gset(s, 1008, __mem_alloc(1048576))   // ptr_arm (16384 * 64B)
+    gset(s, 1016, 0)                      // arm_count
+    gset(s, 1024, __mem_alloc(524288))    // ptr_bind (16384 * 32B)
+    gset(s, 1032, 0)                      // bind_count
+    gset(s, 1040, __mem_alloc(524288))    // ptr_fin (16384 * 32B)
+    gset(s, 1048, 0)                      // fin_count
+    gset(s, 1056, 1)                      // allow_struct_lit
+    gset(s, 1088, 0)                      // pending_gt for '>>' in nested generics
+    gset(s, 1176, __mem_alloc(131072))    // ptr_sym_moved (16384 * 8B)
+    gset(s, 1184, __mem_alloc(16384))     // ptr_mod (256 * 64B)
+    gset(s, 1192, 0)                      // mod_count
+    gset(s, 1200, __mem_alloc(16384))     // ptr_mod_imp (2048 * 8B)
+    gset(s, 1208, 0)                      // mod_imp_count
+    gset(s, 1216, __mem_alloc(65536))     // ptr_mod_paths (64 KiB)
+    gset(s, 1224, 0)                      // mod_paths_len
+    gset(s, 1232, 0)                      // cur_mod_id
+    gset(s, 1240, 0)                      // flag_release
+    gset(s, 1248, __mem_alloc(8192))      // ptr_struct_vis (1024 * 8B)
+    gset(s, 1256, __mem_alloc(8192))      // ptr_enum_vis (1024 * 8B)
+    gset(s, 1264, __mem_alloc(131072))    // ptr_sym_imm_cnt (16384 * 8B)
+    gset(s, 1272, __mem_alloc(131072))    // ptr_sym_mut_line (16384 * 8B)
+    gset(s, 1280, __mem_alloc(131072))    // ptr_sym_imm_line (16384 * 8B)
+    gset(s, 1288, __mem_alloc(131072))    // ptr_sym_btarget (16384 * 8B)
+    gset(s, 1296, __mem_alloc(131072))    // ptr_sym_bmut (16384 * 8B)
+    gset(s, 1304, __mem_alloc(131072))    // ptr_sym_bdepth (16384 * 8B)
+    gset(s, 1352, __mem_alloc(65536))     // ptr_drop_lid (8192 * 8B)
+    gset(s, 1360, __mem_alloc(65536))     // ptr_drop_ty (8192 * 8B)
+    gset(s, 1368, 0)                      // drop_sp
+    gset(s, 1376, __mem_alloc(4096))      // ptr_loop_drop_sp (512 * 8B)
+    gset(s, 1384, 0)                      // cur_impl_ty
+    gset(s, 1392, __mem_alloc(16384))     // ptr_gtype (256 * 64B)
+    gset(s, 1400, 0)                      // gtype_count
+    gset(s, 1408, __mem_alloc(16384))     // ptr_gfn (256 * 64B)
+    gset(s, 1416, 0)                      // gfn_count
+    gset(s, 1424, __mem_alloc(16384))     // ptr_gimpl (256 * 64B)
+    gset(s, 1432, 0)                      // gimpl_count
+    gset(s, 1440, __mem_alloc(32768))     // ptr_tparam (2048 * 16B)
+    gset(s, 1448, 0)                      // tparam_count
+    gset(s, 1456, __mem_alloc(65536))     // ptr_targ (8192 * 8B)
+    gset(s, 1464, 0)                      // targ_count
+    gset(s, 1472, __mem_alloc(32768))     // ptr_mtype (1024 * 32B)
+    gset(s, 1480, 0)                      // mtype_count
+    gset(s, 1488, __mem_alloc(32768))     // ptr_mfn (1024 * 32B)
+    gset(s, 1496, 0)                      // mfn_count
+    gset(s, 1504, __mem_alloc(8192))      // ptr_subst (256 * 32B)
+    gset(s, 1512, 0)                      // subst_sp
+    gset(s, 1520, __mem_alloc(8192))      // ptr_struct_gtid (1024 * 8B)
+    gset(s, 1528, __mem_alloc(8192))      // ptr_enum_gtid (1024 * 8B)
+    gset(s, 1536, 0)                      // target_os (0=windows-x64, 1=linux-x64)
+    gset(s, 1544, __mem_alloc(256))       // ptr_lin_offs (24 * 8B Linux syscall trampoline .text offsets)
+    return s
+}
+
+pub fn diag_err(s: i64, code: str, msg: str) {
+    gset(s, 464, 1)
+    put_str(1, "error[")
+    put_str(1, code)
+    put_str(1, "]: ")
+    put_str(1, msg)
+    put_nl(1)
+}
+
+pub fn diag_excerpt(s: i64, line: i64, col: i64) {
+    mut src = gget(s, 0)
+    mut slen = gget(s, 8)
+    mut fpath = gget(s, 432)
+    mut fplen = gget(s, 440)
+    if gget(s, 1192) > 0 {
+        let mp = gget(s, 1184) + __bit_shl(gget(s, 1232), 6)
+        src = gget(s, 0) + i64_get(mp, 16)
+        slen = i64_get(mp, 24)
+        fpath = gget(s, 1216) + i64_get(mp, 0)
+        fplen = i64_get(mp, 8)
+    }
+    if slen == 0 || line <= 0 { return }
+    put_str(1, "  --> ")
+    put_bytes(1, fpath, fplen)
+    put_str(1, ":")
+    put_u64(s, 1, line)
+    put_str(1, ":")
+    put_u64(s, 1, col)
+    put_nl(1)
+
+    mut pos: i64 = 0
+    mut cur: i64 = 1
+    while cur < line && pos < slen {
+        let ch = u8_get(src, pos)
+        if ch == 13 {
+            pos = pos + 1
+            if pos < slen && u8_get(src, pos) == 10 { pos = pos + 1 }
+            cur = cur + 1
+        } else if ch == 10 {
+            pos = pos + 1
+            cur = cur + 1
+        } else {
+            pos = pos + 1
+        }
+    }
+    mut end = pos
+    while end < slen {
+        let ch = u8_get(src, end)
+        if ch == 13 || ch == 10 { break }
+        end = end + 1
+    }
+    put_str(1, "  ")
+    put_u64(s, 1, line)
+    put_str(1, " | ")
+    put_bytes(1, src + pos, end - pos)
+    put_nl(1)
+
+    put_str(1, "  ")
+    mut digits: i64 = 1
+    mut t = line
+    while t >= 10 {
+        digits = digits + 1
+        t = t / 10
+    }
+    let cb = gget(s, 744)
+    mut i: i64 = 0
+    while i < digits {
+        u8_set(cb, i, 32)
+        i = i + 1
+    }
+    put_bytes(1, cb, digits)
+    put_str(1, " | ")
+    mut pad = col - 1
+    if pad < 0 { pad = 0 }
+    if pad > 240 { pad = 240 }
+    i = 0
+    while i < pad {
+        u8_set(cb, i, 32)
+        i = i + 1
+    }
+    put_bytes(1, cb, pad)
+    put_str(1, "^")
+    put_nl(1)
+}
+
+pub fn diag_at(s: i64, code: str, msg: str, line: i64, col: i64) {
+    gset(s, 464, 1)
+    put_str(1, "error[")
+    put_str(1, code)
+    put_str(1, "]: ")
+    put_str(1, msg)
+    put_str(1, " at line ")
+    put_u64(s, 1, line)
+    put_str(1, ", col ")
+    put_u64(s, 1, col)
+    put_nl(1)
+    diag_excerpt(s, line, col)
+}
+
+pub fn diag_at_note(s: i64, code: str, msg: str, line: i64, col: i64, note: str, nline: i64) {
+    diag_at(s, code, msg, line, col)
+    put_str(1, "  = note: ")
+    put_str(1, note)
+    if nline > 0 { put_u64(s, 1, nline) }
+    put_nl(1)
+}
+
+pub fn ty_is_signed(t: i64) -> bool { return t >= 2 && t <= 6 }
+
+pub fn ty_is_unsigned(t: i64) -> bool { return t >= 7 && t <= 11 }
+
+pub fn ty_is_int(t: i64) -> bool { return t >= 2 && t <= 11 }
+
+pub fn ty_is_float(t: i64) -> bool { return t == 15 || t == 16 }
+
+pub fn ty_is_array(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 1
+}
+
+pub fn ty_is_slice(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 2
+}
+
+pub fn ty_is_struct(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 3
+}
+
+pub fn ty_is_enum(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 4
+}
+
+pub fn ty_is_tuple(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 5
+}
+
+pub fn ty_is_option(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 7
+}
+
+pub fn ty_is_result(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 8
+}
+
+pub fn ty_is_box(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 9
+}
+
+pub fn ty_is_imm_ref(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 10
+}
+
+pub fn ty_is_mut_ref(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 11
+}
+
+pub fn ty_is_ref(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    let k = i64_get(gget(s, 792) + __bit_shl(t, 5), 0)
+    return k == 10 || k == 11
+}
+
+pub fn ty_is_vec(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 12
+}
+
+pub fn ty_needs_drop_d(s: i64, t: i64, d: i64) -> bool {
+    if t < 17 || d > 16 { return false }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 12 { return true }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            if ty_needs_drop_d(s, i64_get(field_at(s, fs + i), 16), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            if ty_needs_drop_d(s, i64_get(pay_at(s, ps + i), 0), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+pub fn ty_needs_drop(s: i64, t: i64) -> bool {
+    return ty_needs_drop_d(s, t, 0)
+}
+
+pub fn ty_res_err(s: i64, t: i64) -> i64 {
+    if t < 17 { return 0 }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 24)
+}
+
+pub fn ty_is_move_d(s: i64, t: i64, d: i64) -> bool {
+    if t < 17 || d > 16 { return false }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 11 || k == 12 { return true }
+    if k == 7 { return ty_is_move_d(s, i64_get(p, 8), d + 1) }
+    if k == 8 { return ty_is_move_d(s, i64_get(p, 8), d + 1) || ty_is_move_d(s, i64_get(p, 24), d + 1) }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            if ty_is_move_d(s, i64_get(field_at(s, fs + i), 16), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            if ty_is_move_d(s, i64_get(pay_at(s, ps + i), 0), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+pub fn ty_is_move(s: i64, t: i64) -> bool {
+    return ty_is_move_d(s, t, 0)
+}
+
+pub fn ty_is_agg(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    let k = i64_get(gget(s, 792) + __bit_shl(t, 5), 0)
+    return k == 1 || k == 3 || k == 4 || k == 5 || k == 7 || k == 8 || k == 12
+}
+
+pub fn ty_is_pair(s: i64, t: i64) -> bool {
+    return t == 14 || ty_is_slice(s, t)
+}
+
+pub fn ty_elem(s: i64, t: i64) -> i64 {
+    if t < 17 { return 0 }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 8)
+}
+
+pub fn ty_arr_len(s: i64, t: i64) -> i64 {
+    if t < 17 { return 0 }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 16)
+}
+
+pub fn ty_size(s: i64, t: i64) -> i64 {
+    if ty_is_pair(s, t) { return 16 }
+    if t < 17 { return 8 }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 1 {
+        let sz = i64_get(p, 16) * ty_size(s, i64_get(p, 8))
+        if sz < 8 { return 8 }
+        return sz
+    }
+    if k == 3 || k == 4 || k == 5 {
+        let sz = i64_get(p, 16)
+        if sz < 8 { return 8 }
+        return sz
+    }
+    if k == 7 {
+        let sz = 8 + ty_size(s, i64_get(p, 8))
+        return sz
+    }
+    if k == 8 {
+        let s1 = ty_size(s, i64_get(p, 8))
+        let s2 = ty_size(s, i64_get(p, 24))
+        if s1 >= s2 { return 8 + s1 }
+        return 8 + s2
+    }
+    if k == 12 { return 24 }
+    return 8
+}
+
+pub fn ty_elem_stride(s: i64, elem_ty: i64) -> i64 {
+    return ty_size(s, elem_ty)
+}
+
+pub fn struct_at(s: i64, id: i64) -> i64 { return gget(s, 928) + __bit_shl(id, 6) }
+
+pub fn field_at(s: i64, id: i64) -> i64 { return gget(s, 944) + __bit_shl(id, 6) }
+
+pub fn enum_at(s: i64, id: i64) -> i64 { return gget(s, 960) + __bit_shl(id, 6) }
+
+pub fn variant_at(s: i64, id: i64) -> i64 { return gget(s, 976) + __bit_shl(id, 6) }
+
+pub fn pay_at(s: i64, id: i64) -> i64 { return gget(s, 992) + __bit_shl(id, 4) }
+
+pub fn arm_at(s: i64, id: i64) -> i64 { return gget(s, 1008) + __bit_shl(id, 6) }
+
+pub fn bind_at(s: i64, id: i64) -> i64 { return gget(s, 1024) + __bit_shl(id, 5) }
+
+pub fn fin_at(s: i64, id: i64) -> i64 { return gget(s, 1040) + __bit_shl(id, 5) }
+
+pub fn mod_at(s: i64, id: i64) -> i64 { return gget(s, 1184) + __bit_shl(id, 6) }
+
+pub fn gtype_at(s: i64, id: i64) -> i64 { return gget(s, 1392) + __bit_shl(id, 6) }
+
+pub fn gfn_at(s: i64, id: i64) -> i64 { return gget(s, 1408) + __bit_shl(id, 6) }
+
+pub fn gimpl_at(s: i64, id: i64) -> i64 { return gget(s, 1424) + __bit_shl(id, 6) }
+
+pub fn tparam_at(s: i64, id: i64) -> i64 { return gget(s, 1440) + __bit_shl(id, 4) }
+
+pub fn mtype_at(s: i64, id: i64) -> i64 { return gget(s, 1472) + __bit_shl(id, 5) }
+
+pub fn mfn_at(s: i64, id: i64) -> i64 { return gget(s, 1488) + __bit_shl(id, 5) }
+
+pub fn subst_at(s: i64, id: i64) -> i64 { return gget(s, 1504) + __bit_shl(id, 5) }
+
+pub fn subst_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
+    let src = gget(s, 0)
+    mut i = gget(s, 1512)
+    while i > 0 {
+        i = i - 1
+        let sp = subst_at(s, i)
+        if i64_get(sp, 8) == nlen && mem_eq(src + i64_get(sp, 0), src + noff, nlen) {
+            return i64_get(sp, 16)
+        }
+    }
+    return 0
+}
+
+pub fn ty_intern_generic(s: i64, noff: i64, nlen: i64, tstart: i64, tcnt: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    let src = gget(s, 0)
+    let targs = gget(s, 1456)
+    mut i: i64 = 17
+    while i < cnt {
+        let p = tb + __bit_shl(i, 5)
+        if i64_get(p, 0) == 13 && i64_get(p, 16) == nlen && mem_eq(src + i64_get(p, 8), src + noff, nlen) {
+            let meta = i64_get(p, 24)
+            let es = __bit_and(meta, 4294967295)
+            let ec = __bit_shr(meta, 32)
+            if ec == tcnt {
+                mut same = true
+                mut j: i64 = 0
+                while j < tcnt {
+                    if i64_get(targs, __bit_shl(es + j, 3)) != i64_get(targs, __bit_shl(tstart + j, 3)) {
+                        same = false
+                        break
+                    }
+                    j = j + 1
+                }
+                if same { return i }
+            }
+        }
+        i = i + 1
+    }
+    if cnt >= 4096 { diag_err(s, "E013", "type table capacity exceeded"); return 0 }
+    let p = tb + __bit_shl(cnt, 5)
+    i64_set(p, 0, 13)
+    i64_set(p, 8, noff)
+    i64_set(p, 16, nlen)
+    i64_set(p, 24, __bit_or(tstart, __bit_shl(tcnt, 32)))
+    gset(s, 800, cnt + 1)
+    return cnt
+}
+
+pub fn gtype_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1400)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = gtype_at(s, i)
+        if i64_get(p, 48) == cm && i64_get(p, 16) == len && mem_eq(src + i64_get(p, 8), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = gtype_at(s, i)
+        if mod_imports(s, cm, i64_get(p, 48)) && i64_get(p, 16) == len && mem_eq(src + i64_get(p, 8), src + off, len) {
+            if i64_get(p, 56) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn gfn_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 1416)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = gfn_at(s, i)
+        if i64_get(p, 40) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = gfn_at(s, i)
+        if mod_imports(s, cm, i64_get(p, 40)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if i64_get(p, 48) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn mod_imports(s: i64, mid: i64, target: i64) -> bool {
+    if mid == target { return true }
+    let mp = mod_at(s, mid)
+    let istart = i64_get(mp, 40)
+    let icnt = i64_get(mp, 48)
+    let ibuf = gget(s, 1200)
+    mut i: i64 = 0
+    while i < icnt {
+        if i64_get(ibuf, __bit_shl(istart + i, 3)) == target { return true }
+        i = i + 1
+    }
+    return false
+}
+
+pub fn struct_owner(s: i64, sid: i64) -> i64 { return __bit_and(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 65535) }
+
+pub fn struct_is_pub(s: i64, sid: i64) -> i64 { return __bit_shr(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 32) }
+
+pub fn enum_owner(s: i64, eid: i64) -> i64 { return __bit_and(i64_get(gget(s, 1256), __bit_shl(eid, 3)), 65535) }
+
+pub fn enum_is_pub(s: i64, eid: i64) -> i64 { return __bit_shr(i64_get(gget(s, 1256), __bit_shl(eid, 3)), 32) }
+
+pub fn struct_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 936)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = struct_at(s, i)
+        if struct_owner(s, i) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = struct_at(s, i)
+        if mod_imports(s, cm, struct_owner(s, i)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if struct_is_pub(s, i) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn enum_lookup(s: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let cnt = gget(s, 968)
+    let cm = gget(s, 1232)
+    mut i: i64 = 0
+    while i < cnt {
+        let p = enum_at(s, i)
+        if enum_owner(s, i) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
+        i = i + 1
+    }
+    mut saw_priv = false
+    i = 0
+    while i < cnt {
+        let p = enum_at(s, i)
+        if mod_imports(s, cm, enum_owner(s, i)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            if enum_is_pub(s, i) != 0 { return i }
+            saw_priv = true
+        }
+        i = i + 1
+    }
+    if saw_priv { return -2 }
+    return -1
+}
+
+pub fn field_lookup(s: i64, sid: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let sp = struct_at(s, sid)
+    let fs = i64_get(sp, 16)
+    let fc = i64_get(sp, 24)
+    mut i: i64 = 0
+    while i < fc {
+        let fp = field_at(s, fs + i)
+        if i64_get(fp, 8) == len && mem_eq(src + i64_get(fp, 0), src + off, len) { return fs + i }
+        i = i + 1
+    }
+    return -1
+}
+
+pub fn variant_lookup(s: i64, eid: i64, off: i64, len: i64) -> i64 {
+    let src = gget(s, 0)
+    let ep = enum_at(s, eid)
+    let vs = i64_get(ep, 16)
+    let vc = i64_get(ep, 24)
+    mut i: i64 = 0
+    while i < vc {
+        let vp = variant_at(s, vs + i)
+        if i64_get(vp, 8) == len && mem_eq(src + i64_get(vp, 0), src + off, len) { return vs + i }
+        i = i + 1
+    }
+    return -1
+}
+
+pub fn ty_is_unit_enum(s: i64, t: i64) -> bool {
+    if !ty_is_enum(s, t) { return false }
+    let eid = ty_elem(s, t)
+    let ep = enum_at(s, eid)
+    let vs = i64_get(ep, 16)
+    let vc = i64_get(ep, 24)
+    mut i: i64 = 0
+    while i < vc {
+        if i64_get(variant_at(s, vs + i), 24) != 0 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn ty_intern(s: i64, kind: i64, elem_ty: i64, n: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    if kind != 3 && kind != 4 && kind != 5 && kind != 8 {
+        mut i: i64 = 17
+        while i < cnt {
+            let p = tb + __bit_shl(i, 5)
+            if i64_get(p, 0) == kind && i64_get(p, 8) == elem_ty && (kind == 7 || kind == 9 || kind == 10 || kind == 11 || kind == 12 || i64_get(p, 16) == n) {
+                return i
+            }
+            i = i + 1
+        }
+    }
+    if cnt >= 4096 {
+        diag_err(s, "E013", "type table capacity exceeded")
+        return 0
+    }
+    let p = tb + __bit_shl(cnt, 5)
+    i64_set(p, 0, kind)
+    i64_set(p, 8, elem_ty)
+    i64_set(p, 16, n)
+    i64_set(p, 24, 0)
+    gset(s, 800, cnt + 1)
+    return cnt
+}
+
+pub fn ty_intern_result(s: i64, ok_ty: i64, err_ty: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    mut i: i64 = 17
+    while i < cnt {
+        let p = tb + __bit_shl(i, 5)
+        if i64_get(p, 0) == 8 && i64_get(p, 8) == ok_ty && i64_get(p, 24) == err_ty {
+            return i
+        }
+        i = i + 1
+    }
+    let tid = ty_intern(s, 8, ok_ty, 0)
+    if tid != 0 { i64_set(tb + __bit_shl(tid, 5), 24, err_ty) }
+    return tid
+}
+
+pub fn ty_intern_named(s: i64, noff: i64, nlen: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    let src = gget(s, 0)
+    mut i: i64 = 17
+    while i < cnt {
+        let p = tb + __bit_shl(i, 5)
+        if i64_get(p, 0) == 6 && i64_get(p, 16) == nlen && mem_eq(src + i64_get(p, 8), src + noff, nlen) {
+            return i
+        }
+        i = i + 1
+    }
+    return ty_intern(s, 6, noff, nlen)
+}
+
+pub fn ty_intern_tuple(s: i64, pstart: i64, pcnt: i64) -> i64 {
+    let tb = gget(s, 792)
+    let cnt = gget(s, 800)
+    mut i: i64 = 17
+    while i < cnt {
+        let p = tb + __bit_shl(i, 5)
+        if i64_get(p, 0) == 5 && i64_get(p, 24) == pcnt {
+            let ps0 = i64_get(p, 8)
+            mut same = true
+            mut j: i64 = 0
+            while j < pcnt {
+                if i64_get(pay_at(s, ps0 + j), 0) != i64_get(pay_at(s, pstart + j), 0) {
+                    same = false
+                    break
+                }
+                j = j + 1
+            }
+            if same { return i }
+        }
+        i = i + 1
+    }
+    mut sz: i64 = 0
+    mut j: i64 = 0
+    while j < pcnt {
+        let pp = pay_at(s, pstart + j)
+        i64_set(pp, 8, sz)
+        let et = i64_get(pp, 0)
+        if et >= 17 && i64_get(tb + __bit_shl(et, 5), 0) == 6 {
+            // Unresolved forward type; size will be computed in resolve_type
+            sz = 0
+            break
+        }
+        sz = sz + ty_size(s, et)
+        j = j + 1
+    }
+    let tid = ty_intern(s, 5, pstart, sz)
+    if tid != 0 { i64_set(tb + __bit_shl(tid, 5), 24, pcnt) }
+    return tid
+}
+
+pub fn ty_can_widen(src: i64, dst: i64) -> bool {
+    if src == dst { return true }
+    if src >= 2 && src <= 5 && dst >= 2 && dst <= 5 && src < dst { return true }
+    if src >= 7 && src <= 10 && dst >= 7 && dst <= 10 && src < dst { return true }
+    if src == 15 && dst == 16 { return true }
+    return false
+}
+
+pub fn ty_compat(s: i64, src: i64, dst: i64) -> bool {
+    if ty_can_widen(src, dst) { return true }
+    if ty_is_array(s, src) && ty_is_slice(s, dst) && ty_elem(s, src) == ty_elem(s, dst) {
+        return true
+    }
+    if ty_is_mut_ref(s, src) && ty_is_imm_ref(s, dst) && ty_elem(s, src) == ty_elem(s, dst) {
+        return true
+    }
+    return false
+}
+
+pub fn ty_lookup(p: i64, n: i64) -> i64 {
+    if str_eq_buf(p, n, "void") { return 1 }
+    if str_eq_buf(p, n, "i8") { return 2 }
+    if str_eq_buf(p, n, "i16") { return 3 }
+    if str_eq_buf(p, n, "i32") { return 4 }
+    if str_eq_buf(p, n, "i64") { return 5 }
+    if str_eq_buf(p, n, "isize") { return 6 }
+    if str_eq_buf(p, n, "u8") { return 7 }
+    if str_eq_buf(p, n, "u16") { return 8 }
+    if str_eq_buf(p, n, "u32") { return 9 }
+    if str_eq_buf(p, n, "u64") { return 10 }
+    if str_eq_buf(p, n, "usize") { return 11 }
+    if str_eq_buf(p, n, "bool") { return 12 }
+    if str_eq_buf(p, n, "char") { return 13 }
+    if str_eq_buf(p, n, "str") { return 14 }
+    if str_eq_buf(p, n, "f32") { return 15 }
+    if str_eq_buf(p, n, "f64") { return 16 }
+    return 0
+}
+
+pub fn ty_name(t: i64) -> str {
+    if t == 1 { return "void" }
+    if t == 2 { return "i8" }
+    if t == 3 { return "i16" }
+    if t == 4 { return "i32" }
+    if t == 5 { return "i64" }
+    if t == 6 { return "isize" }
+    if t == 7 { return "u8" }
+    if t == 8 { return "u16" }
+    if t == 9 { return "u32" }
+    if t == 10 { return "u64" }
+    if t == 11 { return "usize" }
+    if t == 12 { return "bool" }
+    if t == 13 { return "char" }
+    if t == 14 { return "str" }
+    if t == 15 { return "f32" }
+    if t == 16 { return "f64" }
+    if t >= 17 { return "[...]" }
+    return "?"
+}
+
+pub fn u64_le(a: i64, b: i64) -> bool {
+    let sa = __bit_shr(a, 63)
+    let sb = __bit_shr(b, 63)
+    if sa != sb { return sa < sb }
+    return a <= b
+}
+
+pub fn int_fits(mag: i64, is_neg: i64, ty: i64) -> bool {
+    if is_neg != 0 {
+        if ty_is_unsigned(ty) {
+            if mag == 0 { return true }
+            return false
+        }
+        if ty == 2 { return u64_le(mag, 128) }
+        if ty == 3 { return u64_le(mag, 32768) }
+        if ty == 4 { return u64_le(mag, 2147483648) }
+        if ty == 5 || ty == 6 { return u64_le(mag, __bit_shl(1, 63)) }
+        return false
+    }
+    if ty == 2 { return u64_le(mag, 127) }
+    if ty == 3 { return u64_le(mag, 32767) }
+    if ty == 4 { return u64_le(mag, 2147483647) }
+    if ty == 5 || ty == 6 { return u64_le(mag, 9223372036854775807) }
+    if ty == 7 { return u64_le(mag, 255) }
+    if ty == 8 { return u64_le(mag, 65535) }
+    if ty == 9 { return u64_le(mag, 4294967295) }
+    if ty == 10 || ty == 11 { return true }
+    return false
+}
+
+pub fn intr_lookup(p: i64, n: i64) -> i64 {
+    if str_eq_buf(p, n, "__mem_alloc") { return 1 }
+    if str_eq_buf(p, n, "__mem_load_u8") { return 2 }
+    if str_eq_buf(p, n, "__mem_store_u8") { return 3 }
+    if str_eq_buf(p, n, "__mem_load_i64") { return 4 }
+    if str_eq_buf(p, n, "__mem_store_i64") { return 5 }
+    if str_eq_buf(p, n, "__mem_copy") { return 6 }
+    if str_eq_buf(p, n, "__str_ptr") { return 7 }
+    if str_eq_buf(p, n, "__str_len") { return 8 }
+    if str_eq_buf(p, n, "__bit_and") { return 9 }
+    if str_eq_buf(p, n, "__bit_or") { return 10 }
+    if str_eq_buf(p, n, "__bit_xor") { return 11 }
+    if str_eq_buf(p, n, "__bit_shl") { return 12 }
+    if str_eq_buf(p, n, "__bit_shr") { return 13 }
+    if str_eq_buf(p, n, "__arg_count") { return 14 }
+    if str_eq_buf(p, n, "__arg_len") { return 15 }
+    if str_eq_buf(p, n, "__arg_copy") { return 16 }
+    if str_eq_buf(p, n, "__file_read") { return 17 }
+    if str_eq_buf(p, n, "__file_write") { return 18 }
+    if str_eq_buf(p, n, "__file_delete") { return 19 }
+    if str_eq_buf(p, n, "__print_buf") { return 20 }
+    if str_eq_buf(p, n, "__run_exe") { return 21 }
+    if str_eq_buf(p, n, "__exit") { return 22 }
+    if str_eq_buf(p, n, "__dir_create") { return 23 }
+    if str_eq_buf(p, n, "__dir_remove") { return 24 }
+    if str_eq_buf(p, n, "__file_attrs") { return 25 }
+    if str_eq_buf(p, n, "__dir_list") { return 26 }
+    if str_eq_buf(p, n, "__file_size") { return 27 }
+    if str_eq_buf(p, n, "__str_from_parts") { return 28 }
+    if str_eq_buf(p, n, "__stdin_read_line") { return 29 }
+    if str_eq_buf(p, n, "__env_get") { return 30 }
+    if str_eq_buf(p, n, "__cwd_get") { return 31 }
+    if str_eq_buf(p, n, "__time_now_ms") { return 32 }
+    if str_eq_buf(p, n, "__time_sleep_ms") { return 33 }
+    return 0
+}
+
+pub fn intr_argc(id: i64) -> i64 {
+    if id == 14 || id == 32 { return 0 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 { return 1 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 { return 2 }
+    if id == 17 || id == 18 || id == 26 || id == 30 { return 4 }
+    return 3
+}
+
+pub fn intr_ret_ty(id: i64) -> i64 {
+    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 { return 1 }
+    if id == 28 { return 14 }
+    return 5
+}
+
+pub fn intr_param_ty(id: i64, idx: i64) -> i64 {
+    if (id == 7 || id == 8) && idx == 0 { return 14 }
+    return 5
+}
+
+pub fn intr_is_sys(id: i64) -> bool {
+    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 33)
+}
+
+pub fn intr_is_arg(id: i64) -> bool {
+    return id >= 14 && id <= 16
+}
+
+pub fn w64_add(a: i64, b: i64) -> i64 {
+    mut x = a
+    mut y = b
+    while y != 0 {
+        let carry = __bit_shl(__bit_and(x, y), 1)
+        x = __bit_xor(x, y)
+        y = carry
+    }
+    return x
+}
+
+pub fn w64_sub(a: i64, b: i64) -> i64 {
+    return w64_add(a, w64_add(__bit_xor(b, -1), 1))
+}
+
+pub fn w64_neg(a: i64) -> i64 {
+    return w64_add(__bit_xor(a, -1), 1)
+}
+
+pub fn parse_f64_bits(src: i64, start: i64, n: i64) -> i64 {
+    mut i: i64 = 0
+    mut mant: i64 = 0
+    mut sig_d: i64 = 0
+    mut exp10: i64 = 0
+    mut seen_dot = false
+    while i < n {
+        let c = u8_get(src, start + i)
+        if c == 46 {
+            seen_dot = true
+            i = i + 1
+        } else if c == 101 || c == 69 {
+            i = i + 1
+            break
+        } else if c == 95 {
+            i = i + 1
+        } else {
+            let d = c - 48
+            if mant == 0 && d == 0 {
+                if seen_dot { exp10 = exp10 - 1 }
+            } else if sig_d < 18 {
+                mant = w64_add(w64_add(__bit_shl(mant, 3), __bit_shl(mant, 1)), d)
+                sig_d = sig_d + 1
+                if seen_dot { exp10 = exp10 - 1 }
+            } else {
+                if !seen_dot { exp10 = exp10 + 1 }
+            }
+            i = i + 1
+        }
+    }
+    if i < n {
+        let prev = u8_get(src, start + i - 1)
+        if prev == 101 || prev == 69 {
+            mut esgn: i64 = 1
+            let sc = u8_get(src, start + i)
+            if sc == 45 { esgn = -1; i = i + 1 }
+            else if sc == 43 { i = i + 1 }
+            mut ev: i64 = 0
+            while i < n {
+                let ec = u8_get(src, start + i)
+                if ec != 95 { ev = ev * 10 + (ec - 48) }
+                i = i + 1
+            }
+            exp10 = exp10 + esgn * ev
+        }
+    }
+    if mant == 0 { return 0 }
+    if exp10 > 350 { return __bit_shl(2047, 52) }
+    if exp10 < -350 { return 0 }
+
+    // Normalize mant into [2^62, 2^63)
+    mut sig = mant
+    mut bexp: i64 = 0
+    while __bit_shr(sig, 62) == 0 {
+        sig = __bit_shl(sig, 1)
+        bexp = bexp - 1
+    }
+
+    // Multiply by 10 (5 * 2) using carry-tracked 64-bit shift+add (no overflow!)
+    while exp10 > 0 {
+        bexp = bexp + 1
+        // Compute (sig << 2) + sig with top carry bits in hi (0..4)
+        let s4 = __bit_shl(sig, 2)
+        let lo_sum = w64_add(s4, sig)
+        mut hi = __bit_shr(sig, 62)
+        if !u64_le(sig, lo_sum) { hi = hi + 1 }
+        mut lo = lo_sum
+        while hi > 0 {
+            lo = __bit_or(__bit_shr(lo, 1), __bit_shl(__bit_and(hi, 1), 63))
+            hi = __bit_shr(hi, 1)
+            bexp = bexp + 1
+        }
+        sig = lo
+        while __bit_shr(sig, 63) != 0 {
+            sig = __bit_shr(sig, 1)
+            bexp = bexp + 1
+        }
+        while __bit_shr(sig, 62) == 0 {
+            sig = __bit_shl(sig, 1)
+            bexp = bexp - 1
+        }
+        exp10 = exp10 - 1
+    }
+
+    // Divide by 10 (5 * 2) using exact bit-by-bit long division
+    while exp10 < 0 {
+        bexp = bexp - 1
+        mut rem: i64 = 0
+        mut q: i64 = 0
+        mut in_bit: i64 = 62
+        while __bit_shr(q, 62) == 0 {
+            mut b: i64 = 0
+            if in_bit >= 0 { b = __bit_and(__bit_shr(sig, in_bit), 1) }
+            in_bit = in_bit - 1
+            rem = __bit_or(__bit_shl(rem, 1), b)
+            q = __bit_shl(q, 1)
+            if rem >= 5 {
+                rem = rem - 5
+                q = __bit_or(q, 1)
+            }
+            bexp = bexp - 1
+        }
+        sig = q
+        bexp = bexp + 63
+        exp10 = exp10 + 1
+    }
+
+    mut e = bexp + 62 + 1023
+    mut frac53 = __bit_shr(w64_add(sig, 512), 10)
+    if frac53 >= __bit_shl(1, 53) {
+        frac53 = __bit_shr(frac53, 1)
+        e = e + 1
+    }
+    if e >= 2047 { return __bit_shl(2047, 52) }
+    if e <= 0 { return 0 }
+    return __bit_or(__bit_shl(e, 52), __bit_and(frac53, __bit_shl(1, 52) - 1))
+}

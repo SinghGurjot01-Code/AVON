@@ -1,0 +1,667 @@
+// AVON Stage 3 Modular Self-Hosted Compiler — CLI Driver, Formatter & Scaffolder
+
+import types.types
+import lexer.lexer
+import ast.ast
+import parser.parser
+import semantic.semantic
+import ir.ir
+import optimizer.optimizer
+import codegen.codegen
+import linker.pe_writer
+import linker.elf_writer
+
+pub fn has_av_ext(p: i64, n: i64) -> bool {
+    if n < 3 { return false }
+    if u8_get(p, n - 3) != 46 { return false }
+    let c1 = __bit_or(u8_get(p, n - 2), 32)
+    let c2 = __bit_or(u8_get(p, n - 1), 32)
+    return c1 == 97 && c2 == 118
+}
+
+pub fn make_default_out(s: i64) {
+    let inp = gget(s, 432)
+    let inl = gget(s, 440)
+    mut start: i64 = 0
+    mut i = inl
+    while i > 0 {
+        i = i - 1
+        let ch = u8_get(inp, i)
+        if ch == 92 || ch == 47 {
+            start = i + 1
+            break
+        }
+    }
+    let stem = inl - start - 3
+    let outp = gget(s, 448)
+    __mem_copy(outp, inp + start, stem)
+    if gget(s, 1536) == 1 {
+        gset(s, 456, stem)
+    } else {
+        __mem_copy(outp + stem, __str_ptr(".exe"), 4)
+        gset(s, 456, stem + 4)
+    }
+}
+
+pub fn parse_av_toml(s: i64, has_out: bool) -> bool {
+    let tbuf = __mem_alloc(8192)
+    let tname = "av.toml"
+    let tlen = __file_read(__str_ptr(tname), 7, tbuf, 8190)
+    if tlen < 0 { return false }
+    mut got_entry = false
+    mut got_name = false
+    let nbuf = __mem_alloc(256)
+    mut nlen: i64 = 0
+    mut i: i64 = 0
+    while i < tlen {
+        while i < tlen && (u8_get(tbuf, i) == 32 || u8_get(tbuf, i) == 9 || u8_get(tbuf, i) == 13 || u8_get(tbuf, i) == 10) { i = i + 1 }
+        let ls = i
+        while i < tlen && u8_get(tbuf, i) != 10 && u8_get(tbuf, i) != 13 { i = i + 1 }
+        let le = i
+        // Look for key = "value"
+        mut ks = ls
+        mut ke = ks
+        while ke < le && u8_get(tbuf, ke) != 61 && u8_get(tbuf, ke) != 32 && u8_get(tbuf, ke) != 9 { ke = ke + 1 }
+        mut q1 = ke
+        while q1 < le && u8_get(tbuf, q1) != 34 { q1 = q1 + 1 }
+        if q1 < le {
+            let vs = q1 + 1
+            mut q2 = vs
+            while q2 < le && u8_get(tbuf, q2) != 34 { q2 = q2 + 1 }
+            if q2 < le {
+                let vl = q2 - vs
+                if str_eq_buf(tbuf + ks, ke - ks, "entry") {
+                    __mem_copy(gget(s, 432), tbuf + vs, vl)
+                    gset(s, 440, vl)
+                    got_entry = true
+                } else if str_eq_buf(tbuf + ks, ke - ks, "name") && vl < 240 {
+                    __mem_copy(nbuf, tbuf + vs, vl)
+                    nlen = vl
+                    got_name = true
+                }
+            }
+        }
+    }
+    if !got_entry { return false }
+    if got_name && !has_out && gget(s, 728) == 0 && gget(s, 736) == 0 {
+        let outp = gget(s, 448)
+        __mem_copy(outp, nbuf, nlen)
+        __mem_copy(outp + nlen, __str_ptr(".exe"), 4)
+        gset(s, 456, nlen + 4)
+    }
+    return true
+}
+
+pub fn run_one_test(path_p: i64, path_len: i64) -> bool {
+    let s = state_init()
+    __mem_copy(gget(s, 432), path_p, path_len)
+    gset(s, 440, path_len)
+    let rt = "av_run_tmp.exe"
+    __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+    gset(s, 456, __str_len(rt))
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "test file must have the '.av' extension")
+        return false
+    }
+    if !parse_program(s) { return false }
+    if !sem_check(s) { return false }
+    if !ir_lower(s) { return false }
+    if !opt_run(s) { return false }
+    if !codegen_x64(s) { return false }
+    if !pe_build(s) { return false }
+    if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+        diag_err(s, "E009", "unable to write test executable")
+        return false
+    }
+    let rc = __run_exe(gget(s, 448), gget(s, 456))
+    __file_delete(gget(s, 448), gget(s, 456))
+    if rc == 0 {
+        put_str(0, "[PASS] ")
+        put_bytes(0, path_p, path_len)
+        put_nl(0)
+        return true
+    }
+    put_str(1, "[FAIL] ")
+    put_bytes(1, path_p, path_len)
+    put_str(1, " (exit=")
+    put_u64(s, 1, rc)
+    put_str(1, ")\n")
+    return false
+}
+
+pub fn fmt_put(out: i64, pos: i64, cap: i64, ch: i64) -> i64 {
+    if pos < cap { u8_set(out, pos, ch); return pos + 1 }
+    return pos
+}
+
+pub fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
+    mut op: i64 = 0
+    mut i: i64 = 0
+    mut indent: i64 = 0
+    mut blank_run: i64 = 0
+    mut in_blk_cmt = false
+    mut emitted_any = false
+
+    while i < n {
+        // Find line end
+        let ls = i
+        while i < n && u8_get(src, i) != 10 { i = i + 1 }
+        mut le = i
+        if le > ls && u8_get(src, le - 1) == 13 { le = le - 1 }
+        if i < n && u8_get(src, i) == 10 { i = i + 1 }
+
+        // Trim leading and trailing spaces/tabs
+        mut s0 = ls
+        while s0 < le && (u8_get(src, s0) == 32 || u8_get(src, s0) == 9) { s0 = s0 + 1 }
+        mut e0 = le
+        while e0 > s0 && (u8_get(src, e0 - 1) == 32 || u8_get(src, e0 - 1) == 9) { e0 = e0 - 1 }
+
+        if s0 == e0 {
+            if emitted_any && blank_run == 0 {
+                op = fmt_put(out, op, cap, 10)
+                blank_run = 1
+            }
+            continue
+        }
+        blank_run = 0
+        emitted_any = true
+
+        // Dedent for leading '}'
+        mut lead_close: i64 = 0
+        if !in_blk_cmt {
+            mut k = s0
+            while k < e0 && u8_get(src, k) == 125 {
+                lead_close = lead_close + 1
+                k = k + 1
+            }
+        }
+        mut line_ind = indent - lead_close
+        if line_ind < 0 { line_ind = 0 }
+
+        // Emit 4-space indentation
+        mut sp: i64 = 0
+        while sp < line_ind * 4 {
+            op = fmt_put(out, op, cap, 32)
+            sp = sp + 1
+        }
+
+        // Format line body preserving strings, chars, and comments verbatim
+        mut p = s0
+        mut in_str = false
+        mut in_chr = false
+        mut in_lcmt = false
+        mut opens: i64 = 0
+        mut closes: i64 = 0
+        mut prev_ws = false
+        mut prev_ch: i64 = 0
+        while p < e0 {
+            let ch = u8_get(src, p)
+            mut nxt: i64 = 0
+            if p + 1 < e0 { nxt = u8_get(src, p + 1) }
+
+            if in_lcmt {
+                op = fmt_put(out, op, cap, ch)
+                p = p + 1
+                continue
+            }
+            if in_blk_cmt {
+                op = fmt_put(out, op, cap, ch)
+                if ch == 42 && nxt == 47 {
+                    op = fmt_put(out, op, cap, 47)
+                    in_blk_cmt = false
+                    p = p + 2
+                } else {
+                    p = p + 1
+                }
+                continue
+            }
+            if in_str {
+                op = fmt_put(out, op, cap, ch)
+                if ch == 92 && p + 1 < e0 {
+                    op = fmt_put(out, op, cap, nxt)
+                    p = p + 2
+                } else {
+                    if ch == 34 { in_str = false }
+                    p = p + 1
+                }
+                prev_ws = false
+                prev_ch = ch
+                continue
+            }
+            if in_chr {
+                op = fmt_put(out, op, cap, ch)
+                if ch == 92 && p + 1 < e0 {
+                    op = fmt_put(out, op, cap, nxt)
+                    p = p + 2
+                } else {
+                    if ch == 39 { in_chr = false }
+                    p = p + 1
+                }
+                prev_ws = false
+                prev_ch = ch
+                continue
+            }
+
+            if ch == 47 && nxt == 47 {
+                in_lcmt = true
+                op = fmt_put(out, op, cap, 47)
+                op = fmt_put(out, op, cap, 47)
+                p = p + 2
+                continue
+            }
+            if ch == 47 && nxt == 42 {
+                in_blk_cmt = true
+                op = fmt_put(out, op, cap, 47)
+                op = fmt_put(out, op, cap, 42)
+                p = p + 2
+                continue
+            }
+            if ch == 34 {
+                in_str = true
+                op = fmt_put(out, op, cap, 34)
+                prev_ws = false
+                prev_ch = 34
+                p = p + 1
+                continue
+            }
+            if ch == 39 {
+                in_chr = true
+                op = fmt_put(out, op, cap, 39)
+                prev_ws = false
+                prev_ch = 39
+                p = p + 1
+                continue
+            }
+
+            if ch == 32 || ch == 9 {
+                if !prev_ws && prev_ch != 40 && prev_ch != 91 {
+                    op = fmt_put(out, op, cap, 32)
+                    prev_ws = true
+                }
+                p = p + 1
+                continue
+            }
+
+            // Strip space before ',', ')', ']', ';'
+            if (ch == 44 || ch == 41 || ch == 93 || ch == 59) && prev_ws && op > 0 {
+                op = op - 1
+            }
+            // Ensure space before '{' if preceded by non-ws non-'(' non-'['
+            if ch == 123 && !prev_ws && prev_ch != 0 && prev_ch != 40 && prev_ch != 91 && prev_ch != 123 {
+                op = fmt_put(out, op, cap, 32)
+            }
+
+            op = fmt_put(out, op, cap, ch)
+            if ch == 123 { opens = opens + 1 }
+            else if ch == 125 { closes = closes + 1 }
+
+            // Ensure space after ',' if followed by non-space
+            if ch == 44 && p + 1 < e0 && u8_get(src, p + 1) != 32 && u8_get(src, p + 1) != 9 && u8_get(src, p + 1) != 41 && u8_get(src, p + 1) != 93 && u8_get(src, p + 1) != 125 {
+                op = fmt_put(out, op, cap, 32)
+                prev_ws = true
+                prev_ch = 44
+                p = p + 1
+                continue
+            }
+            prev_ws = false
+            prev_ch = ch
+            p = p + 1
+        }
+        // Trim any trailing space on this line
+        while op > 0 && u8_get(out, op - 1) == 32 { op = op - 1 }
+        op = fmt_put(out, op, cap, 10)
+        indent = indent + opens - closes
+        if indent < 0 { indent = 0 }
+    }
+    // Strip trailing blank lines, keep single trailing LF
+    while op >= 2 && u8_get(out, op - 1) == 10 && u8_get(out, op - 2) == 10 { op = op - 1 }
+    return op
+}
+
+pub fn fmt_one_file(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) -> bool {
+    let s = state_init()
+    let rlen = __file_read(path_p, path_len, gget(s, 0), 2097152)
+    if rlen < 0 {
+        diag_err(s, "E009", "unable to read source file for formatting")
+        return false
+    }
+    u8_set(gget(s, 0), rlen, 0)
+    gset(s, 8, rlen)
+    if !lex_range(s, 0, rlen) { return false }
+    let out = __mem_alloc(2097152)
+    let olen = fmt_source(gget(s, 0), rlen, out, 2097152)
+    if olen == rlen && mem_eq(gget(s, 0), out, rlen) {
+        return true
+    }
+    i64_set(changed_p, 0, i64_get(changed_p, 0) + 1)
+    if check_only {
+        put_str(1, "Needs formatting: ")
+        put_bytes(1, path_p, path_len)
+        put_nl(1)
+        return true
+    }
+    if __file_write(path_p, path_len, out, olen) < 0 {
+        diag_err(s, "E009", "unable to write formatted source file")
+        return false
+    }
+    put_str(0, "Formatted ")
+    put_bytes(0, path_p, path_len)
+    put_nl(0)
+    return true
+}
+
+pub fn fmt_walk(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) -> bool {
+    let attrs = __file_attrs(path_p, path_len)
+    if attrs < 0 {
+        put_str(1, "error[E009]: path not found: ")
+        put_bytes(1, path_p, path_len)
+        put_nl(1)
+        return false
+    }
+    if __bit_and(attrs, 16) == 0 {
+        if has_av_ext(path_p, path_len) {
+            return fmt_one_file(path_p, path_len, check_only, changed_p)
+        }
+        return true
+    }
+    let pat = __mem_alloc(1024)
+    __mem_copy(pat, path_p, path_len)
+    mut plen = path_len
+    if plen > 0 && u8_get(pat, plen - 1) != 92 && u8_get(pat, plen - 1) != 47 {
+        u8_set(pat, plen, 92)
+        plen = plen + 1
+    }
+    u8_set(pat, plen, 42)
+    let lbuf = __mem_alloc(65536)
+    let n = __dir_list(pat, plen + 1, lbuf, 65536)
+    if n < 0 { return true }
+    let child = __mem_alloc(1024)
+    mut st: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        if u8_get(lbuf, i) == 10 {
+            let elen = i - st
+            if elen > 0 {
+                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
+                if !skip {
+                    __mem_copy(child, pat, plen)
+                    __mem_copy(child + plen, lbuf + st, elen)
+                    if !fmt_walk(child, plen + elen, check_only, changed_p) { return false }
+                }
+            }
+            st = i + 1
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
+    if name_len <= 0 || name_len > 200 {
+        put_str(1, "error[E001]: invalid project name\n")
+        return false
+    }
+    if __file_attrs(name_p, name_len) >= 0 {
+        put_str(1, "error[E009]: target directory already exists\n")
+        return false
+    }
+    if __dir_create(name_p, name_len) < 0 {
+        put_str(1, "error[E009]: failed to create project directory\n")
+        return false
+    }
+    let pb = __mem_alloc(1024)
+    __mem_copy(pb, name_p, name_len)
+    __mem_copy(pb + name_len, __str_ptr("\\src"), 4)
+    if __dir_create(pb, name_len + 4) < 0 {
+        put_str(1, "error[E009]: failed to create src directory\n")
+        return false
+    }
+    // Write av.toml
+    let tb = __mem_alloc(2048)
+    mut tl: i64 = 0
+    let t1 = "[package]\nname = \""
+    __mem_copy(tb, __str_ptr(t1), __str_len(t1)); tl = __str_len(t1)
+    __mem_copy(tb + tl, name_p, name_len); tl = tl + name_len
+    let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/main.av\"\n"
+    __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
+    __mem_copy(pb + name_len, __str_ptr("\\av.toml"), 8)
+    if __file_write(pb, name_len + 8, tb, tl) < 0 {
+        put_str(1, "error[E009]: failed to write av.toml\n")
+        return false
+    }
+    // Write src/main.av
+    let mb = __mem_alloc(2048)
+    mut ml: i64 = 0
+    let m1 = "fn main() {\n    print(\"Hello from "
+    __mem_copy(mb, __str_ptr(m1), __str_len(m1)); ml = __str_len(m1)
+    __mem_copy(mb + ml, name_p, name_len); ml = ml + name_len
+    let m2 = "!\")\n}\n"
+    __mem_copy(mb + ml, __str_ptr(m2), __str_len(m2)); ml = ml + __str_len(m2)
+    __mem_copy(pb + name_len, __str_ptr("\\src\\main.av"), 12)
+    if __file_write(pb, name_len + 12, mb, ml) < 0 {
+        put_str(1, "error[E009]: failed to write src/main.av\n")
+        return false
+    }
+    put_str(0, "Created new AVON project '")
+    put_bytes(0, name_p, name_len)
+    put_str(0, "'\n")
+    return true
+}
+
+fn main() {
+    let s = state_init()
+    let argc = __arg_count()
+    if argc < 2 {
+        put_str(1, "AVON Compiler v0.4.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|new|clean [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        __exit(1)
+    }
+    let tmp = gget(s, 768)
+    let c1len = __arg_copy(1, tmp, 1020)
+    if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
+        put_str(0, "avon 0.4.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
+        put_str(0, "AVON Compiler v0.4.0 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av new   <project-name>\n  av clean\n  av --version | version\n  av --help    | help\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "new") {
+        if argc < 3 {
+            diag_err(s, "E001", "missing project name after 'av new'")
+            __exit(1)
+        }
+        let nlen = __arg_copy(2, tmp, 1020)
+        if !cmd_new(tmp, nlen) { __exit(1) }
+        return
+    }
+    if str_eq_buf(tmp, c1len, "fmt") {
+        mut check_only = false
+        mut target_set = false
+        let tbuf = __mem_alloc(1024)
+        mut tlen: i64 = 0
+        mut fi: i64 = 2
+        while fi < argc {
+            let alen = __arg_copy(fi, tmp, 1020)
+            if str_eq_buf(tmp, alen, "--check") {
+                check_only = true
+            } else {
+                __mem_copy(tbuf, tmp, alen)
+                tlen = alen
+                target_set = true
+            }
+            fi = fi + 1
+        }
+        if !target_set {
+            u8_set(tbuf, 0, 46)
+            tlen = 1
+        }
+        let changed_p = __mem_alloc(16)
+        i64_set(changed_p, 0, 0)
+        if !fmt_walk(tbuf, tlen, check_only, changed_p) { __exit(1) }
+        if check_only && i64_get(changed_p, 0) > 0 { __exit(1) }
+        return
+    }
+    if str_eq_buf(tmp, c1len, "clean") {
+        let rt1 = "av_run_tmp.exe"
+        __file_delete(__str_ptr(rt1), __str_len(rt1))
+        let rt2 = "build\\binaries\\av_run_tmp.exe"
+        __file_delete(__str_ptr(rt2), __str_len(rt2))
+        if parse_av_toml(s, false) && gget(s, 456) > 0 {
+            __file_delete(gget(s, 448), gget(s, 456))
+        }
+        put_str(0, "Cleaned build artifacts.\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "test") {
+        mut passed: i64 = 0
+        mut total: i64 = 0
+        if argc == 2 {
+            if !parse_av_toml(s, false) {
+                diag_err(s, "E001", "missing test .av file (and no av.toml found)")
+                __exit(1)
+            }
+            total = 1
+            if run_one_test(gget(s, 432), gget(s, 440)) { passed = 1 }
+        } else {
+            mut ti: i64 = 2
+            while ti < argc {
+                let tlen = __arg_copy(ti, tmp, 1020)
+                total = total + 1
+                if run_one_test(tmp, tlen) { passed = passed + 1 }
+                ti = ti + 1
+            }
+        }
+        put_str(0, "Passed ")
+        put_u64(s, 0, passed)
+        put_str(0, "/")
+        put_u64(s, 0, total)
+        put_nl(0)
+        if passed != total { __exit(1) }
+        return
+    }
+    if str_eq_buf(tmp, c1len, "check") { gset(s, 728, 1) }
+    else if str_eq_buf(tmp, c1len, "run") { gset(s, 736, 1) }
+    else if !str_eq_buf(tmp, c1len, "build") {
+        diag_err(s, "E001", "unknown command (use 'build', 'run', 'check', 'test', 'clean', or '--help')")
+        __exit(1)
+    }
+
+    mut has_out = false
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if gget(s, 728) == 0 && gget(s, 736) == 0 {
+            if str_eq_buf(tmp, alen, "-o") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing output path after '-o'")
+                    __exit(1)
+                }
+                let olen = __arg_copy(i, gget(s, 448), 1020)
+                gset(s, 456, olen)
+                has_out = true
+                i = i + 1
+                continue
+            }
+            if str_eq_buf(tmp, alen, "--target") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64)")
+                    __exit(1)
+                }
+                let tlen = __arg_copy(i, tmp, 1020)
+                if str_eq_buf(tmp, tlen, "windows-x64") {
+                    gset(s, 1536, 0)
+                } else if str_eq_buf(tmp, tlen, "linux-x64") {
+                    gset(s, 1536, 1)
+                } else {
+                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64)")
+                    __exit(1)
+                }
+                i = i + 1
+                continue
+            }
+            if str_eq_buf(tmp, alen, "--release") { gset(s, 1240, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-tokens") { gset(s, 704, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-ast") { gset(s, 712, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-ir") { gset(s, 720, 1); i = i + 1; continue }
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            diag_err(s, "E001", "unknown flag passed to compiler command")
+            __exit(1)
+        }
+        if gget(s, 440) != 0 {
+            diag_err(s, "E001", "only one input .av file is accepted")
+            __exit(1)
+        }
+        __mem_copy(gget(s, 432), tmp, alen)
+        gset(s, 440, alen)
+        i = i + 1
+    }
+
+    if gget(s, 440) == 0 {
+        if !parse_av_toml(s, has_out) {
+            diag_err(s, "E001", "missing input .av source file (and no av.toml found)")
+            __exit(1)
+        }
+        if gget(s, 456) != 0 { has_out = true }
+    }
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "input file must have the '.av' extension")
+        __exit(1)
+    }
+    if gget(s, 736) != 0 {
+        let rt = "av_run_tmp.exe"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    } else if gget(s, 728) == 0 && !has_out {
+        make_default_out(s)
+    }
+
+    if !parse_program(s) { __exit(1) }
+    if gget(s, 712) != 0 { emit_ast(s) }
+    if !sem_check(s) { __exit(1) }
+
+    if gget(s, 728) != 0 {
+        put_str(0, "Checked ")
+        put_bytes(0, gget(s, 432), gget(s, 440))
+        put_str(0, " (OK)\n")
+        return
+    }
+
+    if !ir_lower(s) { __exit(1) }
+    if !opt_run(s) { __exit(1) }
+    if gget(s, 1240) != 0 {
+        if !opt_run(s) { __exit(1) }
+    }
+    if gget(s, 720) != 0 { emit_ir(s) }
+    if !codegen_x64(s) { __exit(1) }
+    if gget(s, 1536) == 1 {
+        if !elf_build(s) { __exit(1) }
+    } else {
+        if !pe_build(s) { __exit(1) }
+    }
+
+    if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+        diag_err(s, "E009", "unable to write output executable")
+        __exit(1)
+    }
+
+    if gget(s, 736) != 0 {
+        let rc = __run_exe(gget(s, 448), gget(s, 456))
+        __file_delete(gget(s, 448), gget(s, 456))
+        if rc < 0 {
+            diag_err(s, "E009", "failed to launch compiled executable")
+            __exit(1)
+        }
+        __exit(rc)
+    }
+
+    put_str(0, "Compiled ")
+    put_bytes(0, gget(s, 432), gget(s, 440))
+    put_str(0, " -> ")
+    put_bytes(0, gget(s, 448), gget(s, 456))
+    put_str(0, " (")
+    put_u64(s, 0, gget(s, 424))
+    put_str(0, " bytes)\n")
+}

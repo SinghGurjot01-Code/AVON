@@ -1,0 +1,139 @@
+// AVON Stage 3 Modular Compiler — Linux x86-64 static ELF64 executable writer
+// Zero libc, zero ld, zero LLVM: emits standalone static ET_EXEC EM_X86_64 binaries
+// backed by direct Linux x86-64 syscalls.
+
+import types.types
+import codegen.codegen
+
+pub fn elf_write_phdr(buf: i64, off: i64, ptype: i64, flags: i64, foff: i64, vaddr: i64, filesz: i64, memsz: i64, palign: i64) {
+    u32_set(buf, off + 0, ptype)
+    u32_set(buf, off + 4, flags)
+    i64_set(buf, off + 8, foff)
+    i64_set(buf, off + 16, vaddr)
+    i64_set(buf, off + 24, vaddr)
+    i64_set(buf, off + 32, filesz)
+    i64_set(buf, off + 40, memsz)
+    i64_set(buf, off + 48, palign)
+}
+
+pub fn elf_write_shdr(buf: i64, off: i64, sh_name: i64, sh_type: i64, sh_flags: i64, sh_addr: i64, sh_off: i64, sh_size: i64, sh_align: i64) {
+    u32_set(buf, off + 0, sh_name)
+    u32_set(buf, off + 4, sh_type)
+    i64_set(buf, off + 8, sh_flags)
+    i64_set(buf, off + 16, sh_addr)
+    i64_set(buf, off + 24, sh_off)
+    i64_set(buf, off + 32, sh_size)
+    u32_set(buf, off + 40, 0)
+    u32_set(buf, off + 44, 0)
+    i64_set(buf, off + 48, sh_align)
+    i64_set(buf, off + 56, 0)
+}
+
+pub fn elf_build(s: i64) -> bool {
+    let base: i64 = 4194304 // 0x400000
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 1 }
+    let rdata_rva = align_up(4096 + clen, 4096)
+
+    let plen = gget(s, 288)
+    let disp_off_in_rdata = align_up(plen, 8)
+    let dispatch_rva = rdata_rva + disp_off_in_rdata
+    let rdata_total = disp_off_in_rdata + 192 // 24 * 8B Linux Syscall Dispatch Table
+    let bss_rva = align_up(rdata_rva + rdata_total, 4096)
+
+    mut bss_vs: i64 = 16
+    if gget(s, 592) != 0 { bss_vs = 4352 }
+
+    // Section string table: "\0.text\0.rdata\0.bss\0.shstrtab\0" (29 bytes)
+    let shstr_foff = align_up(rdata_rva + rdata_total, 16)
+    let shstr_len: i64 = 29
+    let shdr_foff = align_up(shstr_foff + shstr_len, 8)
+    let elf_sz = shdr_foff + 5 * 64 // 5 section headers
+
+    if elf_sz > 4194304 {
+        diag_err(s, "E013", "ELF64 output buffer exceeded")
+        return false
+    }
+
+    // Patch all RIP-relative fixups: dispatch_rva acts as IAT with iat_base = 0
+    gset(s, 688, 0)
+    apply_fixups(s, rdata_rva, dispatch_rva, bss_rva)
+    gset(s, 424, elf_sz)
+
+    let buf = gget(s, 416)
+    mem_zero(buf, elf_sz)
+
+    // ---- ELF64 Header (64 bytes at offset 0) ----
+    u8_set(buf, 0, 127) // 0x7F
+    u8_set(buf, 1, 69)  // 'E'
+    u8_set(buf, 2, 76)  // 'L'
+    u8_set(buf, 3, 70)  // 'F'
+    u8_set(buf, 4, 2)   // ELFCLASS64
+    u8_set(buf, 5, 1)   // ELFDATA2LSB
+    u8_set(buf, 6, 1)   // EV_CURRENT
+    u8_set(buf, 7, 0)   // ELFOSABI_NONE
+    u16_set(buf, 16, 2) // ET_EXEC
+    u16_set(buf, 18, 62) // EM_X86_64
+    u32_set(buf, 20, 1) // EV_CURRENT
+    i64_set(buf, 24, base + 4096) // e_entry = 0x401000
+    i64_set(buf, 32, 64) // e_phoff
+    i64_set(buf, 40, shdr_foff) // e_shoff
+    u32_set(buf, 48, 0) // e_flags
+    u16_set(buf, 52, 64) // e_ehsize
+    u16_set(buf, 54, 56) // e_phentsize
+    u16_set(buf, 56, 3) // e_phnum (3 PT_LOAD segments)
+    u16_set(buf, 58, 64) // e_shentsize
+    u16_set(buf, 60, 5) // e_shnum
+    u16_set(buf, 62, 4) // e_shstrndx = section 4 (.shstrtab)
+
+    // ---- Program Headers (3 * 56 bytes at offset 64) ----
+    // PT_LOAD 0: headers + .text (PF_R | PF_X = 5)
+    elf_write_phdr(buf, 64, 1, 5, 0, base, 4096 + clen, 4096 + clen, 4096)
+    // PT_LOAD 1: .rdata + Linux syscall dispatch table (PF_R = 4)
+    elf_write_phdr(buf, 120, 1, 4, rdata_rva, base + rdata_rva, rdata_total, rdata_total, 4096)
+    // PT_LOAD 2: .bss (PF_R | PF_W = 6, filesz = 0, memsz = bss_vs)
+    elf_write_phdr(buf, 176, 1, 6, shdr_foff, base + bss_rva, 0, bss_vs, 4096)
+
+    // ---- .text at file offset 0x1000 ----
+    if gget(s, 400) > 0 {
+        __mem_copy(buf + 4096, gget(s, 392), gget(s, 400))
+    }
+
+    // ---- .rdata at file offset rdata_rva ----
+    if plen > 0 {
+        __mem_copy(buf + rdata_rva, gget(s, 280), plen)
+    }
+
+    // ---- 24-qword Linux Syscall Dispatch Table at dispatch_rva ----
+    let lin_offs = gget(s, 1544)
+    mut di: i64 = 0
+    while di < 24 {
+        let stub_off = i64_get(lin_offs, __bit_shl(di, 3))
+        i64_set(buf, dispatch_rva + __bit_shl(di, 3), base + 4096 + stub_off)
+        di = di + 1
+    }
+
+    // ---- .shstrtab ----
+    // Offsets: 0="", 1=".text", 7=".rdata", 14=".bss", 19=".shstrtab"
+    let s1 = ".text"
+    __mem_copy(buf + shstr_foff + 1, __str_ptr(s1), 5)
+    let s2 = ".rdata"
+    __mem_copy(buf + shstr_foff + 7, __str_ptr(s2), 6)
+    let s3 = ".bss"
+    __mem_copy(buf + shstr_foff + 14, __str_ptr(s3), 4)
+    let s4 = ".shstrtab"
+    __mem_copy(buf + shstr_foff + 19, __str_ptr(s4), 9)
+
+    // ---- Section Headers (5 * 64 bytes at shdr_foff) ----
+    // 0: SHT_NULL (already zeroed)
+    // 1: .text (SHT_PROGBITS=1, SHF_ALLOC|SHF_EXECINSTR=6)
+    elf_write_shdr(buf, shdr_foff + 64, 1, 1, 6, base + 4096, 4096, clen, 16)
+    // 2: .rdata (SHT_PROGBITS=1, SHF_ALLOC=2)
+    elf_write_shdr(buf, shdr_foff + 128, 7, 1, 2, base + rdata_rva, rdata_rva, rdata_total, 8)
+    // 3: .bss (SHT_NOBITS=8, SHF_WRITE|SHF_ALLOC=3)
+    elf_write_shdr(buf, shdr_foff + 192, 14, 8, 3, base + bss_rva, shdr_foff, bss_vs, 8)
+    // 4: .shstrtab (SHT_STRTAB=3, flags=0)
+    elf_write_shdr(buf, shdr_foff + 256, 19, 3, 0, 0, shstr_foff, shstr_len, 1)
+
+    return true
+}

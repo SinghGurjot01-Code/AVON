@@ -1,0 +1,1879 @@
+// AVON Stage 3 Modular Compiler — A-IR generator & RAII lowering
+
+import types.types
+import ast.ast
+import semantic.semantic
+
+pub fn ir_emit(s: i64, op: i64, dst: i64, op0: i64, op1: i64) -> bool {
+    let cnt = gget(s, 240)
+    if cnt >= 524288 {
+        diag_err(s, "E013", "A-IR buffer capacity exceeded")
+        return false
+    }
+    let p = gget(s, 232) + __bit_shl(cnt, 6)
+    i64_set(p, 0, op)
+    i64_set(p, 8, dst)
+    i64_set(p, 16, op0)
+    i64_set(p, 24, op1)
+    i64_set(p, 32, 0)
+    gset(s, 240, cnt + 1)
+    return true
+}
+
+pub fn alloc_temp(s: i64) -> i64 {
+    let t = gget(s, 528)
+    gset(s, 528, t + 1)
+    return gget(s, 520) + t
+}
+
+pub fn alloc_label(s: i64) -> i64 {
+    let l = gget(s, 360)
+    gset(s, 360, l + 1)
+    return l
+}
+
+pub fn emit_zero_owned(s: i64, lid: i64, ty: i64, boff: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let p = gget(s, 792) + __bit_shl(ty, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 12 {
+        ir_emit(s, 50, lid, boff, 0)
+        return
+    }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            let fp = field_at(s, fs + i)
+            emit_zero_owned(s, lid, i64_get(fp, 16), boff + i64_get(fp, 24))
+            i = i + 1
+        }
+    } else if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            let pp = pay_at(s, ps + i)
+            emit_zero_owned(s, lid, i64_get(pp, 0), boff + i64_get(pp, 8))
+            i = i + 1
+        }
+    }
+}
+
+pub fn lower_zero_moved(s: i64, ex: i64, ty: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    mut cur = ex
+    mut boff: i64 = 0
+    while cur >= 0 {
+        let ep = ast_at(s, cur)
+        let ek = i64_get(ep, 0)
+        if ek == 9 {
+            let sp = sym_at(s, i64_get(ep, 40))
+            emit_zero_owned(s, i64_get(sp, 48), ty, boff)
+            return
+        }
+        if ek == 30 {
+            let raw_bty = __bit_and(i64_get(ep, 56), 65535)
+            if ty_is_ref(s, raw_bty) { return }
+            boff = boff + i64_get(ep, 48)
+            cur = i64_get(ep, 24)
+        } else {
+            return
+        }
+    }
+}
+
+pub fn emit_drop_owned(s: i64, lid: i64, ty: i64, boff: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let p = gget(s, 792) + __bit_shl(ty, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 12 {
+        ir_emit(s, 51, lid, boff, 0)
+        return
+    }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            let fp = field_at(s, fs + i)
+            emit_drop_owned(s, lid, i64_get(fp, 16), boff + i64_get(fp, 24))
+            i = i + 1
+        }
+    } else if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            let pp = pay_at(s, ps + i)
+            emit_drop_owned(s, lid, i64_get(pp, 0), boff + i64_get(pp, 8))
+            i = i + 1
+        }
+    }
+}
+
+pub fn emit_drops_down_to(s: i64, target_sp: i64) {
+    mut sp = gget(s, 1368)
+    let lids = gget(s, 1352)
+    let tys = gget(s, 1360)
+    while sp > target_sp {
+        sp = sp - 1
+        emit_drop_owned(s, i64_get(lids, __bit_shl(sp, 3)), i64_get(tys, __bit_shl(sp, 3)), 0)
+    }
+}
+
+pub fn push_drop_local(s: i64, lid: i64, ty: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let sp = gget(s, 1368)
+    if sp < 8192 {
+        i64_set(gget(s, 1352), __bit_shl(sp, 3), lid)
+        i64_set(gget(s, 1360), __bit_shl(sp, 3), ty)
+        gset(s, 1368, sp + 1)
+    }
+}
+
+pub fn lower_lval_addr(s: i64, idx: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 46 {
+        return lower_expr(s, i64_get(p, 24))
+    }
+    if k == 9 {
+        let sp = sym_at(s, i64_get(p, 40))
+        let pt = alloc_temp(s)
+        if !ir_emit(s, 28, pt, i64_get(sp, 48), i64_get(sp, 16)) { return -1 }
+        return pt
+    }
+    if k == 30 {
+        let raw_bty = __bit_and(i64_get(p, 56), 65535)
+        mut bp: i64 = -1
+        if ty_is_ref(s, raw_bty) { bp = lower_expr(s, i64_get(p, 24)) }
+        else { bp = lower_lval_addr(s, i64_get(p, 24)) }
+        if bp < 0 { return -1 }
+        let off = i64_get(p, 48)
+        if off == 0 { return bp }
+        let pt = alloc_temp(s)
+        if !ir_emit(s, 37, pt, bp, off) { return -1 }
+        return pt
+    }
+    if k == 26 {
+        let raw_bty = i64_get(p, 48)
+        mut bty = raw_bty
+        if ty_is_ref(s, bty) { bty = ty_elem(s, bty) }
+        let ety = i64_get(p, 40)
+        mut pair_t: i64 = -1
+        if ty_is_array(s, bty) {
+            mut bp: i64 = -1
+            if ty_is_ref(s, raw_bty) { bp = lower_expr(s, i64_get(p, 24)) }
+            else { bp = lower_lval_addr(s, i64_get(p, 24)) }
+            if bp < 0 { return -1 }
+            let lt = alloc_temp(s)
+            if !ir_emit(s, 13, lt, 11, ty_arr_len(s, bty)) { return -1 }
+            pair_t = alloc_temp(s)
+            if !ir_emit(s, 29, pair_t, bp, lt) { return -1 }
+        } else {
+            pair_t = lower_to_pair(s, i64_get(p, 24), raw_bty)
+        }
+        if pair_t < 0 { return -1 }
+        let it = lower_expr(s, i64_get(p, 32))
+        if it < 0 { return -1 }
+        let pt = alloc_temp(s)
+        if !ir_emit(s, 43, pt, ty_elem_stride(s, ety), __bit_or(__bit_shl(pair_t, 32), it)) { return -1 }
+        return pt
+    }
+    let tmp = lower_expr(s, idx)
+    if tmp < 0 { return -1 }
+    let pt = alloc_temp(s)
+    if !ir_emit(s, 28, pt, tmp, ast_expr_ty(s, idx)) { return -1 }
+    return pt
+}
+
+pub fn lower_match(s: i64, idx: i64, is_expr: bool) -> i64 {
+    let p = ast_at(s, idx)
+    let scrut = i64_get(p, 24)
+    let astart = i64_get(p, 32)
+    let acnt = i64_get(p, 40)
+    let sty = i64_get(p, 48)
+    let rty = i64_get(p, 56)
+
+    let st = lower_expr(s, scrut)
+    if st < 0 { return -1 }
+    mut tag_t = st
+    if ty_is_enum(s, sty) || ty_is_option(s, sty) || ty_is_result(s, sty) {
+        tag_t = alloc_temp(s)
+        if !ir_emit(s, 40, tag_t, st, 0) { return -1 }
+    }
+    mut res_t: i64 = -1
+    if is_expr {
+        res_t = alloc_temp(s)
+        if !ir_emit(s, 7, res_t, rty, 0) { return -1 }
+    }
+    let lend = alloc_label(s)
+    mut i: i64 = 0
+    while i < acnt {
+        let ap = arm_at(s, astart + i)
+        let pk = i64_get(ap, 0)
+        let lnxt = alloc_label(s)
+        if pk == 2 || pk == 3 || pk == 4 {
+            mut cval = i64_get(ap, 8)
+            if pk == 3 && i64_get(ap, 24) != 0 { cval = w64_neg(cval) }
+            let ct = alloc_temp(s)
+            if !ir_emit(s, 13, ct, sty, cval) { return -1 }
+            let cmp = alloc_temp(s)
+            if !ir_emit(s, 17, cmp, __bit_or(__bit_shl(6, 32), sty), __bit_or(__bit_shl(tag_t, 32), ct)) { return -1 }
+            if !ir_emit(s, 22, lnxt, cmp, 0) { return -1 }
+        } else if pk == 5 {
+            let slot = gget(s, 272)
+            gset(s, 272, slot + 1)
+            if !ir_emit(s, 2, slot, i64_get(ap, 8), i64_get(ap, 24)) { return -1 }
+            let lt = alloc_temp(s)
+            if !ir_emit(s, 9, lt, slot, 0) { return -1 }
+            let cmp = alloc_temp(s)
+            if !ir_emit(s, 34, cmp, 1, __bit_or(__bit_shl(st, 32), lt)) { return -1 }
+            if !ir_emit(s, 22, lnxt, cmp, 0) { return -1 }
+        } else if pk == 6 {
+            let vid = i64_get(ap, 8)
+            let vp = variant_at(s, vid)
+            let ct = alloc_temp(s)
+            if !ir_emit(s, 13, ct, 5, i64_get(vp, 32)) { return -1 }
+            let cmp = alloc_temp(s)
+            if !ir_emit(s, 17, cmp, __bit_or(__bit_shl(6, 32), 5), __bit_or(__bit_shl(tag_t, 32), ct)) { return -1 }
+            if !ir_emit(s, 22, lnxt, cmp, 0) { return -1 }
+            let bmeta = i64_get(ap, 16)
+            let bstart = __bit_and(bmeta, 4294967295)
+            let bcnt = __bit_shr(bmeta, 32)
+            if bcnt > 0 {
+                let eptr = alloc_temp(s)
+                if !ir_emit(s, 28, eptr, st, sty) { return -1 }
+                let pstart = i64_get(vp, 16)
+                mut b: i64 = 0
+                while b < bcnt {
+                    let bp = bind_at(s, bstart + b)
+                    if i64_get(bp, 24) == 0 {
+                        let pp = pay_at(s, pstart + b)
+                        let bty = i64_get(pp, 0)
+                        let boff = i64_get(pp, 8)
+                        let lid = i64_get(sym_at(s, i64_get(bp, 16)), 48)
+                        if !ir_emit(s, 7, lid, bty, 0) { return -1 }
+                        if !ir_emit(s, 38, lid, bty, __bit_or(__bit_shl(eptr, 32), boff)) { return -1 }
+                    }
+                    b = b + 1
+                }
+            }
+        } else if pk == 7 || pk == 8 || pk == 9 || pk == 10 {
+            mut want_tag: i64 = 0
+            if pk == 7 || pk == 9 { want_tag = 1 }
+            let ct = alloc_temp(s)
+            if !ir_emit(s, 13, ct, 5, want_tag) { return -1 }
+            let cmp = alloc_temp(s)
+            if !ir_emit(s, 17, cmp, __bit_or(__bit_shl(6, 32), 5), __bit_or(__bit_shl(tag_t, 32), ct)) { return -1 }
+            if !ir_emit(s, 22, lnxt, cmp, 0) { return -1 }
+            if pk != 8 {
+                let bstart = __bit_and(i64_get(ap, 16), 4294967295)
+                let bp = bind_at(s, bstart)
+                if i64_get(bp, 24) == 0 {
+                    mut bty = ty_elem(s, sty)
+                    if pk == 10 { bty = ty_res_err(s, sty) }
+                    let eptr = alloc_temp(s)
+                    if !ir_emit(s, 28, eptr, st, sty) { return -1 }
+                    let lid = i64_get(sym_at(s, i64_get(bp, 16)), 48)
+                    if !ir_emit(s, 7, lid, bty, 0) { return -1 }
+                    if !ir_emit(s, 38, lid, bty, __bit_or(__bit_shl(eptr, 32), 8)) { return -1 }
+                }
+            }
+        }
+        let body = i64_get(ap, 32)
+        if is_expr {
+            let bt = lower_expr(s, body)
+            if bt < 0 { return -1 }
+            mut bt2 = bt
+            if rty == 16 && ast_expr_ty(s, body) == 15 {
+                bt2 = alloc_temp(s)
+                if !ir_emit(s, 35, bt2, __bit_or(__bit_shl(16, 32), 15), bt) { return -1 }
+            }
+            if !ir_emit(s, 15, rty, res_t, bt2) { return -1 }
+        } else {
+            if i64_get(ap, 56) != 0 {
+                if !lower_block(s, body) { return -1 }
+            } else {
+                if lower_expr(s, body) < 0 { return -1 }
+            }
+        }
+        if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+        if !ir_emit(s, 20, lnxt, 0, 0) { return -1 }
+        i = i + 1
+    }
+    if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+    return res_t
+}
+
+pub fn lower_to_pair(s: i64, ex: i64, ty: i64) -> i64 {
+    if ty_is_ref(s, ty) {
+        let inner = ty_elem(s, ty)
+        let pt = lower_expr(s, ex)
+        if pt < 0 { return -1 }
+        if ty_is_array(s, inner) {
+            let lt = alloc_temp(s)
+            if !ir_emit(s, 13, lt, 11, ty_arr_len(s, inner)) { return -1 }
+            let pair_t = alloc_temp(s)
+            if !ir_emit(s, 29, pair_t, pt, lt) { return -1 }
+            return pair_t
+        }
+        if ty_is_vec(s, inner) {
+            let sl_ty = ty_intern(s, 2, ty_elem(s, inner), 0)
+            let pair_t = alloc_temp(s)
+            if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+            if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(pt, 32)) { return -1 }
+            return pair_t
+        }
+        let pair_t = alloc_temp(s)
+        if !ir_emit(s, 7, pair_t, inner, 0) { return -1 }
+        if !ir_emit(s, 38, pair_t, inner, __bit_shl(pt, 32)) { return -1 }
+        return pair_t
+    }
+    if ty_is_vec(s, ty) {
+        let vp = lower_lval_addr(s, ex)
+        if vp < 0 { return -1 }
+        let sl_ty = ty_intern(s, 2, ty_elem(s, ty), 0)
+        let pair_t = alloc_temp(s)
+        if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+        if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(vp, 32)) { return -1 }
+        return pair_t
+    }
+    if ty == 14 || ty_is_slice(s, ty) {
+        return lower_expr(s, ex)
+    }
+    if ty_is_array(s, ty) {
+        let at = lower_expr(s, ex)
+        if at < 0 { return -1 }
+        let pt = alloc_temp(s)
+        if !ir_emit(s, 28, pt, at, ty) { return -1 }
+        let lt = alloc_temp(s)
+        if !ir_emit(s, 13, lt, 11, ty_arr_len(s, ty)) { return -1 }
+        let pair_t = alloc_temp(s)
+        if !ir_emit(s, 29, pair_t, pt, lt) { return -1 }
+        return pair_t
+    }
+    return lower_expr(s, ex)
+}
+
+pub fn lower_fill_array(s: i64, target_slot: i64, arr_ty: i64, arr_node: i64) -> bool {
+    let p = ast_at(s, arr_node)
+    let astart = i64_get(p, 24)
+    let cnt = i64_get(p, 32)
+    let is_rep = i64_get(p, 48)
+    let ety = ty_elem(s, arr_ty)
+    let stride = ty_elem_stride(s, ety)
+    let pt = alloc_temp(s)
+    if !ir_emit(s, 28, pt, target_slot, arr_ty) { return false }
+    let lt = alloc_temp(s)
+    if !ir_emit(s, 13, lt, 11, cnt) { return false }
+    let pair_t = alloc_temp(s)
+    if !ir_emit(s, 29, pair_t, pt, lt) { return false }
+    let ca = gget(s, 136)
+    let dst_meta = __bit_or(__bit_shl(ety, 32), stride)
+    if is_rep != 0 {
+        let val_t = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+        if val_t < 0 { return false }
+        mut i: i64 = 0
+        while i < cnt {
+            let it = alloc_temp(s)
+            if !ir_emit(s, 13, it, 11, i) { return false }
+            if !ir_emit(s, 31, dst_meta, __bit_or(__bit_shl(pair_t, 32), it), val_t) { return false }
+            i = i + 1
+        }
+        return true
+    }
+    mut i: i64 = 0
+    while i < cnt {
+        let val_t = lower_expr(s, i64_get(ca, __bit_shl(astart + i, 3)))
+        if val_t < 0 { return false }
+        let it = alloc_temp(s)
+        if !ir_emit(s, 13, it, 11, i) { return false }
+        if !ir_emit(s, 31, dst_meta, __bit_or(__bit_shl(pair_t, 32), it), val_t) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn lower_expr(s: i64, idx: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 6 {
+        mut val = i64_get(p, 32)
+        if i64_get(p, 24) != 0 { val = w64_neg(val) }
+        let t = alloc_temp(s)
+        if !ir_emit(s, 13, t, i64_get(p, 40), val) { return -1 }
+        return t
+    }
+    if k == 24 {
+        let fty = i64_get(p, 40)
+        let f64b = i64_get(p, 24)
+        let t = alloc_temp(s)
+        if !ir_emit(s, 13, t, 16, f64b) { return -1 }
+        if fty == 15 {
+            let t32 = alloc_temp(s)
+            if !ir_emit(s, 35, t32, __bit_or(__bit_shl(15, 32), 16), t) { return -1 }
+            return t32
+        }
+        return t
+    }
+    if k == 7 || k == 8 {
+        let t = alloc_temp(s)
+        if !ir_emit(s, 13, t, i64_get(p, 40), i64_get(p, 24)) { return -1 }
+        return t
+    }
+    if k == 5 {
+        let slot = gget(s, 272)
+        gset(s, 272, slot + 1)
+        if !ir_emit(s, 2, slot, i64_get(p, 32), i64_get(p, 24)) { return -1 }
+        let t = alloc_temp(s)
+        if !ir_emit(s, 9, t, slot, 0) { return -1 }
+        return t
+    }
+    if k == 9 {
+        let sp = sym_at(s, i64_get(p, 40))
+        let vty = i64_get(sp, 16)
+        if ty_is_agg(s, vty) {
+            return i64_get(sp, 48)
+        }
+        let t = alloc_temp(s)
+        if !ir_emit(s, 14, t, i64_get(sp, 48), vty) { return -1 }
+        return t
+    }
+    if k == 29 {
+        let stid = i64_get(p, 24)
+        let fstart = i64_get(p, 32)
+        let fcnt = i64_get(p, 40)
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, stid, 0) { return -1 }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 28, ptr_t, res, stid) { return -1 }
+        mut i: i64 = 0
+        while i < fcnt {
+            let fin = fin_at(s, fstart + i)
+            let ex = i64_get(fin, 16)
+            let foff = i64_get(fin, 24)
+            let fid = field_lookup(s, ty_elem(s, stid), i64_get(fin, 0), i64_get(fin, 8))
+            let fty = i64_get(field_at(s, fid), 16)
+            let vt = lower_expr(s, ex)
+            if vt < 0 { return -1 }
+            mut vt2 = vt
+            if fty == 16 && ast_expr_ty(s, ex) == 15 {
+                vt2 = alloc_temp(s)
+                if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+            }
+            if !ir_emit(s, 39, fty, __bit_or(__bit_shl(ptr_t, 32), foff), vt2) { return -1 }
+            lower_zero_moved(s, ex, fty)
+            i = i + 1
+        }
+        return res
+    }
+    if k == 30 {
+        let foff = i64_get(p, 48)
+        let fty = __bit_and(__bit_shr(i64_get(p, 56), 16), 65535)
+        let raw_bty = __bit_and(i64_get(p, 56), 65535)
+        mut ptr_t: i64 = -1
+        if ty_is_ref(s, raw_bty) { ptr_t = lower_expr(s, i64_get(p, 24)) }
+        else { ptr_t = lower_lval_addr(s, i64_get(p, 24)) }
+        if ptr_t < 0 { return -1 }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, fty, 0) { return -1 }
+        if !ir_emit(s, 38, res, fty, __bit_or(__bit_shl(ptr_t, 32), foff)) { return -1 }
+        return res
+    }
+    if k == 44 || k == 45 {
+        return lower_lval_addr(s, i64_get(p, 24))
+    }
+    if k == 46 {
+        let ty = i64_get(p, 40)
+        let pt = lower_expr(s, i64_get(p, 24))
+        if pt < 0 { return -1 }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, ty, 0) { return -1 }
+        if !ir_emit(s, 38, res, ty, __bit_shl(pt, 32)) { return -1 }
+        return res
+    }
+    if k == 32 {
+        let tag_meta = i64_get(p, 56)
+        if __bit_shr(tag_meta, 32) != 0 {
+            // Associated function call
+            let fid = __bit_and(tag_meta, 4294967295)
+            let fp = fn_at(s, fid)
+            let rty = i64_get(fp, 32)
+            let ameta = i64_get(p, 48)
+            let astart = __bit_and(ameta, 4294967295)
+            let argc = __bit_shr(ameta, 32)
+            let local_args = __mem_alloc(128)
+            mut i: i64 = 0
+            while i < argc {
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                let aty = ast_expr_ty(s, aex)
+                mut at: i64 = -1
+                if ty_is_slice(s, pty) && ty_is_array(s, aty) {
+                    at = lower_to_pair(s, aex, aty)
+                } else if pty == 16 && aty == 15 {
+                    let raw_t = lower_expr(s, aex)
+                    if raw_t < 0 { return -1 }
+                    at = alloc_temp(s)
+                    if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
+                } else {
+                    at = lower_expr(s, aex)
+                }
+                if at < 0 { return -1 }
+                i64_set(local_args, __bit_shl(i, 3), at)
+                i = i + 1
+            }
+            let ir_as = gget(s, 256)
+            if ir_as + argc > 131072 { diag_err(s, "E013", "IR arg buffer exceeded"); return -1 }
+            i = 0
+            while i < argc {
+                i64_set(gget(s, 248), __bit_shl(ir_as + i, 3), i64_get(local_args, __bit_shl(i, 3)))
+                i = i + 1
+            }
+            gset(s, 256, ir_as + argc)
+            mut rt_tmp: i64 = -1
+            if rty != 1 {
+                rt_tmp = alloc_temp(s)
+                if ty_is_agg(s, rty) {
+                    if !ir_emit(s, 7, rt_tmp, rty, 0) { return -1 }
+                }
+            }
+            let meta = __bit_or(__bit_shl(fid, 32), argc)
+            let meta2 = __bit_or(__bit_shl(rty, 32), ir_as)
+            if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+            i = 0
+            while i < argc {
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                lower_zero_moved(s, aex, pty)
+                i = i + 1
+            }
+            return rt_tmp
+        }
+        let etid = i64_get(p, 24)
+        let vid = i64_get(p, 56)
+        let vp = variant_at(s, vid)
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, etid, 0) { return -1 }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 28, ptr_t, res, etid) { return -1 }
+        let tag_t = alloc_temp(s)
+        if !ir_emit(s, 13, tag_t, 5, i64_get(vp, 32)) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(ptr_t, 32), tag_t) { return -1 }
+        let ameta = i64_get(p, 48)
+        let astart = __bit_and(ameta, 4294967295)
+        let argc = __bit_shr(ameta, 32)
+        let pstart = i64_get(vp, 16)
+        let ca = gget(s, 136)
+        mut i: i64 = 0
+        while i < argc {
+            let pp = pay_at(s, pstart + i)
+            let pty = i64_get(pp, 0)
+            let poff = i64_get(pp, 8)
+            let aex = i64_get(ca, __bit_shl(astart + i, 3))
+            let vt = lower_expr(s, aex)
+            if vt < 0 { return -1 }
+            mut vt2 = vt
+            if pty == 16 && ast_expr_ty(s, aex) == 15 {
+                vt2 = alloc_temp(s)
+                if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+            }
+            if !ir_emit(s, 39, pty, __bit_or(__bit_shl(ptr_t, 32), poff), vt2) { return -1 }
+            i = i + 1
+        }
+        return res
+    }
+    if k == 33 {
+        let astart = i64_get(p, 24)
+        let cnt = i64_get(p, 32)
+        let ttid = i64_get(p, 40)
+        let tp = gget(s, 792) + __bit_shl(ttid, 5)
+        let pstart = i64_get(tp, 8)
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, ttid, 0) { return -1 }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 28, ptr_t, res, ttid) { return -1 }
+        let ca = gget(s, 136)
+        mut i: i64 = 0
+        while i < cnt {
+            let pp = pay_at(s, pstart + i)
+            let ety = i64_get(pp, 0)
+            let eoff = i64_get(pp, 8)
+            let aex = i64_get(ca, __bit_shl(astart + i, 3))
+            let vt = lower_expr(s, aex)
+            if vt < 0 { return -1 }
+            mut vt2 = vt
+            if ety == 16 && ast_expr_ty(s, aex) == 15 {
+                vt2 = alloc_temp(s)
+                if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+            }
+            if !ir_emit(s, 39, ety, __bit_or(__bit_shl(ptr_t, 32), eoff), vt2) { return -1 }
+            lower_zero_moved(s, aex, ety)
+            i = i + 1
+        }
+        return res
+    }
+    if k == 35 {
+        return lower_match(s, idx, true)
+    }
+    if k == 36 || k == 37 || k == 38 || k == 39 {
+        let oty = i64_get(p, 40)
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, oty, 0) { return -1 }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 28, ptr_t, res, oty) { return -1 }
+        mut tagv: i64 = 0
+        if k == 36 || k == 38 { tagv = 1 }
+        let tag_t = alloc_temp(s)
+        if !ir_emit(s, 13, tag_t, 5, tagv) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(ptr_t, 32), tag_t) { return -1 }
+        if k != 37 {
+            let aex = i64_get(p, 24)
+            mut pty = ty_elem(s, oty)
+            if k == 39 { pty = ty_res_err(s, oty) }
+            let vt = lower_expr(s, aex)
+            if vt < 0 { return -1 }
+            mut vt2 = vt
+            if pty == 16 && ast_expr_ty(s, aex) == 15 {
+                vt2 = alloc_temp(s)
+                if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+            }
+            if !ir_emit(s, 39, pty, __bit_or(__bit_shl(ptr_t, 32), 8), vt2) { return -1 }
+        }
+        return res
+    }
+    if k == 40 {
+        let bty = i64_get(p, 40)
+        let ety = ty_elem(s, bty)
+        let aex = i64_get(p, 24)
+        let vt = lower_expr(s, aex)
+        if vt < 0 { return -1 }
+        mut vt2 = vt
+        if ety == 16 && ast_expr_ty(s, aex) == 15 {
+            vt2 = alloc_temp(s)
+            if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+        }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 44, ptr_t, ty_size(s, ety), 0) { return -1 }
+        if !ir_emit(s, 39, ety, __bit_shl(ptr_t, 32), vt2) { return -1 }
+        lower_zero_moved(s, aex, ety)
+        return ptr_t
+    }
+    if k == 47 {
+        let rty = i64_get(p, 40)
+        let bty = ty_elem(s, rty)
+        let ety = ty_elem(s, bty)
+        let aex = i64_get(p, 24)
+        let vt = lower_expr(s, aex)
+        if vt < 0 { return -1 }
+        mut vt2 = vt
+        if ety == 16 && ast_expr_ty(s, aex) == 15 {
+            vt2 = alloc_temp(s)
+            if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+        }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, rty, 0) { return -1 }
+        let rptr = alloc_temp(s)
+        if !ir_emit(s, 28, rptr, res, rty) { return -1 }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 44, ptr_t, ty_size(s, ety), 1) { return -1 }
+        let lerr = alloc_label(s)
+        let lend = alloc_label(s)
+        if !ir_emit(s, 22, lerr, ptr_t, 0) { return -1 }
+        if !ir_emit(s, 39, ety, __bit_shl(ptr_t, 32), vt2) { return -1 }
+        lower_zero_moved(s, aex, ety)
+        let t1 = alloc_temp(s)
+        if !ir_emit(s, 13, t1, 5, 1) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), t1) { return -1 }
+        if !ir_emit(s, 39, bty, __bit_or(__bit_shl(rptr, 32), 8), ptr_t) { return -1 }
+        if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+        if !ir_emit(s, 20, lerr, 0, 0) { return -1 }
+        let t0 = alloc_temp(s)
+        if !ir_emit(s, 13, t0, 5, 0) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), t0) { return -1 }
+        let sraw = gget(s, 40)
+        let slen_r = gget(s, 48)
+        let omsg = "out of memory"
+        __mem_copy(sraw + slen_r, __str_ptr(omsg), 13)
+        gset(s, 48, slen_r + 13)
+        let slot = gget(s, 272)
+        gset(s, 272, slot + 1)
+        if !ir_emit(s, 2, slot, slen_r, 13) { return -1 }
+        let mt = alloc_temp(s)
+        if !ir_emit(s, 9, mt, slot, 0) { return -1 }
+        if !ir_emit(s, 39, 14, __bit_or(__bit_shl(rptr, 32), 8), mt) { return -1 }
+        if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+        return res
+    }
+    if k == 48 {
+        let vty = i64_get(p, 40)
+        let stride = ty_elem_stride(s, ty_elem(s, vty))
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, vty, 0) { return -1 }
+        mut ct: i64 = -1
+        if i64_get(p, 24) >= 0 {
+            ct = lower_expr(s, i64_get(p, 24))
+            if ct < 0 { return -1 }
+        }
+        if !ir_emit(s, 48, res, ct, stride) { return -1 }
+        return res
+    }
+    if k == 41 {
+        let mt = lower_expr(s, i64_get(p, 24))
+        if mt < 0 { return -1 }
+        if !ir_emit(s, 47, 0, mt, 0) { return -1 }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, i64_get(p, 40), 0) { return -1 }
+        return res
+    }
+    if k == 42 {
+        let ity = i64_get(p, 48)
+        let ok_ty = i64_get(p, 40)
+        let fn_ret = gget(s, 480)
+        let st = lower_expr(s, i64_get(p, 24))
+        if st < 0 { return -1 }
+        let tag_t = alloc_temp(s)
+        if !ir_emit(s, 40, tag_t, st, 0) { return -1 }
+        let lok = alloc_label(s)
+        if !ir_emit(s, 23, lok, tag_t, 0) { return -1 }
+        // Early return None / Error(e) via sret
+        let err_obj = alloc_temp(s)
+        if !ir_emit(s, 7, err_obj, fn_ret, 0) { return -1 }
+        let eptr = alloc_temp(s)
+        if !ir_emit(s, 28, eptr, err_obj, fn_ret) { return -1 }
+        let zt = alloc_temp(s)
+        if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(eptr, 32), zt) { return -1 }
+        if ty_is_result(s, ity) {
+            let ety = ty_res_err(s, ity)
+            let sptr = alloc_temp(s)
+            if !ir_emit(s, 28, sptr, st, ity) { return -1 }
+            let ev = alloc_temp(s)
+            if !ir_emit(s, 7, ev, ety, 0) { return -1 }
+            if !ir_emit(s, 38, ev, ety, __bit_or(__bit_shl(sptr, 32), 8)) { return -1 }
+            if !ir_emit(s, 39, ety, __bit_or(__bit_shl(eptr, 32), 8), ev) { return -1 }
+        }
+        if !ir_emit(s, 42, fn_ret, gget(s, 1080), err_obj) { return -1 }
+        if !ir_emit(s, 20, lok, 0, 0) { return -1 }
+        let sptr2 = alloc_temp(s)
+        if !ir_emit(s, 28, sptr2, st, ity) { return -1 }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, ok_ty, 0) { return -1 }
+        if !ir_emit(s, 38, res, ok_ty, __bit_or(__bit_shl(sptr2, 32), 8)) { return -1 }
+        return res
+    }
+    if k == 25 {
+        let arr_ty = i64_get(p, 40)
+        let arr_t = alloc_temp(s)
+        if !ir_emit(s, 7, arr_t, arr_ty, 0) { return -1 }
+        if !lower_fill_array(s, arr_t, arr_ty, idx) { return -1 }
+        return arr_t
+    }
+    if k == 26 {
+        let bty = i64_get(p, 48)
+        let ety = i64_get(p, 40)
+        let pair_t = lower_to_pair(s, i64_get(p, 24), bty)
+        if pair_t < 0 { return -1 }
+        let it = lower_expr(s, i64_get(p, 32))
+        if it < 0 { return -1 }
+        let stride = ty_elem_stride(s, ety)
+        let res = alloc_temp(s)
+        if !ir_emit(s, 30, res, __bit_or(__bit_shl(ety, 32), stride), __bit_or(__bit_shl(pair_t, 32), it)) { return -1 }
+        return res
+    }
+    if k == 28 {
+        let recv = i64_get(p, 24)
+        let ameta = i64_get(p, 48)
+        let astart = __bit_and(ameta, 4294967295)
+        let mmeta = i64_get(p, 56)
+        let mid = __bit_and(mmeta, 65535)
+        let rty = __bit_and(__bit_shr(mmeta, 16), 65535)
+        let ca = gget(s, 136)
+        if mid >= 1024 {
+            let fid = mid - 1024
+            let fp = fn_at(s, fid)
+            let self_mode = i64_get(fp, 120)
+            let ret_ty = i64_get(fp, 32)
+            let argc = __bit_shr(ameta, 32)
+            mut arg0: i64 = -1
+            if self_mode == 1 {
+                arg0 = lower_expr(s, recv)
+                if arg0 < 0 { return -1 }
+            } else if self_mode == 2 {
+                if ty_is_ref(s, rty) {
+                    arg0 = lower_expr(s, recv)
+                } else if expr_is_place(s, recv) {
+                    arg0 = lower_lval_addr(s, recv)
+                } else {
+                    let tv = lower_expr(s, recv)
+                    if tv < 0 { return -1 }
+                    arg0 = alloc_temp(s)
+                    if ty_is_agg(s, rty) {
+                        if !ir_emit(s, 28, arg0, tv, rty) { return -1 }
+                    } else {
+                        let slot_t = alloc_temp(s)
+                        if !ir_emit(s, 7, slot_t, rty, 0) { return -1 }
+                        if !ir_emit(s, 15, rty, slot_t, tv) { return -1 }
+                        if !ir_emit(s, 28, arg0, slot_t, rty) { return -1 }
+                    }
+                }
+                if arg0 < 0 { return -1 }
+            } else {
+                // self_mode == 3 (&mut self)
+                if ty_is_mut_ref(s, rty) {
+                    arg0 = lower_expr(s, recv)
+                } else {
+                    arg0 = lower_lval_addr(s, recv)
+                }
+                if arg0 < 0 { return -1 }
+            }
+            let local_args = __mem_alloc(128)
+            i64_set(local_args, 0, arg0)
+            mut i: i64 = 0
+            while i < argc {
+                let aex = i64_get(ca, __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + 1 + i), 16)
+                let aty = ast_expr_ty(s, aex)
+                mut at: i64 = -1
+                if ty_is_slice(s, pty) && ty_is_array(s, aty) {
+                    at = lower_to_pair(s, aex, aty)
+                } else if pty == 16 && aty == 15 {
+                    let raw_t = lower_expr(s, aex)
+                    if raw_t < 0 { return -1 }
+                    at = alloc_temp(s)
+                    if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
+                } else {
+                    at = lower_expr(s, aex)
+                }
+                if at < 0 { return -1 }
+                i64_set(local_args, __bit_shl(i + 1, 3), at)
+                i = i + 1
+            }
+            let total_argc = argc + 1
+            let ir_as = gget(s, 256)
+            if ir_as + total_argc > 131072 { diag_err(s, "E013", "IR arg buffer exceeded"); return -1 }
+            i = 0
+            while i < total_argc {
+                i64_set(gget(s, 248), __bit_shl(ir_as + i, 3), i64_get(local_args, __bit_shl(i, 3)))
+                i = i + 1
+            }
+            gset(s, 256, ir_as + total_argc)
+            mut rt_tmp: i64 = -1
+            if ret_ty != 1 {
+                rt_tmp = alloc_temp(s)
+                if ty_is_agg(s, ret_ty) {
+                    if !ir_emit(s, 7, rt_tmp, ret_ty, 0) { return -1 }
+                }
+            }
+            let meta = __bit_or(__bit_shl(fid, 32), total_argc)
+            let meta2 = __bit_or(__bit_shl(ret_ty, 32), ir_as)
+            if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+            if self_mode == 1 { lower_zero_moved(s, recv, rty) }
+            i = 0
+            while i < argc {
+                let aex = i64_get(ca, __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + 1 + i), 16)
+                lower_zero_moved(s, aex, pty)
+                i = i + 1
+            }
+            return rt_tmp
+        }
+        if mid >= 9 && mid <= 16 {
+            let st = lower_expr(s, recv)
+            if st < 0 { return -1 }
+            let tag_t = alloc_temp(s)
+            if !ir_emit(s, 40, tag_t, st, 0) { return -1 }
+            if mid == 9 || mid == 13 { return tag_t }
+            if mid == 10 || mid == 14 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 18, res, __bit_or(__bit_shl(2, 32), 12), tag_t) { return -1 }
+                return res
+            }
+            let inner = ty_elem(s, rty)
+            if mid == 11 || mid == 15 {
+                if !ir_emit(s, 46, 0, tag_t, 0) { return -1 }
+                let sptr = alloc_temp(s)
+                if !ir_emit(s, 28, sptr, st, rty) { return -1 }
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, inner, 0) { return -1 }
+                if !ir_emit(s, 38, res, inner, __bit_or(__bit_shl(sptr, 32), 8)) { return -1 }
+                return res
+            }
+            // mid 12/16: unwrap_or(def)
+            let res = alloc_temp(s)
+            if !ir_emit(s, 7, res, inner, 0) { return -1 }
+            let ldef = alloc_label(s)
+            let lend = alloc_label(s)
+            if !ir_emit(s, 22, ldef, tag_t, 0) { return -1 }
+            let sptr = alloc_temp(s)
+            if !ir_emit(s, 28, sptr, st, rty) { return -1 }
+            if !ir_emit(s, 38, res, inner, __bit_or(__bit_shl(sptr, 32), 8)) { return -1 }
+            if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+            if !ir_emit(s, 20, ldef, 0, 0) { return -1 }
+            let dt = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+            if dt < 0 { return -1 }
+            if !ir_emit(s, 15, inner, res, dt) { return -1 }
+            if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+            return res
+        }
+        if mid >= 17 && mid <= 22 {
+            mut bty = rty
+            mut bptr: i64 = -1
+            if ty_is_ref(s, rty) {
+                bty = ty_elem(s, rty)
+                let rpt = lower_expr(s, recv)
+                if rpt < 0 { return -1 }
+                bptr = alloc_temp(s)
+                if !ir_emit(s, 38, bptr, bty, __bit_shl(rpt, 32)) { return -1 }
+            } else {
+                bptr = lower_expr(s, recv)
+                if bptr < 0 { return -1 }
+            }
+            let inner = ty_elem(s, bty)
+            if mid == 17 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, inner, 0) { return -1 }
+                if !ir_emit(s, 38, res, inner, __bit_shl(bptr, 32)) { return -1 }
+                return res
+            }
+            if mid == 18 {
+                let aex = i64_get(ca, __bit_shl(astart, 3))
+                let vt = lower_expr(s, aex)
+                if vt < 0 { return -1 }
+                mut vt2 = vt
+                if inner == 16 && ast_expr_ty(s, aex) == 15 {
+                    vt2 = alloc_temp(s)
+                    if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+                }
+                if !ir_emit(s, 39, inner, __bit_shl(bptr, 32), vt2) { return -1 }
+                lower_zero_moved(s, aex, inner)
+                return 0
+            }
+            if mid == 19 {
+                if !ir_emit(s, 45, 0, bptr, 0) { return -1 }
+                lower_zero_moved(s, recv, bty)
+                return 0
+            }
+            if mid == 20 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, inner, 0) { return -1 }
+                if !ir_emit(s, 38, res, inner, __bit_shl(bptr, 32)) { return -1 }
+                if !ir_emit(s, 45, 0, bptr, 0) { return -1 }
+                lower_zero_moved(s, recv, bty)
+                return res
+            }
+            return bptr
+        }
+        if mid >= 23 && mid <= 32 {
+            mut vty = rty
+            mut vp: i64 = -1
+            if ty_is_ref(s, rty) {
+                vty = ty_elem(s, rty)
+                vp = lower_expr(s, recv)
+            } else {
+                vp = lower_lval_addr(s, recv)
+            }
+            if vp < 0 { return -1 }
+            let inner = ty_elem(s, vty)
+            let stride = ty_elem_stride(s, inner)
+            if mid == 23 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 38, res, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                return res
+            }
+            if mid == 24 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 38, res, 5, __bit_or(__bit_shl(vp, 32), 16)) { return -1 }
+                return res
+            }
+            if mid == 25 {
+                let lt = alloc_temp(s)
+                if !ir_emit(s, 38, lt, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                let res = alloc_temp(s)
+                if !ir_emit(s, 17, res, __bit_or(__bit_shl(6, 32), 5), __bit_or(__bit_shl(lt, 32), zt)) { return -1 }
+                return res
+            }
+            if mid == 26 {
+                let aex = i64_get(ca, __bit_shl(astart, 3))
+                let vt = lower_expr(s, aex)
+                if vt < 0 { return -1 }
+                mut vt2 = vt
+                if inner == 16 && ast_expr_ty(s, aex) == 15 {
+                    vt2 = alloc_temp(s)
+                    if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+                }
+                if !ir_emit(s, 49, vp, stride, 0) { return -1 }
+                let dp = alloc_temp(s)
+                if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+                let ln_t = alloc_temp(s)
+                if !ir_emit(s, 38, ln_t, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let st_t = alloc_temp(s)
+                if !ir_emit(s, 13, st_t, 5, stride) { return -1 }
+                let off_t = alloc_temp(s)
+                if !ir_emit(s, 17, off_t, __bit_or(__bit_shl(3, 32), 5), __bit_or(__bit_shl(ln_t, 32), st_t)) { return -1 }
+                let elem_p = alloc_temp(s)
+                if !ir_emit(s, 17, elem_p, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(dp, 32), off_t)) { return -1 }
+                if !ir_emit(s, 39, inner, __bit_shl(elem_p, 32), vt2) { return -1 }
+                lower_zero_moved(s, aex, inner)
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 5, 1) { return -1 }
+                let nln = alloc_temp(s)
+                if !ir_emit(s, 17, nln, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(ln_t, 32), one_t)) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), nln) { return -1 }
+                return 0
+            }
+            if mid == 27 {
+                let oty = ty_intern(s, 7, inner, 0)
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, oty, 0) { return -1 }
+                let rptr = alloc_temp(s)
+                if !ir_emit(s, 28, rptr, res, oty) { return -1 }
+                let ln_t = alloc_temp(s)
+                if !ir_emit(s, 38, ln_t, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let lemp = alloc_label(s)
+                let lend = alloc_label(s)
+                if !ir_emit(s, 22, lemp, ln_t, 0) { return -1 }
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 5, 1) { return -1 }
+                let nln = alloc_temp(s)
+                if !ir_emit(s, 17, nln, __bit_or(__bit_shl(2, 32), 5), __bit_or(__bit_shl(ln_t, 32), one_t)) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), nln) { return -1 }
+                let dp = alloc_temp(s)
+                if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+                let st_t = alloc_temp(s)
+                if !ir_emit(s, 13, st_t, 5, stride) { return -1 }
+                let off_t = alloc_temp(s)
+                if !ir_emit(s, 17, off_t, __bit_or(__bit_shl(3, 32), 5), __bit_or(__bit_shl(nln, 32), st_t)) { return -1 }
+                let elem_p = alloc_temp(s)
+                if !ir_emit(s, 17, elem_p, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(dp, 32), off_t)) { return -1 }
+                let val_t = alloc_temp(s)
+                if !ir_emit(s, 7, val_t, inner, 0) { return -1 }
+                if !ir_emit(s, 38, val_t, inner, __bit_shl(elem_p, 32)) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), one_t) { return -1 }
+                if !ir_emit(s, 39, inner, __bit_or(__bit_shl(rptr, 32), 8), val_t) { return -1 }
+                if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+                if !ir_emit(s, 20, lemp, 0, 0) { return -1 }
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), zt) { return -1 }
+                if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+                return res
+            }
+            if mid == 28 {
+                let oty = ty_intern(s, 7, inner, 0)
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, oty, 0) { return -1 }
+                let rptr = alloc_temp(s)
+                if !ir_emit(s, 28, rptr, res, oty) { return -1 }
+                let it = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+                if it < 0 { return -1 }
+                let ln_t = alloc_temp(s)
+                if !ir_emit(s, 38, ln_t, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let loob = alloc_label(s)
+                let lend = alloc_label(s)
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                let c1 = alloc_temp(s)
+                if !ir_emit(s, 17, c1, __bit_or(__bit_shl(8, 32), 5), __bit_or(__bit_shl(it, 32), zt)) { return -1 }
+                if !ir_emit(s, 23, loob, c1, 0) { return -1 }
+                let c2 = alloc_temp(s)
+                if !ir_emit(s, 17, c2, __bit_or(__bit_shl(11, 32), 5), __bit_or(__bit_shl(it, 32), ln_t)) { return -1 }
+                if !ir_emit(s, 23, loob, c2, 0) { return -1 }
+                let dp = alloc_temp(s)
+                if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+                let st_t = alloc_temp(s)
+                if !ir_emit(s, 13, st_t, 5, stride) { return -1 }
+                let off_t = alloc_temp(s)
+                if !ir_emit(s, 17, off_t, __bit_or(__bit_shl(3, 32), 5), __bit_or(__bit_shl(it, 32), st_t)) { return -1 }
+                let elem_p = alloc_temp(s)
+                if !ir_emit(s, 17, elem_p, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(dp, 32), off_t)) { return -1 }
+                let val_t = alloc_temp(s)
+                if !ir_emit(s, 7, val_t, inner, 0) { return -1 }
+                if !ir_emit(s, 38, val_t, inner, __bit_shl(elem_p, 32)) { return -1 }
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 5, 1) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), one_t) { return -1 }
+                if !ir_emit(s, 39, inner, __bit_or(__bit_shl(rptr, 32), 8), val_t) { return -1 }
+                if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+                if !ir_emit(s, 20, loob, 0, 0) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), zt) { return -1 }
+                if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+                return res
+            }
+            if mid == 29 {
+                let sl_ty = ty_intern(s, 2, inner, 0)
+                let pair_t = alloc_temp(s)
+                if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+                if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(vp, 32)) { return -1 }
+                let it = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+                if it < 0 { return -1 }
+                let aex = i64_get(ca, __bit_shl(astart + 1, 3))
+                let vt = lower_expr(s, aex)
+                if vt < 0 { return -1 }
+                mut vt2 = vt
+                if inner == 16 && ast_expr_ty(s, aex) == 15 {
+                    vt2 = alloc_temp(s)
+                    if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+                }
+                if !ir_emit(s, 31, __bit_or(__bit_shl(inner, 32), stride), __bit_or(__bit_shl(pair_t, 32), it), vt2) { return -1 }
+                lower_zero_moved(s, aex, inner)
+                return 0
+            }
+            if mid == 30 {
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), zt) { return -1 }
+                return 0
+            }
+            if mid == 31 {
+                let sl_ty = ty_intern(s, 2, inner, 0)
+                let pair_t = alloc_temp(s)
+                if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+                if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(vp, 32)) { return -1 }
+                return pair_t
+            }
+            // mid == 32: free()
+            let dp = alloc_temp(s)
+            if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+            if !ir_emit(s, 45, 0, dp, 0) { return -1 }
+            let zt = alloc_temp(s)
+            if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+            if !ir_emit(s, 39, 5, __bit_shl(vp, 32), zt) { return -1 }
+            if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), zt) { return -1 }
+            if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 16), zt) { return -1 }
+            lower_zero_moved(s, recv, vty)
+            return 0
+        }
+        let pair_t = lower_to_pair(s, recv, rty)
+        if pair_t < 0 { return -1 }
+        if mid == 1 || mid == 7 {
+            let res = alloc_temp(s)
+            if !ir_emit(s, 32, res, pair_t, 0) { return -1 }
+            return res
+        }
+        if mid == 2 {
+            let it = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+            if it < 0 { return -1 }
+            let res = alloc_temp(s)
+            if !ir_emit(s, 30, res, __bit_or(__bit_shl(7, 32), 1), __bit_or(__bit_shl(pair_t, 32), it)) { return -1 }
+            return res
+        }
+        if mid == 3 || mid == 8 {
+            let st_t = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+            if st_t < 0 { return -1 }
+            let en_t = lower_expr(s, i64_get(ca, __bit_shl(astart + 1, 3)))
+            if en_t < 0 { return -1 }
+            mut stride: i64 = 1
+            if mid == 8 { stride = ty_elem_stride(s, ty_elem(s, rty)) }
+            let res = alloc_temp(s)
+            if !ir_emit(s, 33, res, __bit_or(__bit_shl(pair_t, 32), stride), __bit_or(__bit_shl(st_t, 32), en_t)) { return -1 }
+            return res
+        }
+        // mid 4=starts_with, 5=ends_with, 6=contains
+        let arg_t = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+        if arg_t < 0 { return -1 }
+        let res = alloc_temp(s)
+        mut sop: i64 = 3
+        if mid == 5 { sop = 4 }
+        else if mid == 6 { sop = 5 }
+        if !ir_emit(s, 34, res, sop, __bit_or(__bit_shl(pair_t, 32), arg_t)) { return -1 }
+        return res
+    }
+    if k == 11 {
+        let src = lower_expr(s, i64_get(p, 32))
+        if src < 0 { return -1 }
+        let t = alloc_temp(s)
+        let meta = __bit_or(__bit_shl(i64_get(p, 24), 32), i64_get(p, 40))
+        if !ir_emit(s, 18, t, meta, src) { return -1 }
+        return t
+    }
+    if k == 12 {
+        let dty = i64_get(p, 24)
+        let sty = i64_get(p, 40)
+        let src = lower_expr(s, i64_get(p, 32))
+        if src < 0 { return -1 }
+        let t = alloc_temp(s)
+        if ty_is_float(dty) || ty_is_float(sty) {
+            if !ir_emit(s, 35, t, __bit_or(__bit_shl(dty, 32), sty), src) { return -1 }
+        } else {
+            let meta = __bit_or(__bit_shl(dty, 32), sty)
+            if !ir_emit(s, 19, t, meta, src) { return -1 }
+        }
+        return t
+    }
+    if k == 10 {
+        let op = i64_get(p, 24)
+        let oty = i64_get(p, 56)
+        if op == 12 {
+            let t = alloc_temp(s)
+            let lf = alloc_label(s)
+            let le = alloc_label(s)
+            let lt = lower_expr(s, i64_get(p, 32))
+            if lt < 0 { return -1 }
+            if !ir_emit(s, 22, lf, lt, 0) { return -1 }
+            let rt = lower_expr(s, i64_get(p, 40))
+            if rt < 0 { return -1 }
+            if !ir_emit(s, 24, t, rt, 0) { return -1 }
+            if !ir_emit(s, 21, le, 0, 0) { return -1 }
+            if !ir_emit(s, 20, lf, 0, 0) { return -1 }
+            if !ir_emit(s, 13, t, 12, 0) { return -1 }
+            if !ir_emit(s, 20, le, 0, 0) { return -1 }
+            return t
+        }
+        if op == 13 {
+            let t = alloc_temp(s)
+            let ltrue = alloc_label(s)
+            let le = alloc_label(s)
+            let lt = lower_expr(s, i64_get(p, 32))
+            if lt < 0 { return -1 }
+            if !ir_emit(s, 23, ltrue, lt, 0) { return -1 }
+            let rt = lower_expr(s, i64_get(p, 40))
+            if rt < 0 { return -1 }
+            if !ir_emit(s, 24, t, rt, 0) { return -1 }
+            if !ir_emit(s, 21, le, 0, 0) { return -1 }
+            if !ir_emit(s, 20, ltrue, 0, 0) { return -1 }
+            if !ir_emit(s, 13, t, 12, 1) { return -1 }
+            if !ir_emit(s, 20, le, 0, 0) { return -1 }
+            return t
+        }
+        let lt = lower_expr(s, i64_get(p, 32))
+        if lt < 0 { return -1 }
+        let rt = lower_expr(s, i64_get(p, 40))
+        if rt < 0 { return -1 }
+        // Promote f32 operand to f64 when unified op type is f64
+        mut lt2 = lt
+        mut rt2 = rt
+        if oty == 16 {
+            if ast_expr_ty(s, i64_get(p, 32)) == 15 {
+                lt2 = alloc_temp(s)
+                if !ir_emit(s, 35, lt2, __bit_or(__bit_shl(16, 32), 15), lt) { return -1 }
+            }
+            if ast_expr_ty(s, i64_get(p, 40)) == 15 {
+                rt2 = alloc_temp(s)
+                if !ir_emit(s, 35, rt2, __bit_or(__bit_shl(16, 32), 15), rt) { return -1 }
+            }
+        }
+        let t = alloc_temp(s)
+        if oty == 14 && (op == 6 || op == 7) {
+            mut sop: i64 = 1
+            if op == 7 { sop = 2 }
+            if !ir_emit(s, 34, t, sop, __bit_or(__bit_shl(lt2, 32), rt2)) { return -1 }
+            return t
+        }
+        if ty_is_enum(s, oty) && (op == 6 || op == 7) {
+            let tg1 = alloc_temp(s)
+            let tg2 = alloc_temp(s)
+            if !ir_emit(s, 40, tg1, lt2, 0) { return -1 }
+            if !ir_emit(s, 40, tg2, rt2, 0) { return -1 }
+            if !ir_emit(s, 17, t, __bit_or(__bit_shl(op, 32), 5), __bit_or(__bit_shl(tg1, 32), tg2)) { return -1 }
+            return t
+        }
+        let meta = __bit_or(__bit_shl(op, 32), oty)
+        let ops = __bit_or(__bit_shl(lt2, 32), rt2)
+        if !ir_emit(s, 17, t, meta, ops) { return -1 }
+        return t
+    }
+    if k == 21 || k == 49 {
+        mut astart = i64_get(p, 40)
+        mut argc = i64_get(p, 48)
+        if k == 49 {
+            let am = i64_get(p, 40)
+            astart = __bit_and(am, 4294967295)
+            argc = __bit_shr(am, 32)
+        }
+        let packed = i64_get(p, 56)
+        let fid = __bit_and(packed, 65535)
+        let rty = __bit_and(__bit_shr(packed, 16), 65535)
+        if fid == 49152 {
+            // Built-in str_concat(a, b) -> str
+            let ca = gget(s, 136)
+            let a_t = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+            if a_t < 0 { return -1 }
+            let b_t = lower_expr(s, i64_get(ca, __bit_shl(astart + 1, 3)))
+            if b_t < 0 { return -1 }
+            let rt_tmp = alloc_temp(s)
+            if !ir_emit(s, 34, rt_tmp, 6, __bit_or(__bit_shl(a_t, 32), b_t)) { return -1 }
+            return rt_tmp
+        }
+        let local_args = __mem_alloc(128)
+        mut i: i64 = 0
+        while i < argc {
+            let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+            mut at: i64 = -1
+            if __bit_and(fid, 32768) == 0 {
+                let fp = fn_at(s, fid)
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                let aty = ast_expr_ty(s, aex)
+                if ty_is_slice(s, pty) && ty_is_array(s, aty) {
+                    at = lower_to_pair(s, aex, aty)
+                } else if pty == 16 && aty == 15 {
+                    let raw_t = lower_expr(s, aex)
+                    if raw_t < 0 { return -1 }
+                    at = alloc_temp(s)
+                    if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
+                } else {
+                    at = lower_expr(s, aex)
+                }
+            } else {
+                at = lower_expr(s, aex)
+            }
+            if at < 0 { return -1 }
+            i64_set(local_args, __bit_shl(i, 3), at)
+            i = i + 1
+        }
+        let ir_as = gget(s, 256)
+        if ir_as + argc > 131072 {
+            diag_err(s, "E013", "IR arg buffer exceeded")
+            return -1
+        }
+        i = 0
+        while i < argc {
+            i64_set(gget(s, 248), __bit_shl(ir_as + i, 3), i64_get(local_args, __bit_shl(i, 3)))
+            i = i + 1
+        }
+        gset(s, 256, ir_as + argc)
+        mut rt_tmp: i64 = -1
+        if rty != 1 {
+            rt_tmp = alloc_temp(s)
+            if ty_is_agg(s, rty) {
+                if !ir_emit(s, 7, rt_tmp, rty, 0) { return -1 }
+            }
+        }
+        let meta = __bit_or(__bit_shl(fid, 32), argc)
+        let meta2 = __bit_or(__bit_shl(rty, 32), ir_as)
+        if !ir_emit(s, 26, rt_tmp, meta, meta2) { return -1 }
+        if __bit_and(fid, 32768) == 0 {
+            let fp = fn_at(s, fid)
+            i = 0
+            while i < argc {
+                let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
+                let pty = i64_get(param_at(s, i64_get(fp, 16) + i), 16)
+                lower_zero_moved(s, aex, pty)
+                i = i + 1
+            }
+        }
+        return rt_tmp
+    }
+    return -1
+}
+
+pub fn lower_store_expr(s: i64, lid: i64, ty: i64, ex: i64) -> bool {
+    let p = ast_at(s, ex)
+    let k = i64_get(p, 0)
+    if k == 25 {
+        return lower_fill_array(s, lid, ty, ex)
+    }
+    if k == 5 {
+        let slot = gget(s, 272)
+        gset(s, 272, slot + 1)
+        if !ir_emit(s, 2, slot, i64_get(p, 32), i64_get(p, 24)) { return false }
+        return ir_emit(s, 9, lid, slot, 0)
+    }
+    if k == 6 {
+        mut val = i64_get(p, 32)
+        if i64_get(p, 24) != 0 { val = w64_neg(val) }
+        return ir_emit(s, 8, ty, lid, val)
+    }
+    if k == 24 {
+        let f64b = i64_get(p, 24)
+        if ty == 15 {
+            let t = alloc_temp(s)
+            if !ir_emit(s, 13, t, 16, f64b) { return false }
+            let t32 = alloc_temp(s)
+            if !ir_emit(s, 35, t32, __bit_or(__bit_shl(15, 32), 16), t) { return false }
+            return ir_emit(s, 15, 15, lid, t32)
+        }
+        return ir_emit(s, 8, 16, lid, f64b)
+    }
+    if k == 7 || k == 8 {
+        return ir_emit(s, 8, ty, lid, i64_get(p, 24))
+    }
+    if k == 9 {
+        let sp = sym_at(s, i64_get(p, 40))
+        let sty = i64_get(sp, 16)
+        if ty_is_slice(s, ty) && ty_is_array(s, sty) {
+            let pt = lower_to_pair(s, ex, sty)
+            if pt < 0 { return false }
+            return ir_emit(s, 15, ty, lid, pt)
+        }
+        if ty == 16 && sty == 15 {
+            let raw_t = alloc_temp(s)
+            if !ir_emit(s, 14, raw_t, i64_get(sp, 48), 15) { return false }
+            let cv = alloc_temp(s)
+            if !ir_emit(s, 35, cv, __bit_or(__bit_shl(16, 32), 15), raw_t) { return false }
+            return ir_emit(s, 15, 16, lid, cv)
+        }
+        return ir_emit(s, 10, __bit_or(__bit_shl(ty, 16), sty), lid, i64_get(sp, 48))
+    }
+    let aty = ast_expr_ty(s, ex)
+    if ty_is_slice(s, ty) && ty_is_array(s, aty) {
+        let pt = lower_to_pair(s, ex, aty)
+        if pt < 0 { return false }
+        return ir_emit(s, 15, ty, lid, pt)
+    }
+    let t = lower_expr(s, ex)
+    if t < 0 { return false }
+    if ty == 16 && aty == 15 {
+        let cv = alloc_temp(s)
+        if !ir_emit(s, 35, cv, __bit_or(__bit_shl(16, 32), 15), t) { return false }
+        return ir_emit(s, 15, 16, lid, cv)
+    }
+    return ir_emit(s, 15, ty, lid, t)
+}
+
+pub fn lower_if(s: i64, idx: i64) -> bool {
+    let p = ast_at(s, idx)
+    let ct = lower_expr(s, i64_get(p, 24))
+    if ct < 0 { return false }
+    let en = i64_get(p, 40)
+    if en >= 0 {
+        let le = alloc_label(s)
+        let lend = alloc_label(s)
+        if !ir_emit(s, 22, le, ct, 0) { return false }
+        if !lower_block(s, i64_get(p, 32)) { return false }
+        if !ir_emit(s, 21, lend, 0, 0) { return false }
+        if !ir_emit(s, 20, le, 0, 0) { return false }
+        if i64_get(ast_at(s, en), 0) == 14 {
+            if !lower_if(s, en) { return false }
+        } else if !lower_block(s, en) {
+            return false
+        }
+        return ir_emit(s, 20, lend, 0, 0)
+    }
+    let lend = alloc_label(s)
+    if !ir_emit(s, 22, lend, ct, 0) { return false }
+    if !lower_block(s, i64_get(p, 32)) { return false }
+    return ir_emit(s, 20, lend, 0, 0)
+}
+
+pub fn lower_block(s: i64, blk: i64) -> bool {
+    let bp = ast_at(s, blk)
+    let cnt = i64_get(bp, 24)
+    let st = i64_get(bp, 32)
+    let sl = gget(s, 72)
+    let drop_sp0 = gget(s, 1368)
+    mut i: i64 = 0
+    while i < cnt {
+        let idx = i64_get(sl, __bit_shl(st + i, 3))
+        let p = ast_at(s, idx)
+        let k = i64_get(p, 0)
+        if k == 3 {
+            let sp = sym_at(s, i64_get(p, 40))
+            let lid = i64_get(sp, 48)
+            let ty = i64_get(sp, 16)
+            if !ir_emit(s, 7, lid, ty, 0) { return false }
+            if !lower_store_expr(s, lid, ty, i64_get(p, 56)) { return false }
+            lower_zero_moved(s, i64_get(p, 56), ty)
+            push_drop_local(s, lid, ty)
+        } else if k == 31 {
+            let lhs = i64_get(p, 24)
+            let fty = i64_get(p, 56)
+            let ptr_t = lower_lval_addr(s, lhs)
+            if ptr_t < 0 { return false }
+            let rhs = i64_get(p, 32)
+            let vt = lower_expr(s, rhs)
+            if vt < 0 { return false }
+            mut vt2 = vt
+            if fty == 16 && ast_expr_ty(s, rhs) == 15 {
+                vt2 = alloc_temp(s)
+                if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return false }
+            }
+            if !ir_emit(s, 39, fty, __bit_shl(ptr_t, 32), vt2) { return false }
+            lower_zero_moved(s, rhs, fty)
+        } else if k == 34 {
+            lower_match(s, idx, false)
+            if gget(s, 464) != 0 { return false }
+        } else if k == 27 {
+            let sp = sym_at(s, i64_get(p, 56))
+            let lid = i64_get(sp, 48)
+            let raw_vty = i64_get(sp, 16)
+            mut vty = raw_vty
+            if ty_is_ref(s, vty) { vty = ty_elem(s, vty) }
+            let ety = ty_elem(s, vty)
+            let stride = ty_elem_stride(s, ety)
+            mut pair_t: i64 = -1
+            if ty_is_ref(s, raw_vty) {
+                let pt = alloc_temp(s)
+                if !ir_emit(s, 14, pt, lid, raw_vty) { return false }
+                if ty_is_array(s, vty) {
+                    let lt = alloc_temp(s)
+                    if !ir_emit(s, 13, lt, 11, ty_arr_len(s, vty)) { return false }
+                    pair_t = alloc_temp(s)
+                    if !ir_emit(s, 29, pair_t, pt, lt) { return false }
+                } else {
+                    pair_t = alloc_temp(s)
+                    if !ir_emit(s, 7, pair_t, vty, 0) { return false }
+                    if !ir_emit(s, 38, pair_t, vty, __bit_shl(pt, 32)) { return false }
+                }
+            } else if ty_is_vec(s, vty) {
+                let pt = alloc_temp(s)
+                if !ir_emit(s, 28, pt, lid, vty) { return false }
+                let sl_ty = ty_intern(s, 2, ety, 0)
+                pair_t = alloc_temp(s)
+                if !ir_emit(s, 7, pair_t, sl_ty, 0) { return false }
+                if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(pt, 32)) { return false }
+            } else if ty_is_array(s, vty) {
+                let pt = alloc_temp(s)
+                if !ir_emit(s, 28, pt, lid, vty) { return false }
+                let lt = alloc_temp(s)
+                if !ir_emit(s, 13, lt, 11, ty_arr_len(s, vty)) { return false }
+                pair_t = alloc_temp(s)
+                if !ir_emit(s, 29, pair_t, pt, lt) { return false }
+            } else {
+                pair_t = alloc_temp(s)
+                if !ir_emit(s, 14, pair_t, lid, vty) { return false }
+            }
+            let it = lower_expr(s, i64_get(p, 40))
+            if it < 0 { return false }
+            let vt = lower_expr(s, i64_get(p, 48))
+            if vt < 0 { return false }
+            mut vt2 = vt
+            if ety == 16 && ast_expr_ty(s, i64_get(p, 48)) == 15 {
+                vt2 = alloc_temp(s)
+                if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return false }
+            }
+            if !ir_emit(s, 31, __bit_or(__bit_shl(ety, 32), stride), __bit_or(__bit_shl(pair_t, 32), it), vt2) { return false }
+        } else if k == 4 {
+            let sp = sym_at(s, i64_get(p, 40))
+            let lid = i64_get(sp, 48)
+            let sty = i64_get(sp, 16)
+            let rhs = i64_get(p, 48)
+            if ty_needs_drop(s, sty) {
+                let tmp = lower_expr(s, rhs)
+                if tmp < 0 { return false }
+                lower_zero_moved(s, rhs, sty)
+                emit_drop_owned(s, lid, sty, 0)
+                if !ir_emit(s, 15, sty, lid, tmp) { return false }
+            } else {
+                if !lower_store_expr(s, lid, sty, rhs) { return false }
+            }
+        } else if k == 2 {
+            let ty = i64_get(p, 48)
+            let aex = i64_get(p, 40)
+            let ap = ast_at(s, aex)
+            let ak = i64_get(ap, 0)
+            if ty_is_float(ty) {
+                let t = lower_expr(s, aex)
+                if t < 0 { return false }
+                if !ir_emit(s, 36, ty, t, 0) { return false }
+            } else if ak == 5 {
+                let slot = gget(s, 272)
+                gset(s, 272, slot + 1)
+                if !ir_emit(s, 2, slot, i64_get(ap, 32), i64_get(ap, 24)) { return false }
+                if !ir_emit(s, 3, 0, slot, 0) { return false }
+            } else if ak == 6 {
+                mut val = i64_get(ap, 32)
+                if i64_get(ap, 24) != 0 { val = w64_neg(val) }
+                if !ir_emit(s, 12, ty, val, 0) { return false }
+            } else if ak == 7 || ak == 8 {
+                if !ir_emit(s, 12, ty, i64_get(ap, 24), 0) { return false }
+            } else if ak == 9 {
+                let sp = sym_at(s, i64_get(ap, 40))
+                if !ir_emit(s, 11, ty, i64_get(sp, 48), 0) { return false }
+            } else {
+                let t = lower_expr(s, aex)
+                if t < 0 { return false }
+                if !ir_emit(s, 16, ty, t, 0) { return false }
+            }
+        } else if k == 23 {
+            lower_expr(s, i64_get(p, 24))
+            if gget(s, 464) != 0 { return false }
+        } else if k == 41 {
+            let mt = lower_expr(s, i64_get(p, 24))
+            if mt < 0 { return false }
+            if !ir_emit(s, 47, 0, mt, 0) { return false }
+        } else if k == 43 {
+            let ct = lower_expr(s, i64_get(p, 24))
+            if ct < 0 { return false }
+            let lok = alloc_label(s)
+            if !ir_emit(s, 23, lok, ct, 0) { return false }
+            let mex = i64_get(p, 32)
+            mut mt: i64 = -1
+            if mex >= 0 {
+                mt = lower_expr(s, mex)
+                if mt < 0 { return false }
+            } else {
+                // Default assertion failure message
+                let sraw = gget(s, 40)
+                let slen_r = gget(s, 48)
+                let dmsg = "assertion failed"
+                __mem_copy(sraw + slen_r, __str_ptr(dmsg), 16)
+                gset(s, 48, slen_r + 16)
+                let slot = gget(s, 272)
+                gset(s, 272, slot + 1)
+                if !ir_emit(s, 2, slot, slen_r, 16) { return false }
+                mt = alloc_temp(s)
+                if !ir_emit(s, 9, mt, slot, 0) { return false }
+            }
+            if !ir_emit(s, 47, 0, mt, 0) { return false }
+            if !ir_emit(s, 20, lok, 0, 0) { return false }
+        } else if k == 22 {
+            let ex = i64_get(p, 24)
+            if ex < 0 {
+                emit_drops_down_to(s, 0)
+                if !ir_emit(s, 4, 0, 0, 0) { return false }
+            } else {
+                let t = lower_expr(s, ex)
+                if t < 0 { return false }
+                let rty = gget(s, 480)
+                mut rt_val = t
+                if ty_is_agg(s, rty) && ty_needs_drop(s, rty) {
+                    rt_val = alloc_temp(s)
+                    if !ir_emit(s, 7, rt_val, rty, 0) { return false }
+                    if !ir_emit(s, 15, rty, rt_val, t) { return false }
+                }
+                lower_zero_moved(s, ex, rty)
+                emit_drops_down_to(s, 0)
+                if ty_is_agg(s, rty) {
+                    if !ir_emit(s, 42, rty, gget(s, 1080), rt_val) { return false }
+                } else {
+                    if !ir_emit(s, 27, rty, rt_val, 0) { return false }
+                }
+            }
+        } else if k == 14 {
+            if !lower_if(s, idx) { return false }
+        } else if k == 15 {
+            let lc = alloc_label(s)
+            let le = alloc_label(s)
+            if !ir_emit(s, 20, lc, 0, 0) { return false }
+            let ct = lower_expr(s, i64_get(p, 24))
+            if ct < 0 { return false }
+            if !ir_emit(s, 22, le, ct, 0) { return false }
+            let ld = gget(s, 208)
+            i64_set(gget(s, 216), __bit_shl(ld, 3), le)
+            i64_set(gget(s, 224), __bit_shl(ld, 3), lc)
+            i64_set(gget(s, 1376), __bit_shl(ld, 3), gget(s, 1368))
+            gset(s, 208, ld + 1)
+            let ok = lower_block(s, i64_get(p, 32))
+            gset(s, 208, ld)
+            if !ok { return false }
+            if !ir_emit(s, 21, lc, 0, 0) { return false }
+            if !ir_emit(s, 20, le, 0, 0) { return false }
+        } else if k == 16 {
+            let lt = alloc_label(s)
+            let le = alloc_label(s)
+            if !ir_emit(s, 20, lt, 0, 0) { return false }
+            let ld = gget(s, 208)
+            i64_set(gget(s, 216), __bit_shl(ld, 3), le)
+            i64_set(gget(s, 224), __bit_shl(ld, 3), lt)
+            i64_set(gget(s, 1376), __bit_shl(ld, 3), gget(s, 1368))
+            gset(s, 208, ld + 1)
+            let ok = lower_block(s, i64_get(p, 32))
+            gset(s, 208, ld)
+            if !ok { return false }
+            if !ir_emit(s, 21, lt, 0, 0) { return false }
+            if !ir_emit(s, 20, le, 0, 0) { return false }
+        } else if k == 17 {
+            let mp = ast_at(s, i64_get(p, 48))
+            let lid = i64_get(sym_at(s, i64_get(mp, 48)), 48)
+            let ety = i64_get(mp, 56)
+            let incl = i64_get(mp, 24)
+            if incl == 2 {
+                // for x in array_or_slice
+                let cty = i64_get(mp, 40)
+                let stride = ty_elem_stride(s, ety)
+                let pair_t = lower_to_pair(s, i64_get(mp, 32), cty)
+                if pair_t < 0 { return false }
+                let len_t = alloc_temp(s)
+                if !ir_emit(s, 32, len_t, pair_t, 0) { return false }
+                let idx_loc = alloc_temp(s)
+                if !ir_emit(s, 7, idx_loc, 11, 0) { return false }
+                if !ir_emit(s, 8, 11, idx_loc, 0) { return false }
+                if !ir_emit(s, 7, lid, ety, 0) { return false }
+                let lcond = alloc_label(s)
+                let lcont = alloc_label(s)
+                let lend = alloc_label(s)
+                if !ir_emit(s, 20, lcond, 0, 0) { return false }
+                let ic = alloc_temp(s)
+                if !ir_emit(s, 14, ic, idx_loc, 11) { return false }
+                let cmp_t = alloc_temp(s)
+                if !ir_emit(s, 17, cmp_t, __bit_or(__bit_shl(8, 32), 11), __bit_or(__bit_shl(ic, 32), len_t)) { return false }
+                if !ir_emit(s, 22, lend, cmp_t, 0) { return false }
+                let elem_t = alloc_temp(s)
+                if !ir_emit(s, 30, elem_t, __bit_or(__bit_shl(ety, 32), stride), __bit_or(__bit_shl(pair_t, 32), ic)) { return false }
+                if !ir_emit(s, 15, ety, lid, elem_t) { return false }
+                let ld = gget(s, 208)
+                i64_set(gget(s, 216), __bit_shl(ld, 3), lend)
+                i64_set(gget(s, 224), __bit_shl(ld, 3), lcont)
+                gset(s, 208, ld + 1)
+                let ok = lower_block(s, i64_get(p, 40))
+                gset(s, 208, ld)
+                if !ok { return false }
+                if !ir_emit(s, 20, lcont, 0, 0) { return false }
+                let ic2 = alloc_temp(s)
+                if !ir_emit(s, 14, ic2, idx_loc, 11) { return false }
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 11, 1) { return false }
+                let nx_t = alloc_temp(s)
+                if !ir_emit(s, 17, nx_t, __bit_or(__bit_shl(1, 32), 11), __bit_or(__bit_shl(ic2, 32), one_t)) { return false }
+                if !ir_emit(s, 15, 11, idx_loc, nx_t) { return false }
+                if !ir_emit(s, 21, lcond, 0, 0) { return false }
+                if !ir_emit(s, 20, lend, 0, 0) { return false }
+            } else {
+            if !ir_emit(s, 7, lid, ety, 0) { return false }
+            if !lower_store_expr(s, lid, ety, i64_get(mp, 32)) { return false }
+            let end_t = lower_expr(s, i64_get(mp, 40))
+            if end_t < 0 { return false }
+            let lcond = alloc_label(s)
+            let lcont = alloc_label(s)
+            let lend = alloc_label(s)
+            if !ir_emit(s, 20, lcond, 0, 0) { return false }
+            let tc = alloc_temp(s)
+            if !ir_emit(s, 14, tc, lid, ety) { return false }
+            let tcmp = alloc_temp(s)
+            mut cop: i64 = 8
+            if incl != 0 { cop = 9 }
+            if !ir_emit(s, 17, tcmp, __bit_or(__bit_shl(cop, 32), ety), __bit_or(__bit_shl(tc, 32), end_t)) { return false }
+            if !ir_emit(s, 22, lend, tcmp, 0) { return false }
+            let ld = gget(s, 208)
+            i64_set(gget(s, 216), __bit_shl(ld, 3), lend)
+            i64_set(gget(s, 224), __bit_shl(ld, 3), lcont)
+            i64_set(gget(s, 1376), __bit_shl(ld, 3), gget(s, 1368))
+            gset(s, 208, ld + 1)
+            let ok = lower_block(s, i64_get(p, 40))
+            gset(s, 208, ld)
+            if !ok { return false }
+            if !ir_emit(s, 20, lcont, 0, 0) { return false }
+            let tc2 = alloc_temp(s)
+            if !ir_emit(s, 14, tc2, lid, ety) { return false }
+            if incl != 0 {
+                let teq = alloc_temp(s)
+                if !ir_emit(s, 17, teq, __bit_or(__bit_shl(6, 32), ety), __bit_or(__bit_shl(tc2, 32), end_t)) { return false }
+                if !ir_emit(s, 23, lend, teq, 0) { return false }
+            }
+            let t1 = alloc_temp(s)
+            if !ir_emit(s, 13, t1, ety, 1) { return false }
+            let tn = alloc_temp(s)
+            if !ir_emit(s, 17, tn, __bit_or(__bit_shl(1, 32), ety), __bit_or(__bit_shl(tc2, 32), t1)) { return false }
+            if !ir_emit(s, 15, ety, lid, tn) { return false }
+            if !ir_emit(s, 21, lcond, 0, 0) { return false }
+            if !ir_emit(s, 20, lend, 0, 0) { return false }
+            }
+        } else if k == 19 {
+            let ld = gget(s, 208) - 1
+            emit_drops_down_to(s, i64_get(gget(s, 1376), __bit_shl(ld, 3)))
+            if !ir_emit(s, 21, i64_get(gget(s, 216), __bit_shl(ld, 3)), 0, 0) { return false }
+        } else if k == 20 {
+            let ld = gget(s, 208) - 1
+            emit_drops_down_to(s, i64_get(gget(s, 1376), __bit_shl(ld, 3)))
+            if !ir_emit(s, 21, i64_get(gget(s, 224), __bit_shl(ld, 3)), 0, 0) { return false }
+        } else if k == 13 {
+            if !lower_block(s, idx) { return false }
+        }
+        i = i + 1
+    }
+    emit_drops_down_to(s, drop_sp0)
+    gset(s, 1368, drop_sp0)
+    return true
+}
+
+pub fn ir_lower(s: i64) -> bool {
+    gset(s, 240, 0)
+    gset(s, 272, 0)
+    gset(s, 256, 0)
+    gset(s, 360, 0)
+    let fcnt = gget(s, 112)
+    mut i: i64 = 0
+    while i < fcnt {
+        let fp = fn_at(s, i)
+        gset(s, 472, i)
+        gset(s, 480, i64_get(fp, 32))
+        gset(s, 520, i64_get(fp, 72))
+        gset(s, 528, 0)
+        gset(s, 208, 0)
+        gset(s, 1368, 0)
+        if !ir_emit(s, 1, i, i64_get(fp, 24), i64_get(fp, 32)) { return false }
+        if ty_is_agg(s, i64_get(fp, 32)) {
+            let sr = alloc_temp(s)
+            if !ir_emit(s, 7, sr, 11, 0) { return false }
+            if !ir_emit(s, 41, sr, 0, 0) { return false }
+            gset(s, 1080, sr)
+        } else {
+            gset(s, 1080, -1)
+        }
+        let ps = i64_get(fp, 16)
+        let pc = i64_get(fp, 24)
+        mut p: i64 = 0
+        while p < pc {
+            let pp = param_at(s, ps + p)
+            let lid = i64_get(sym_at(s, i64_get(pp, 40)), 48)
+            let pty = i64_get(pp, 16)
+            if !ir_emit(s, 25, lid, p, pty) { return false }
+            push_drop_local(s, lid, pty)
+            p = p + 1
+        }
+        if !lower_block(s, i64_get(fp, 48)) { return false }
+        if i64_get(fp, 32) == 1 {
+            emit_drops_down_to(s, 0)
+            if !ir_emit(s, 4, 0, 0, 0) { return false }
+        }
+        if !ir_emit(s, 5, i, 0, 0) { return false }
+        i64_set(fp, 80, gget(s, 528))
+        i = i + 1
+    }
+    return true
+}
+
+pub fn emit_ir(s: i64) {
+    put_str(0, "=== A-IR (post-opt) ===\n")
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 1 {
+            let fp = fn_at(s, i64_get(p, 8))
+            put_str(0, "  FN_BEGIN ")
+            put_bytes(0, gget(s, 0) + i64_get(fp, 0), i64_get(fp, 8))
+            put_nl(0)
+        } else if op == 26 {
+            put_str(0, "  CALL ")
+            if i64_get(p, 8) >= 0 {
+                put_str(0, "t")
+                put_u64(s, 0, i64_get(p, 8))
+                put_str(0, " = ")
+            }
+            let tag = __bit_shr(i64_get(p, 16), 32)
+            if __bit_and(tag, 32768) != 0 {
+                put_str(0, "__intr#")
+                put_u64(s, 0, __bit_and(tag, 32767))
+            } else {
+                let fp = fn_at(s, tag)
+                put_bytes(0, gget(s, 0) + i64_get(fp, 0), i64_get(fp, 8))
+            }
+            put_str(0, "(argc=")
+            put_u64(s, 0, __bit_and(i64_get(p, 16), 65535))
+            put_str(0, ")\n")
+        } else if op == 27 {
+            put_str(0, "  RET_VAL t")
+            put_u64(s, 0, i64_get(p, 16))
+            put_str(0, ": ")
+            put_str(0, ty_name(i64_get(p, 8)))
+            put_nl(0)
+        } else if op == 6 {
+            put_str(0, "  NOP (deduped)\n")
+        } else if op == 5 {
+            put_str(0, "  FN_END\n")
+        } else {
+            put_str(0, "  OP#")
+            put_u64(s, 0, op)
+            put_nl(0)
+        }
+        i = i + 1
+    }
+    put_str(0, "  [pool unique=")
+    put_u64(s, 0, gget(s, 304))
+    put_str(0, " deduped=")
+    put_u64(s, 0, gget(s, 312))
+    put_str(0, " folded=")
+    put_u64(s, 0, gget(s, 320))
+    put_str(0, "]\n")
+}
