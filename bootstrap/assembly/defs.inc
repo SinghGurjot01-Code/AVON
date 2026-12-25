@@ -19,17 +19,17 @@ PAGE_READWRITE          equ 0x04
 
 ; Dynamic VirtualAlloc arena capacities
 SRC_BUF_CAP             equ 1048576
-TOK_CAP                 equ 131072
+TOK_CAP                 equ 262144
 TOK_SIZE                equ 32
-TOK_BUF_CAP             equ 4194304
+TOK_BUF_CAP             equ 8388608
 
 STR_RAW_CAP             equ 1048576
-AST_CAP                 equ 65536
+AST_CAP                 equ 131072
 AST_SIZE                equ 32
-AST_BUF_CAP             equ 2097152
+AST_BUF_CAP             equ 4194304
 
-STMT_LIST_CAP           equ 65536
-STMT_LIST_BUF_CAP       equ 262144      ; 65536 * 4 bytes
+STMT_LIST_CAP           equ 131072
+STMT_LIST_BUF_CAP       equ 524288      ; 131072 * 4 bytes
 
 SYM_CAP                 equ 16384
 SYM_SIZE                equ 48
@@ -38,18 +38,18 @@ SYM_BUF_CAP             equ 786432
 SCOPE_MAX_ACTIVE        equ 16384
 SCOPE_BUF_CAP           equ 65536       ; 16384 * 4 bytes (active sym_ids)
 
-IR_CAP                  equ 262144
+IR_CAP                  equ 524288
 IR_SIZE                 equ 32
-IR_BUF_CAP              equ 8388608
+IR_BUF_CAP              equ 16777216
 
 POOL_BUF_CAP            equ 1048576
 POOL_META_CAP           equ 16384
 POOL_META_SIZE          equ 32
 POOL_META_BUF_CAP       equ 524288
 
-FIXUP_CAP               equ 131072
+FIXUP_CAP               equ 262144
 FIXUP_SIZE              equ 16
-FIXUP_BUF_CAP           equ 2097152
+FIXUP_BUF_CAP           equ 4194304
 
 LABEL_CAP               equ 65536
 LABEL_BUF_CAP           equ 262144
@@ -70,11 +70,11 @@ PARAM_CAP               equ 8192
 PARAM_SIZE              equ 24
 PARAM_BUF_CAP           equ 196608
 
-CALL_ARG_CAP            equ 65536
-CALL_ARG_BUF_CAP        equ 262144
+CALL_ARG_CAP            equ 131072
+CALL_ARG_BUF_CAP        equ 524288
 
-IR_ARG_CAP              equ 65536
-IR_ARG_BUF_CAP          equ 262144
+IR_ARG_CAP              equ 131072
+IR_ARG_BUF_CAP          equ 524288
 
 LOOP_STACK_CAP          equ 256
 PATH_BUF_CAP            equ 512
@@ -267,8 +267,15 @@ FIX_IAT_CREATEPROC      equ 24
 FIX_IAT_WAITOBJ         equ 25
 FIX_IAT_GETEXITCODE     equ 26
 FIX_IAT_GETFILESIZE     equ 27
+FIX_IAT_VIRTUALFREE     equ 36
+FIX_IAT_CREATEDIR       equ 43
+FIX_IAT_REMOVEDIR       equ 44
+FIX_IAT_GETFILEATTRS    equ 45
+FIX_IAT_FINDFIRST       equ 46
+FIX_IAT_FINDNEXT        equ 47
+FIX_IAT_FINDCLOSE       equ 48
 
-INTR_COUNT              equ 22
+INTR_COUNT              equ 27
 INTR_MEM_ALLOC          equ 1
 INTR_MEM_LOAD_U8        equ 2
 INTR_MEM_STORE_U8       equ 3
@@ -291,10 +298,16 @@ INTR_FILE_DELETE        equ 19
 INTR_PRINT_BUF          equ 20
 INTR_RUN_EXE            equ 21
 INTR_EXIT               equ 22
+INTR_DIR_CREATE         equ 23
+INTR_DIR_REMOVE         equ 24
+INTR_FILE_ATTRS         equ 25
+INTR_DIR_LIST           equ 26
+INTR_FILE_SIZE          equ 27
 
-; Extended .idata layout (13 kernel32.dll imports when rt_need_sys != 0)
-EMIT_IDATA_SYS_IAT_OFF  equ 0x98
-EMIT_IDATA_SYS_IAT_SIZE equ 112
+; Extended .idata layout (20 kernel32.dll imports when rt_need_sys != 0)
+EMIT_IDATA_SYS_IAT_OFF  equ 0xD0
+EMIT_IDATA_SYS_IAT_SIZE equ 168
+EMIT_IDATA_SYS_RAW_SIZE equ 0x400
 EMIT_BSS_SYS_SIZE       equ 0x1100
 BSS_ARG_BASE_OFF        equ 0x08
 

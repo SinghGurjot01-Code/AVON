@@ -1,0 +1,145 @@
+// AVON Standard Library — std.fs (v0.2.0)
+// Native Windows x86-64 filesystem operations returning explicit Result<T, str>.
+
+pub struct FileMetadata {
+    size: i64,
+    is_dir: bool,
+    is_file: bool,
+    readonly: bool,
+}
+
+pub fn exists(path: str) -> bool {
+    return __file_attrs(__str_ptr(path), __str_len(path)) >= 0
+}
+
+pub fn is_dir(path: str) -> bool {
+    let a = __file_attrs(__str_ptr(path), __str_len(path))
+    if a < 0 { return false }
+    return (a & 16) != 0
+}
+
+pub fn is_file(path: str) -> bool {
+    let a = __file_attrs(__str_ptr(path), __str_len(path))
+    if a < 0 { return false }
+    return (a & 16) == 0
+}
+
+pub fn file_size(path: str) -> Result<i64, str> {
+    let sz = __file_size(__str_ptr(path), __str_len(path))
+    if sz < 0 {
+        return Error("failed to get file size")
+    }
+    return Ok(sz)
+}
+
+pub fn metadata(path: str) -> Result<FileMetadata, str> {
+    let a = __file_attrs(__str_ptr(path), __str_len(path))
+    if a < 0 {
+        return Error("path not found")
+    }
+    let dir_flag = (a & 16) != 0
+    let ro_flag = (a & 1) != 0
+    mut sz: i64 = 0
+    if !dir_flag {
+        let fsz = __file_size(__str_ptr(path), __str_len(path))
+        if fsz >= 0 { sz = fsz }
+    }
+    return Ok(FileMetadata {
+        size: sz,
+        is_dir: dir_flag,
+        is_file: !dir_flag,
+        readonly: ro_flag,
+    })
+}
+
+pub fn read_file(path: str) -> Result<str, str> {
+    let sz = __file_size(__str_ptr(path), __str_len(path))
+    if sz < 0 {
+        return Error("failed to open file for reading")
+    }
+    if sz == 0 {
+        return Ok("")
+    }
+    let buf = __mem_alloc(sz + 1)
+    if buf == 0 {
+        return Error("out of memory while reading file")
+    }
+    let n = __file_read(__str_ptr(path), __str_len(path), buf, sz)
+    if n < 0 {
+        return Error("failed to read file")
+    }
+    return Ok(__str_from_parts(buf, n))
+}
+
+pub fn write_file(path: str, content: str) -> Result<bool, str> {
+    let rc = __file_write(__str_ptr(path), __str_len(path), __str_ptr(content), __str_len(content))
+    if rc < 0 {
+        return Error("failed to write file")
+    }
+    return Ok(true)
+}
+
+pub fn append_file(path: str, content: str) -> Result<bool, str> {
+    if !exists(path) {
+        return write_file(path, content)
+    }
+    let prev = read_file(path)?
+    let combined = str_concat(prev, content)
+    return write_file(path, combined)
+}
+
+pub fn remove_file(path: str) -> Result<bool, str> {
+    let rc = __file_delete(__str_ptr(path), __str_len(path))
+    if rc < 0 {
+        return Error("failed to remove file")
+    }
+    return Ok(true)
+}
+
+pub fn create_dir(path: str) -> Result<bool, str> {
+    let rc = __dir_create(__str_ptr(path), __str_len(path))
+    if rc < 0 {
+        return Error("failed to create directory")
+    }
+    return Ok(true)
+}
+
+pub fn remove_dir(path: str) -> Result<bool, str> {
+    let rc = __dir_remove(__str_ptr(path), __str_len(path))
+    if rc < 0 {
+        return Error("failed to remove directory")
+    }
+    return Ok(true)
+}
+
+pub fn list_dir(path: str) -> Result<Vec<str>, str> {
+    let n_path = path.len() as i64
+    mut pat = str_concat(path, "\\*")
+    if n_path > 0 {
+        let last = path.byte_at(n_path - 1)
+        if last == 92 || last == 47 {
+            pat = str_concat(path, "*")
+        }
+    }
+    let buf = __mem_alloc(65536)
+    if buf == 0 {
+        return Error("out of memory while listing directory")
+    }
+    let total = __dir_list(__str_ptr(pat), __str_len(pat), buf, 65536)
+    if total < 0 {
+        return Error("failed to list directory")
+    }
+    mut out: Vec<str> = Vec::new()
+    mut start: i64 = 0
+    mut i: i64 = 0
+    while i < total {
+        if __mem_load_u8(buf, i) == 10 {
+            if i > start {
+                out.push(__str_from_parts(buf + start, i - start))
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return Ok(out)
+}

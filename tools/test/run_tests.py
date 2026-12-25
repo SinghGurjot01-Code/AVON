@@ -164,7 +164,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V010 = "avon 0.1.0" in _ver_out
+    IS_V020 = "avon 0.2.0" in _ver_out
+    IS_V010 = IS_V020 or ("avon 0.1.0" in _ver_out)
     IS_V009 = IS_V010 or ("avon 0.0.9" in _ver_out)
     IS_V008 = IS_V009 or ("avon 0.0.8" in _ver_out)
     IS_V007 = IS_V008 or ("avon 0.0.7" in _ver_out)
@@ -172,7 +173,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if "avon 0.1.0" in _ver_out:
+        if IS_V020:
+            exp_ver = "avon 0.2.0"
+        elif "avon 0.1.0" in _ver_out:
             exp_ver = "avon 0.1.0"
         elif "avon 0.0.9" in _ver_out:
             exp_ver = "avon 0.0.9"
@@ -1070,7 +1073,7 @@ fn inner_x(x: i32) -> i32 {
         assert res.stdout == expected, f"got {res.stdout!r} want {expected!r}"
         pe = parse_pe32plus(out_exe)
         assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
-        exp_imps = 14 if IS_V008 else 13
+        exp_imps = 20
         assert len(pe["imports"][0][1]) == exp_imps, f"got {len(pe['imports'][0][1])} imports"
         return f"22/22 intrinsics, {exp_imps} kernel32 imports, exit=42"
 
@@ -1090,7 +1093,7 @@ fn inner_x(x: i32) -> i32 {
             assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
             pe = parse_pe32plus(out_exe)
             assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
-            exp_imps = 14 if IS_V008 else 13
+            exp_imps = 20
             assert len(pe["imports"][0][1]) == exp_imps  # str_concat pulls in VirtualAlloc
             return f"22 lines ok, {pe['size']}B PE32+, {exp_imps} imports (str_concat)"
 
@@ -1817,6 +1820,352 @@ fn main() {
 
         test("v010/cli_test_and_clean", t_v010_cli_test_and_clean)
         test("v010/full_language_integration", t_v010_full_language_integration)
+
+        # 22. v0.2.0 Phase 2: Borrowing, References & Lifetimes
+        def t_v020_borrowing_positive():
+            src = os.path.join(OUT_DIR, "v020_borrow_pos.av")
+            code = """struct Counter {
+    val: i32,
+    tag: str,
+}
+
+fn read_ref(r: &i32) -> i32 {
+    return *r + 1
+}
+
+fn inc_ref(r: &mut i32, by: i32) {
+    *r = *r + by
+}
+
+fn bump_counter(c: &mut Counter, by: i32) {
+    c.val = c.val + by
+}
+
+fn inspect_counter(c: &Counter) -> i32 {
+    return c.val + (c.tag.len() as i32)
+}
+
+fn passthrough_ref(r: &i32) -> &i32 {
+    return r
+}
+
+fn sum_arr_ref(a: &[i32; 3]) -> i32 {
+    return a[0] + a[1] + a[2]
+}
+
+fn set_arr_ref(a: &mut [i32; 3], idx: i64, v: i32) {
+    a[idx] = v
+}
+
+fn main() {
+    mut x: i32 = 10
+    {
+        let r1: &i32 = &x
+        let r2: &i32 = &x
+        print(*r1 + *r2)
+    }
+    // Scope-exit released r1 & r2, so mutating and &mut borrow work!
+    inc_ref(&mut x, 5)
+    print(x)
+    // Implicit &mut T -> &T reborrow coercion
+    let rm: &mut i32 = &mut x
+    print(read_ref(rm))
+    // Passthrough reference parameter
+    mut y: i32 = 42
+    let py = passthrough_ref(&y)
+    print(*py)
+    // Struct auto-deref & mutation
+    mut c = Counter { val: 100, tag: "AVON" }
+    bump_counter(&mut c, 23)
+    print(inspect_counter(&c))
+    // Array ref read & write
+    mut arr = [1, 2, 3]
+    set_arr_ref(&mut arr, 1, 20)
+    print(sum_arr_ref(&arr))
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v020_borrow_pos")
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "20\n15\n16\n42\n127\n24\n", repr(e.stdout)
+            return "&T/&mut T, *r, *r=v, auto-deref, coercion, scope release, param ref return ok"
+
+        test("v020/borrowing_and_lifetimes", t_v020_borrowing_positive)
+
+        v020_borrow_neg = [
+            ("borrow_immut_as_mut_E090", "fn main() {\n    let x = 10\n    let r = &mut x\n    print(*r)\n}\n", "E090", "immutable"),
+            ("borrow_conflict_imm_mut_E091", "fn main() {\n    mut x = 10\n    let r1 = &x\n    let r2 = &mut x\n    print(*r1)\n}\n", "E091", "immutably borrowed"),
+            ("borrow_conflict_mut_imm_E091", "fn main() {\n    mut x = 10\n    let r1 = &mut x\n    let r2 = &x\n    print(*r2)\n}\n", "E091", "mutably borrowed"),
+            ("borrow_call_aliasing_E091", "fn f(a: &mut i32, b: &i32) { *a = *b }\nfn main() {\n    mut x = 10\n    f(&mut x, &x)\n}\n", "E091", "mutably borrowed"),
+            ("mutate_while_borrowed_E092", "fn main() {\n    mut x = 10\n    let r = &x\n    x = 20\n    print(*r)\n}\n", "E092", "borrowed"),
+            ("move_while_borrowed_E092", "fn main() {\n    let b = Box::new(7)\n    let r = &b\n    let b2 = b\n    print(b2.get())\n}\n", "E092", "borrowed"),
+            ("dangling_return_local_E093", "fn bad() -> &i32 {\n    let x = 5\n    return &x\n}\nfn main() { print(*bad()) }\n", "E093", "dangle"),
+            ("dangling_outer_assign_E093", "fn main() {\n    let a = 1\n    mut r: &i32 = &a\n    {\n        let inner = 2\n        r = &inner\n    }\n    print(*r)\n}\n", "E093", "live long enough"),
+            ("write_through_imm_ref_E094", "fn main() {\n    let x = 5\n    let r = &x\n    *r = 6\n}\n", "E094", "immutable reference"),
+            ("borrow_rvalue_E094", "fn main() {\n    let r = &(1 + 2)\n    print(*r)\n}\n", "E094", "rvalue"),
+            ("move_out_of_deref_E095", "fn main() {\n    let b = Box::new(9)\n    let r = &b\n    let b2 = *r\n    print(b2.get())\n}\n", "E095", "borrowed reference"),
+        ]
+        for n, src, code, sub in v020_borrow_neg:
+            test(f"v020/err_{n}", make_inline_neg(n, src, code, sub))
+
+        # 23. v0.2.0 Phase 3: Box<T> RAII/OOM/as_ref/into_inner & Owned Vec<T> / Vector<T>
+        def t_v020_box_raii_and_methods():
+            src = os.path.join(OUT_DIR, "v020_box_raii.av")
+            code = """fn consume_box(b: Box<i32>) -> i32 {
+    return b.into_inner() * 2
+}
+
+fn main() {
+    // Box::try_new -> Result<Box<T>, str>
+    mut b1 = Box::try_new(21).unwrap()
+    {
+        let rb: &i32 = b1.as_ref()
+        print(*rb)
+    }
+    // Scope-limited mutable borrow via as_mut()
+    {
+        let rbm: &mut i32 = b1.as_mut()
+        *rbm = 30
+    }
+    print(b1.get())
+    print(consume_box(b1))
+
+    // Deterministic RAII scope-exit drop across loop iterations (no manual .free())
+    mut sum: i32 = 0
+    for i in 0..20 {
+        let tmp = Box::new(i)
+        sum = sum + tmp.get()
+    }
+    print(sum)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v020_box_raii")
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "21\n30\n60\n190\n", repr(e.stdout)
+            return "Box::try_new, as_ref/as_mut, into_inner, RAII auto-drop in loop ok"
+
+        def t_v020_vec_full():
+            src = os.path.join(OUT_DIR, "v020_vec.av")
+            code = """struct Pair {
+    k: i32,
+    v: str,
+}
+
+struct Bag {
+    items: Vec<i32>,
+    tag: Box<i32>,
+}
+
+fn push_via_ref(v: &mut Vec<i32>, x: i32) {
+    v.push(x)
+}
+
+fn sum_vec_ref(v: &Vec<i32>) -> i32 {
+    mut s: i32 = 0
+    for x in v {
+        s = s + x
+    }
+    return s
+}
+
+fn main() {
+    mut v: Vector<i32> = Vector::with_capacity(2)
+    assert(v.is_empty())
+    assert(v.capacity() == 2)
+    mut i: i32 = 1
+    while i <= 10 {
+        push_via_ref(&mut v, i * 10)
+        i = i + 1
+    }
+    assert(v.len() == 10)
+    assert(v.capacity() >= 10)
+    print(sum_vec_ref(&v))
+    v[0] = 5
+    v.set(1, 15)
+    print(v[0] + v[1])
+    let p_last = v.pop()
+    print(p_last.unwrap())
+    print(v.get(99).is_none())
+    let sl = v.as_slice()
+    print(sl.len())
+
+    // Vec of structs (non-scalar stride)
+    mut ps: Vec<Pair> = Vec::new()
+    ps.push(Pair { k: 7, v: "seven" })
+    ps.push(Pair { k: 8, v: "eight" })
+    print(ps[1].v)
+
+    // Owned struct holding Vec + Box (auto-dropped cleanly on scope exit)
+    mut bag = Bag { items: v, tag: Box::new(99) }
+    print(bag.items.len() + (bag.tag.get() as i64))
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v020_vec")
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "550\n20\n100\ntrue\n9\neight\n108\n", repr(e.stdout)
+            return "Vec/Vector<T> grow, push/pop/get/set/index/as_slice/for-in, Vec<Struct>, owned struct drop ok"
+
+        test("v020/box_raii_try_new_as_ref", t_v020_box_raii_and_methods)
+        test("v020/vec_generic_and_owned_drop", t_v020_vec_full)
+        test("v020/err_vec_move_E080", make_inline_neg(
+            "vec_move_E080",
+            "fn main() {\n    mut v: Vec<i32> = Vec::new()\n    v.push(1)\n    let v2 = v\n    print(v.len())\n}\n",
+            "E080", "moved",
+        ))
+        test("v020/err_vec_immut_push_E064", make_inline_neg(
+            "vec_immut_push_E064",
+            "fn main() {\n    let v: Vec<i32> = Vec::new()\n    v.push(1)\n}\n",
+            "E064", "immutable Vec",
+        ))
+
+        # 24. v0.2.0 Phase 4: std.fs, std.path, std.collections & Examples
+        def t_v020_ex_borrow():
+            src = os.path.join(ROOT, "examples", "basics", "borrowing_and_memory.av")
+            _, e, _ = compile_and_run(src, "v020_ex_borrow")
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "150\n42\n150\n", repr(e.stdout)
+            return "examples/basics/borrowing_and_memory.av ok"
+
+        def t_v020_ex_fs_coll():
+            src = os.path.join(ROOT, "examples", "basics", "fs_and_collections.av")
+            _, e, _ = compile_and_run(src, "v020_ex_fs_coll")
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "AVON v0.2.0 native fs!\n22\n200\n2\n", repr(e.stdout)
+            return "examples/basics/fs_and_collections.av ok"
+
+        def t_v020_std_fs_path_collections():
+            src = os.path.join(OUT_DIR, "v020_std_full.av")
+            tdir = os.path.join(OUT_DIR, "_fs_unit_dir").replace("\\", "\\\\")
+            code = f"""import std.fs
+import std.path
+import std.collections
+
+fn main() {{
+    let d = "{tdir}"
+    let f1 = join(d, "a.av")
+    let f2 = join(d, "b.txt")
+    assert(parent(f1) == d)
+    assert(extension(f1) == "av")
+    assert(has_ext(f2, "txt"))
+
+    create_dir(d).unwrap()
+    assert(exists(d) && is_dir(d) && !is_file(d))
+    write_file(f1, "hello").unwrap()
+    write_file(f2, "world!").unwrap()
+    assert(is_file(f1) && file_size(f1).unwrap() == 5)
+    assert(read_file(join(d, "missing.av")).is_err())
+
+    let entries = list_dir(d).unwrap()
+    assert(entries.len() == 2)
+
+    // Stress IntMap rehash (> 20 entries > 16 initial cap)
+    mut im = int_map_new()
+    mut i: i64 = 0
+    while i < 25 {{
+        int_map_insert(&mut im, i * 3, i * 100)
+        i = i + 1
+    }}
+    assert(int_map_len(&im) == 25)
+    assert(int_map_get(&im, 30).unwrap() == 1000)
+    assert(int_map_remove(&mut im, 30).unwrap() == 1000)
+    assert(!int_map_contains(&im, 30))
+    assert(int_map_len(&im) == 24)
+
+    // StrSet dedup + remove
+    mut ss = str_set_new()
+    assert(str_set_insert(&mut ss, "alpha"))
+    assert(!str_set_insert(&mut ss, "alpha"))
+    assert(str_set_insert(&mut ss, "beta"))
+    assert(str_set_contains(&ss, "beta"))
+    assert(str_set_remove(&mut ss, "alpha"))
+    assert(str_set_len(&ss) == 1)
+
+    remove_file(f1).unwrap()
+    remove_file(f2).unwrap()
+    remove_dir(d).unwrap()
+    assert(!exists(d))
+    print("std_ok")
+}}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v020_std_full")
+            assert e.returncode == 0, e.stderr
+            assert e.stdout == "std_ok\n", repr(e.stdout)
+            return "std.fs (CRUD/list_dir/metadata/err) + std.path + std.collections (rehash/remove/set) ok"
+
+        test("v020/example_borrowing_and_memory", t_v020_ex_borrow)
+        test("v020/example_fs_and_collections", t_v020_ex_fs_coll)
+        test("v020/std_fs_path_collections_full", t_v020_std_fs_path_collections)
+
+        # 25. v0.2.0 Phase 5: Native av fmt & av new
+        if IS_V020:
+            def t_v020_cli_fmt():
+                fdir = os.path.join(OUT_DIR, "_fmt_test")
+                os.makedirs(fdir, exist_ok=True)
+                f1 = os.path.join(fdir, "messy.av")
+                messy = (
+                    "\n\n// leading comment  \r\n"
+                    "fn   add(a: i32,b: i32) -> i32{\r\n"
+                    "  return a + b   \r\n"
+                    "}\r\n\r\n\r\n"
+                    "fn main(){\r\n"
+                    "\tlet msg = \"keep  ,  {spaces}  inside\"\r\n"
+                    "  print(add(20,22))\r\n"
+                    "   print(msg)\r\n"
+                    "}\r\n\r\n"
+                )
+                with open(f1, "wb") as f:
+                    f.write(messy.encode("utf-8"))
+                # --check detects unformatted file without modifying it
+                rc1 = run([AV_EXE, "fmt", "--check", f1])
+                assert rc1.returncode != 0, "expected --check to fail on messy file"
+                assert open(f1, "rb").read() == messy.encode("utf-8"), "--check modified file!"
+                # Format directory
+                rc2 = run([AV_EXE, "fmt", fdir])
+                assert rc2.returncode == 0, rc2.stderr
+                formatted1 = open(f1, "r", encoding="utf-8", newline="").read()
+                assert "\r" not in formatted1
+                assert 'let msg = "keep  ,  {spaces}  inside"' in formatted1
+                assert "    return a + b\n" in formatted1
+                assert "// leading comment\n" in formatted1
+                # --check now passes
+                rc3 = run([AV_EXE, "fmt", "--check", fdir])
+                assert rc3.returncode == 0, rc3.stderr
+                # Idempotent: fmt(fmt(x)) == fmt(x)
+                rc4 = run([AV_EXE, "fmt", f1])
+                assert rc4.returncode == 0
+                assert open(f1, "r", encoding="utf-8", newline="").read() == formatted1
+                # Formatted output compiles and runs identically
+                _, e, _ = compile_and_run(f1, "v020_fmt_run")
+                assert e.returncode == 0, e.stderr
+                assert e.stdout == "42\nkeep  ,  {spaces}  inside\n", repr(e.stdout)
+                return "av fmt (--check, dir walk, comments/strings, idempotent, compiles & runs) ok"
+
+            def t_v020_cli_new():
+                pbase = os.path.join(OUT_DIR, "_new_proj_host")
+                os.makedirs(pbase, exist_ok=True)
+                r1 = run([AV_EXE, "new", "hello_app"], cwd=pbase)
+                assert r1.returncode == 0, r1.stderr
+                pdir = os.path.join(pbase, "hello_app")
+                assert os.path.isfile(os.path.join(pdir, "av.toml"))
+                assert os.path.isfile(os.path.join(pdir, "src", "main.av"))
+                # Rejects existing project directory
+                r_dup = run([AV_EXE, "new", "hello_app"], cwd=pbase)
+                assert r_dup.returncode != 0
+                # Run scaffolded project directly via av run (reads av.toml)
+                r_run = run([AV_EXE, "run"], cwd=pdir)
+                assert r_run.returncode == 0, r_run.stderr
+                assert r_run.stdout == "Hello from hello_app!\n", repr(r_run.stdout)
+                return "av new scaffold + duplicate guard + av run via av.toml ok"
+
+            test("v020/cli_fmt_check_and_idempotency", t_v020_cli_fmt)
+            test("v020/cli_new_project_scaffold", t_v020_cli_new)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

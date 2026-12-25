@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 0.2.0
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://github.com/SinghGurjot01-Code/AVON
+PackageName: AVON Programming Language
+PackageUrl: https://github.com/SinghGurjot01-Code/AVON
+License: MIT OR Apache-2.0
+ShortDescription: Independent, statically typed, self-hosted native compiled programming language (zero LLVM, zero CRT).
+Moniker: avon
+Tags:
+  - avon
+  - compiler
+  - programming-language
+  - native
+  - systems
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

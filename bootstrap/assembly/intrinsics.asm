@@ -190,6 +190,16 @@ intr_emit_all_needed:
     je .e_run_exe
     cmp esi, INTR_EXIT
     je .e_exit
+    cmp esi, INTR_DIR_CREATE
+    je .e_dir_create
+    cmp esi, INTR_DIR_REMOVE
+    je .e_dir_remove
+    cmp esi, INTR_FILE_ATTRS
+    je .e_file_attrs
+    cmp esi, INTR_DIR_LIST
+    je .e_dir_list
+    cmp esi, INTR_FILE_SIZE
+    je .e_file_size
     jmp .id_next
 
 .e_mem_alloc:
@@ -476,6 +486,86 @@ intr_emit_all_needed:
     lea rdx, [rel sex_fix_ep + 2]
     lea r8, [rel stub_exit]
     mov r9d, FIX_IAT_EXITPROCESS
+    call intr_add_rip_fix
+    jmp .rec_off
+
+.e_dir_create:
+    lea rcx, [rel stub_dir_create]
+    lea rdx, [rel stub_dir_create_end]
+    call intr_copy_stub
+    mov ebx, eax
+    mov ecx, ebx
+    lea rdx, [rel sdc_fix_cd + 2]
+    lea r8, [rel stub_dir_create]
+    mov r9d, FIX_IAT_CREATEDIR
+    call intr_add_rip_fix
+    jmp .rec_off
+
+.e_dir_remove:
+    lea rcx, [rel stub_dir_remove]
+    lea rdx, [rel stub_dir_remove_end]
+    call intr_copy_stub
+    mov ebx, eax
+    mov ecx, ebx
+    lea rdx, [rel sdr_fix_rd + 2]
+    lea r8, [rel stub_dir_remove]
+    mov r9d, FIX_IAT_REMOVEDIR
+    call intr_add_rip_fix
+    jmp .rec_off
+
+.e_file_attrs:
+    lea rcx, [rel stub_file_attrs]
+    lea rdx, [rel stub_file_attrs_end]
+    call intr_copy_stub
+    mov ebx, eax
+    mov ecx, ebx
+    lea rdx, [rel sfa_fix_gfa + 2]
+    lea r8, [rel stub_file_attrs]
+    mov r9d, FIX_IAT_GETFILEATTRS
+    call intr_add_rip_fix
+    jmp .rec_off
+
+.e_dir_list:
+    lea rcx, [rel stub_dir_list]
+    lea rdx, [rel stub_dir_list_end]
+    call intr_copy_stub
+    mov ebx, eax
+    mov ecx, ebx
+    lea rdx, [rel sdl_fix_ff + 2]
+    lea r8, [rel stub_dir_list]
+    mov r9d, FIX_IAT_FINDFIRST
+    call intr_add_rip_fix
+    mov ecx, ebx
+    lea rdx, [rel sdl_fix_fn + 2]
+    lea r8, [rel stub_dir_list]
+    mov r9d, FIX_IAT_FINDNEXT
+    call intr_add_rip_fix
+    mov ecx, ebx
+    lea rdx, [rel sdl_fix_fc + 2]
+    lea r8, [rel stub_dir_list]
+    mov r9d, FIX_IAT_FINDCLOSE
+    call intr_add_rip_fix
+    jmp .rec_off
+
+.e_file_size:
+    lea rcx, [rel stub_file_size]
+    lea rdx, [rel stub_file_size_end]
+    call intr_copy_stub
+    mov ebx, eax
+    mov ecx, ebx
+    lea rdx, [rel sfs_fix_cf + 2]
+    lea r8, [rel stub_file_size]
+    mov r9d, FIX_IAT_CREATEFILE
+    call intr_add_rip_fix
+    mov ecx, ebx
+    lea rdx, [rel sfs_fix_gfs + 2]
+    lea r8, [rel stub_file_size]
+    mov r9d, FIX_IAT_GETFILESIZE
+    call intr_add_rip_fix
+    mov ecx, ebx
+    lea rdx, [rel sfs_fix_ch + 2]
+    lea r8, [rel stub_file_size]
+    mov r9d, FIX_IAT_CLOSEHANDLE
     call intr_add_rip_fix
 
 .rec_off:
@@ -1021,6 +1111,215 @@ sre_ret:
     ret
 stub_run_exe_end:
 
+; __dir_create(rcx=path_ptr, rdx=path_len) -> rax = 0 on ok, -1 on err
+stub_dir_create:
+    push rsi
+    push rdi
+    sub rsp, 0x238
+    cmp rdx, 511
+    ja sdc_err
+    lea rdi, [rsp + 0x28]
+    mov rsi, rcx
+    mov rcx, rdx
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [rsp + 0x28]
+    xor edx, edx
+sdc_fix_cd:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    test eax, eax
+    jz sdc_err
+    xor eax, eax
+    jmp sdc_ret
+sdc_err:
+    mov rax, -1
+sdc_ret:
+    add rsp, 0x238
+    pop rdi
+    pop rsi
+    ret
+stub_dir_create_end:
+
+; __dir_remove(rcx=path_ptr, rdx=path_len) -> rax = 0 on ok, -1 on err
+stub_dir_remove:
+    push rsi
+    push rdi
+    sub rsp, 0x238
+    cmp rdx, 511
+    ja sdr_err
+    lea rdi, [rsp + 0x28]
+    mov rsi, rcx
+    mov rcx, rdx
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [rsp + 0x28]
+sdr_fix_rd:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    test eax, eax
+    jz sdr_err
+    xor eax, eax
+    jmp sdr_ret
+sdr_err:
+    mov rax, -1
+sdr_ret:
+    add rsp, 0x238
+    pop rdi
+    pop rsi
+    ret
+stub_dir_remove_end:
+
+; __file_attrs(rcx=path_ptr, rdx=path_len) -> rax = u32 attrs, or -1 if missing
+stub_file_attrs:
+    push rsi
+    push rdi
+    sub rsp, 0x238
+    cmp rdx, 511
+    ja sfa_err
+    lea rdi, [rsp + 0x28]
+    mov rsi, rcx
+    mov rcx, rdx
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [rsp + 0x28]
+sfa_fix_gfa:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    cmp eax, -1
+    je sfa_err
+    mov eax, eax
+    jmp sfa_ret
+sfa_err:
+    mov rax, -1
+sfa_ret:
+    add rsp, 0x238
+    pop rdi
+    pop rsi
+    ret
+stub_file_attrs_end:
+
+; __dir_list(rcx=pat_ptr, rdx=pat_len, r8=out_buf, r9=out_cap) -> rax = bytes written or -1
+stub_dir_list:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x3A8
+    mov r12, r8
+    mov r13, r9
+    xor r14, r14
+    cmp rdx, 511
+    ja sdl_err
+    lea rdi, [rsp + 0x168]
+    mov rsi, rcx
+    mov rcx, rdx
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [rsp + 0x168]
+    lea rdx, [rsp + 0x20]
+sdl_fix_ff:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    cmp rax, -1
+    je sdl_err
+    mov rbx, rax
+sdl_loop:
+    lea rsi, [rsp + 0x4C]
+    cmp byte [rsi], 46
+    jne sdl_measure
+    cmp byte [rsi + 1], 0
+    je sdl_next
+    cmp byte [rsi + 1], 46
+    jne sdl_measure
+    cmp byte [rsi + 2], 0
+    je sdl_next
+sdl_measure:
+    xor ecx, ecx
+sdl_len_loop:
+    cmp byte [rsi + rcx], 0
+    je sdl_len_done
+    inc rcx
+    jmp sdl_len_loop
+sdl_len_done:
+    lea rax, [r14 + rcx + 1]
+    cmp rax, r13
+    ja sdl_next
+    lea rdi, [r12 + r14]
+    add r14, rcx
+    rep movsb
+    mov byte [r12 + r14], 10
+    inc r14
+sdl_next:
+    mov rcx, rbx
+    lea rdx, [rsp + 0x20]
+sdl_fix_fn:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    test eax, eax
+    jnz sdl_loop
+    mov rcx, rbx
+sdl_fix_fc:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    mov rax, r14
+    jmp sdl_ret
+sdl_err:
+    mov rax, -1
+sdl_ret:
+    add rsp, 0x3A8
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+stub_dir_list_end:
+
+; __file_size(rcx=path_ptr, rdx=path_len) -> rax = byte size or -1
+stub_file_size:
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 0x250
+    cmp rdx, 511
+    ja sfs_err
+    lea rdi, [rsp + 0x48]
+    mov rsi, rcx
+    mov rcx, rdx
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [rsp + 0x48]
+    mov edx, 0x80000000
+    mov r8d, 1
+    xor r9, r9
+    mov qword [rsp + 0x20], 3
+    mov qword [rsp + 0x28], 0x80
+    mov qword [rsp + 0x30], 0
+sfs_fix_cf:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    cmp rax, -1
+    je sfs_err
+    mov rbx, rax
+    mov rcx, rbx
+    xor edx, edx
+sfs_fix_gfs:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    mov esi, eax
+    mov rcx, rbx
+sfs_fix_ch:
+    db 0xFF, 0x15, 0, 0, 0, 0
+    cmp esi, -1
+    je sfs_err
+    mov eax, esi
+    jmp sfs_ret
+sfs_err:
+    mov rax, -1
+sfs_ret:
+    add rsp, 0x250
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+stub_file_size_end:
+
 section .rdata
     intr_n0:  db "", 0
     intr_n1:  db "__mem_alloc", 0
@@ -1045,12 +1344,18 @@ section .rdata
     intr_n20: db "__print_buf", 0
     intr_n21: db "__run_exe", 0
     intr_n22: db "__exit", 0
+    intr_n23: db "__dir_create", 0
+    intr_n24: db "__dir_remove", 0
+    intr_n25: db "__file_attrs", 0
+    intr_n26: db "__dir_list", 0
+    intr_n27: db "__file_size", 0
 
     align 8
     intr_names:
         dq intr_n0, intr_n1, intr_n2, intr_n3, intr_n4, intr_n5, intr_n6, intr_n7
         dq intr_n8, intr_n9, intr_n10, intr_n11, intr_n12, intr_n13, intr_n14, intr_n15
         dq intr_n16, intr_n17, intr_n18, intr_n19, intr_n20, intr_n21, intr_n22
+        dq intr_n23, intr_n24, intr_n25, intr_n26, intr_n27
 
     ; 8 bytes per entry: argc, ret_ty, is_sys, 0, p0, p1, p2, p3
     ; Type IDs (from defs.inc): TY_VOID=1, TY_I64=5, TY_STR=14
@@ -1078,3 +1383,8 @@ section .rdata
         db 3, 1, 1, 0,   5, 5, 5, 0        ; 20 __print_buf
         db 2, 5, 1, 0,   5, 5, 0, 0        ; 21 __run_exe
         db 1, 1, 1, 0,   5, 0, 0, 0        ; 22 __exit
+        db 2, 5, 1, 0,   5, 5, 0, 0        ; 23 __dir_create
+        db 2, 5, 1, 0,   5, 5, 0, 0        ; 24 __dir_remove
+        db 2, 5, 1, 0,   5, 5, 0, 0        ; 25 __file_attrs
+        db 4, 5, 1, 0,   5, 5, 5, 5        ; 26 __dir_list
+        db 2, 5, 1, 0,   5, 5, 0, 0        ; 27 __file_size

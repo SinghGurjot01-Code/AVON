@@ -12,6 +12,9 @@ build/binaries/*
 !build/objects/README.md
 !build/binaries/README.md
 
+# Build release archives (reproducible via tools/build/package_release.ps1)
+dist/releases/*.zip
+
 # Local temporary test outputs
 tests/integration/.out/
 *.tmp

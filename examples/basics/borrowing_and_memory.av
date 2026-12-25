@@ -1,0 +1,39 @@
+// AVON v0.2.0 — Borrowing, Lifetimes, RAII Box<T> & Owned Vec<T> Showcase
+
+struct Account {
+    owner: str,
+    balance: i64,
+}
+
+fn deposit(acc: &mut Account, amount: i64) {
+    acc.balance = acc.balance + amount
+}
+
+fn summary(acc: &Account) -> i64 {
+    return acc.balance
+}
+
+fn main() {
+    mut acc = Account { owner: "LaRoft", balance: 100 }
+    deposit(&mut acc, 50)
+    print(summary(&acc))
+
+    // Fallible Box::try_new + scoped mutable borrow + RAII auto-drop
+    mut b = Box::try_new(40).unwrap()
+    {
+        let r: &mut i32 = b.as_mut()
+        *r = *r + 2
+    }
+    print(b.into_inner())
+
+    // Owned generic Vec<T> with automatic growth and scope-exit drop
+    mut nums: Vec<i32> = Vec::new()
+    for i in 1..=5 {
+        nums.push(i * 10)
+    }
+    mut total: i32 = 0
+    for n in &nums {
+        total = total + n
+    }
+    print(total)
+}

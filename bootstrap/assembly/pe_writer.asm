@@ -71,16 +71,18 @@ pe_build:
     jne .sys_idata_cfg
     mov dword [rel idata_iat_base_off], EMIT_IAT_OFF
     mov dword [rel idata_actual_size], EMIT_IDATA_SIZE
+    mov eax, PE_FILE_ALIGN
     jmp .cfg_done
 .sys_idata_cfg:
     mov dword [rel idata_iat_base_off], EMIT_IDATA_SYS_IAT_OFF
-    mov dword [rel idata_actual_size], 480 ; 13 kernel32.dll imports (< 0x200 raw sector)
+    mov dword [rel idata_actual_size], 800 ; 20 kernel32.dll imports (< 0x400 raw)
+    mov eax, EMIT_IDATA_SYS_RAW_SIZE
 .cfg_done:
 
     mov ebx, PE_HEADERS_SIZE
     add ebx, r12d
     add ebx, r13d
-    add ebx, PE_FILE_ALIGN
+    add ebx, eax
     cmp ebx, PE_BUF_CAP
     ja .ovf
     mov [rel pe_len], rbx
@@ -126,7 +128,12 @@ pe_build:
     mov byte [rbx + 0x98 + 0x03], 5
     mov dword [rbx + 0x98 + 0x04], r12d
     mov eax, r13d
-    add eax, PE_FILE_ALIGN
+    mov ecx, PE_FILE_ALIGN
+    cmp dword [rel rt_need_sys], 0
+    je .init_sz_ok
+    mov ecx, EMIT_IDATA_SYS_RAW_SIZE
+.init_sz_ok:
+    add eax, ecx
     mov dword [rbx + 0x98 + 0x08], eax
     mov ecx, PE_SECT_ALIGN
     cmp dword [rel rt_need_arg_helper], 0
@@ -208,7 +215,12 @@ pe_build:
     mov eax, [rel idata_actual_size]
     mov dword [rdi + 0x08], eax
     mov dword [rdi + 0x0C], r15d
-    mov dword [rdi + 0x10], PE_FILE_ALIGN
+    mov eax, PE_FILE_ALIGN
+    cmp dword [rel rt_need_sys], 0
+    je .id_raw_ok
+    mov eax, EMIT_IDATA_SYS_RAW_SIZE
+.id_raw_ok:
+    mov dword [rdi + 0x10], eax
     add esi, r13d
     mov dword [rdi + 0x14], esi
     mov dword [rdi + 0x24], 0xC0000040
@@ -280,8 +292,8 @@ pe_build:
     jmp .ret
 
 .build_sys_idata:
-    ; Extended 13-import kernel32.dll .idata:
-    ;   0x00 IDT (40B), 0x28 ILT (112B), 0x98 IAT (112B), 0x108 Hint/Name + DLL
+    ; Extended 20-import kernel32.dll .idata:
+    ;   0x00 IDT (40B), 0x28 ILT (168B), 0xD0 IAT (168B), 0x178 Hint/Name + DLL
     mov eax, r15d
     add eax, 0x28
     mov dword [rdi + 0x00], eax         ; OriginalFirstThunk = ILT
@@ -289,10 +301,10 @@ pe_build:
     add eax, EMIT_IDATA_SYS_IAT_OFF
     mov dword [rdi + 0x10], eax         ; FirstThunk = IAT
 
-    mov r12d, 0x108                     ; cursor inside .idata for hint/name table
-    xor r13d, r13d                      ; import index 0..12
+    mov r12d, 0x178                     ; cursor inside .idata for hint/name table
+    xor r13d, r13d                      ; import index 0..19
 .si_loop:
-    cmp r13d, 13
+    cmp r13d, 20
     jae .si_dll
     ; Write thunk RVA (r15d + r12d) into ILT[i] and IAT[i]
     mov eax, r15d
@@ -385,8 +397,16 @@ section .rdata
     pe_sn10: db "WaitForSingleObject", 0
     pe_sn11: db "GetExitCodeProcess", 0
     pe_sn12: db "GetFileSize", 0
+    pe_sn13: db "VirtualFree", 0
+    pe_sn14: db "CreateDirectoryA", 0
+    pe_sn15: db "RemoveDirectoryA", 0
+    pe_sn16: db "GetFileAttributesA", 0
+    pe_sn17: db "FindFirstFileA", 0
+    pe_sn18: db "FindNextFileA", 0
+    pe_sn19: db "FindClose", 0
 
     align 8
     pe_sys_imp_names:
         dq pe_sn0, pe_sn1, pe_sn2, pe_sn3, pe_sn4, pe_sn5, pe_sn6
-        dq pe_sn7, pe_sn8, pe_sn9, pe_sn10, pe_sn11, pe_sn12
+        dq pe_sn7, pe_sn8, pe_sn9, pe_sn10, pe_sn11, pe_sn12, pe_sn13
+        dq pe_sn14, pe_sn15, pe_sn16, pe_sn17, pe_sn18, pe_sn19

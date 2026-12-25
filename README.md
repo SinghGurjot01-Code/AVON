@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-0D0E12">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.2.0-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-2%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-191%2F191%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-212%2F212%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
   <img alt="Target" src="https://img.shields.io/badge/target-Windows%20x86--64-0D0E12">
@@ -29,10 +29,10 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.1.0` — First Usable Language (self-hosted `D:\AVON\build\compiler\av.exe`)** — verified byte-for-byte fixpoint (`191/191` tests passing on `av.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.2.0` — Borrowing, RAII Memory, `Vec<T>`, `std.fs`/`collections`, `av fmt` & `av new`** (`212/212` tests passing on self-hosted `D:\AVON\build\compiler\av.exe`, `113/113` on `av1`)
 - **Project root:** `D:\AVON`
 
-## Quick Start (`v0.1.0` Self-Hosted `av.exe`)
+## Quick Start (`v0.2.0` Self-Hosted `av.exe`)
 
 ```avon
 fn main() {
@@ -40,17 +40,15 @@ fn main() {
 }
 ```
 
-Compile and run using AVON's **canonical self-hosted compiler** (`D:\AVON\build\compiler\av.exe`, written in pure AVON, zero LLVM, zero CRT):
+Compile, run, format, and scaffold projects using AVON's **canonical self-hosted compiler** (`D:\AVON\build\compiler\av.exe`, written in pure AVON, zero LLVM, zero CRT):
 
 ```powershell
+D:\AVON\build\compiler\av.exe new my_app
+D:\AVON\build\compiler\av.exe fmt --check .
 D:\AVON\build\compiler\av.exe run D:\AVON\examples\hello_world\hello.av
 # or build a standalone native .exe (2,560 bytes, kernel32.dll only):
 D:\AVON\build\compiler\av.exe build D:\AVON\examples\hello_world\hello.av -o D:\AVON\build\binaries\hello.exe
 D:\AVON\build\binaries\hello.exe
-
-# Run tests or clean build outputs:
-D:\AVON\build\compiler\av.exe test D:\AVON\examples\hello_world\hello.av
-D:\AVON\build\compiler\av.exe clean
 ```
 
 Output:
@@ -59,7 +57,7 @@ Output:
 Hello, World!
 ```
 
-Start with the [AVON v0.1.0 Tutorial](docs/TUTORIAL.md), or explore [examples/basics/memory_and_errors.av](examples/basics/memory_and_errors.av), [examples/project_demo/av.toml](examples/project_demo/av.toml), [examples/basics/data_structures.av](examples/basics/data_structures.av), and [examples/basics/floats_strings_arrays.av](examples/basics/floats_strings_arrays.av).
+See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [docs/BORROWING.md](docs/BORROWING.md), [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av), and [examples/basics/fs_and_collections.av](examples/basics/fs_and_collections.av).
 
 ## Architectural Commitments
 
@@ -68,23 +66,24 @@ Start with the [AVON v0.1.0 Tutorial](docs/TUTORIAL.md), or explore [examples/ba
 3. **True native executables** — Generated `.exe` binaries import only `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`). There is no interpreter, VM, CRT dependency, or hidden transpilation.
 4. **Honest incrementalism** — Only implemented and tested features are reported as working.
 
-## Implemented vs. Planned (`v0.1.0`)
+## Implemented vs. Planned (`v0.2.0`)
 
 | Feature | Status |
 | --- | --- |
-| `.av` source recognition, `VirtualAlloc` arenas, multi-line diagnostics (`E001`–`E089`) | Implemented (`v0.0.1`–`v0.1.0`) |
+| `.av` source recognition, `VirtualAlloc` arenas, multi-line diagnostics (`E001`–`E095`) | Implemented (`v0.0.1`–`v0.2.0`) |
 | Variables (`let`/`mut`), primitives (`i8..i64`, `isize`, `u8..u64`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`), widening | Implemented (`v0.0.2`, `v0.0.6`) |
 | Expressions, precedence, bitwise (`& \| ^ << >> ~`), casts (`as`), short-circuit `&&`/`||`, checked traps (`101`) | Implemented (`v0.0.3`, `v0.0.6`) |
-| Control flow (`if`/`else if`/`else`, `while`, `loop`, `for ..` / `..=` / `for x in arr`, `break`, `continue`, shadowing) | Implemented (`v0.0.4`, `v0.0.6`) |
+| Control flow (`if`/`else if`/`else`, `while`, `loop`, `for ..` / `..=` / `for x in arr\|vec`, `break`, `continue`, shadowing) | Implemented (`v0.0.4`, `v0.0.6`, `v0.2.0`) |
 | Functions (Win64 `rcx..r9` + `xmm0..3` + stack + hidden `sret` aggregate return ABI, recursion, definite return) | Implemented (`v0.0.5`–`v0.0.7`) |
 | String ops (`==`, `!=`, `.len`, `.byte_at`, `.slice`, `.starts_with`, `.ends_with`, `.contains`, explicit `str_concat`) | Implemented (`v0.0.6`) |
 | Fixed arrays `[T; N]`, repeat `[v; N]`, slices `[T]`, `[T; N] -> [T]` coercion, mutation (`E064`), OOB traps (`101`) | Implemented (`v0.0.6`) |
 | `struct`, `enum` (unit & payload, `::`), tuples (`nested.0.1`), exhaustive `match` stmt/expr, forward refs, cycle check (`E077`) | Implemented (`v0.0.7`) |
-| `Option<T>`, `Result<T, E>`, `?` propagation, `Box<T>` (`VirtualAlloc`/`VirtualFree`), move tracking (`E080`), `panic`/`assert` | Implemented (`v0.0.8`) |
-| Multi-file `import`, `pub` visibility (`E087`–`E089`), pure-AVON `std.io`/`std.math`/`std.string`/`std.array`, `av.toml`, `--release` | Implemented (`v0.0.9`) |
+| `Option<T>`, `Result<T, E>`, `?` propagation, `Box<T>` (RAII auto-drop, OOM trap, `try_new`, `into_inner`, `as_ref`/`as_mut`), `panic`/`assert` | Implemented (`v0.0.8`, `v0.2.0`) |
+| Borrowing & lifetimes (`&T`, `&mut T`, `*r`, `*r = v`, auto-deref, borrow checker & lifetime validation `E090`–`E095`) | Implemented (`v0.2.0`) |
+| Owned generic `Vec<T>` (`Vector<T>`), multi-file `import`/`pub`, `std.io`/`math`/`string`/`array`/`fs`/`path`/`collections`, portable `std` | Implemented (`v0.0.9`, `v0.2.0`) |
 | Self-hosted `av.exe` (`av2.av`), custom x86-64 codegen + `_chkstk`, 4-section PE32+ writer | Implemented (fixpoint verified) |
-| CLI: `av build [--release]`, `av run`, `av check`, `av test`, `av clean`, `--emit-*`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.1.0`) |
-| Borrow checker & lifetimes, arenas, `Rc<T>`, `std.fs`/`std.collections`, `av fmt`, Linux/macOS/Android targets | Planned (`v0.2.0`–`v1.0.0`) |
+| CLI: `av build [--release]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new`, `av clean`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.2.0`) |
+| User-defined generics & traits, `Arena`/`Rc<T>`/`unsafe`, Linux/macOS/Android targets | Planned (`v0.3.0`–`v1.0.0`) |
 
 ## Build & Test
 
@@ -123,7 +122,9 @@ See [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) for the exact temporary role of `boot
 
 ## Documentation
 
+- [Installation & Distribution](docs/INSTALL.md)
 - [Getting Started Tutorial](docs/TUTORIAL.md)
+- [Borrowing & Lifetimes](docs/BORROWING.md)
 - [Language Specification](docs/LANGUAGE_SPEC.md)
 - [Syntax Reference](docs/SYNTAX.md)
 - [Architecture](docs/ARCHITECTURE.md)

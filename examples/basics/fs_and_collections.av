@@ -1,0 +1,36 @@
+// AVON v0.2.0 — Native std.fs, std.path & std.collections Showcase
+import std.fs
+import std.path
+import std.collections
+
+fn main() {
+    let dir = "D:\\AVON\\build\\binaries\\_ex_v020_demo"
+    let file = join(dir, "notes.txt")
+    assert(file_name(file) == "notes.txt")
+    assert(has_ext(file, "txt"))
+
+    create_dir(dir).unwrap()
+    write_file(file, "AVON v0.2.0").unwrap()
+    append_file(file, " native fs!").unwrap()
+
+    let text = read_file(file).unwrap()
+    print(text)
+    let meta = metadata(file).unwrap()
+    print(meta.size)
+
+    // Collections: StrMap & IntSet (100% safe, auto-dropped on exit)
+    mut scores = str_map_new()
+    str_map_insert(&mut scores, "avon", 200)
+    str_map_insert(&mut scores, "native", 100)
+    print(str_map_get(&scores, "avon").unwrap())
+
+    mut seen = int_set_new()
+    int_set_insert(&mut seen, 10)
+    int_set_insert(&mut seen, 20)
+    int_set_insert(&mut seen, 10)
+    print(int_set_len(&seen))
+
+    // Clean up temporary demo directory
+    remove_file(file).unwrap()
+    remove_dir(dir).unwrap()
+}

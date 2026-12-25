@@ -1,6 +1,6 @@
 # AVON Build System & CLI Specification
 
-**Status:** `v0.1.0` implements `av build [--release] [-o] [--emit-*]`, `av run`, `av check`, `av test`, `av clean`, `--version`, `--help`, and minimal `av.toml` (`[package]` `name`/`entry`); `av fmt` and package lockfiles remain planned for `v0.2.0+`.
+**Status:** `v0.2.0` implements `av build [--release] [-o] [--emit-*]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new <name>`, `av clean`, `--version`, `--help`, portable `std` discovery, and minimal `av.toml` (`[package]` `name`/`entry`); package lockfiles remain planned for `v0.3.0+`.
 
 ---
 

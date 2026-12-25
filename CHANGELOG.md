@@ -3,6 +3,34 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.2.0] — 2026-12-25 (Borrowing & Lifetimes, Box RAII, Generic `Vec<T>`, `std.fs`/`std.path`/`std.collections`, `av fmt`, `av new` & Distribution Prep)
+
+### Added
+- **Borrowing & Lifetimes (`bootstrap/stage2/av2.av`, [docs/BORROWING.md](docs/BORROWING.md)):**
+  - Immutable (`&T`, `Copy`) and exclusive mutable (`&mut T`, move-only) references, `&mut T -> &T` implicit reborrow coercion, `*r` / `*r = v`, and auto-deref on struct fields, tuple indices, arrays, slices, `Box<T>`, and `Vec<T>`.
+  - Compile-time lexical borrow checker & lifetime validator (`E090`–`E095`): rejects `&mut` of `let` (`E090`), conflicting borrows including across arguments of a single call (`E091`), mutating/moving while borrowed (`E092`), dangling references on `return` and outer-scope assignment (`E093`), invalid deref/rvalue borrow (`E094`), and moving out of `*r` (`E095`), with automatic scope-exit borrow release.
+- **Memory Management Improvements ([docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md)):**
+  - Deterministic scope-exit RAII auto-drop (null-guarded `VirtualFree` + zero-on-move) for `Box<T>`, `Vec<T>`, and structs/tuples owning them across normal block exit, early `return`, `break`, `continue`, and reassignment.
+  - Runtime OOM trap (`runtime panic: out of memory`, exit `101`), fallible `Box::try_new(v) -> Result<Box<T>, str>`, `b.into_inner() -> T`, `b.as_ref() -> &T`, and `b.as_mut() -> &mut T`.
+- **Owned Generic `Vec<T>` (`Vector<T>` alias):**
+  - Built-in 24-byte `{ ptr, len, cap }` growable heap array with `Vec::new()`, `Vec::with_capacity(n)`, `.push(v)`, `.pop() -> Option<T>`, `.get(i) -> Option<T>`, `.set(i, v)`, `v[i]`, `v[i] = v`, `.len()`, `.capacity()`, `.is_empty()`, `.clear()`, `.as_slice() -> [T]`, `.free()`, `for x in v`, and shared runtime `rt_vec_grow`.
+- **Standard Library (`std.fs`, `std.path`, `std.collections`):**
+  - [std/filesystem/fs.av](std/filesystem/fs.av) (`import std.fs`): `FileMetadata`, `exists`, `is_file`, `is_dir`, `file_size`, `metadata`, `read_file`, `write_file`, `append_file`, `remove_file`, `create_dir`, `remove_dir`, `list_dir -> Result<Vec<str>, str>`.
+  - [std/path/path.av](std/path/path.av) (`import std.path`): `join`, `file_name`, `parent`, `extension`, `has_ext`.
+  - [std/collections/collections.av](std/collections/collections.av) (`import std.collections`): 100% memory-safe open-addressed `IntMap`, `StrMap`, `IntSet`, `StrSet` built on `Vec<T>`, `&`/`&mut`, and `Option<T>`.
+  - Portable `std` discovery relative to `av.exe` (`<exe_dir>\std`, `..\std`, `..\..\std`, fallback `D:\AVON\std`).
+- **Native `av fmt` & `av new` CLI:**
+  - `av fmt [--check] [<file.av | dir>]`: lex-validated, comment- and string-preserving canonical 4-space formatter with recursive directory walk and idempotency.
+  - `av new <project-name>`: scaffolds `<name>/av.toml` and `<name>/src/main.av`.
+- **Distribution Preparation ([docs/INSTALL.md](docs/INSTALL.md)):**
+  - [tools/build/package_release.ps1](tools/build/package_release.ps1) generating portable `avon-v0.2.0-windows-x86_64.zip` + `SHA256SUMS.txt` + release notes.
+  - npm `avon-lang` package scaffold ([dist/npm/](dist/npm/package.json)) with SHA-256 verification and platform check; WinGet 1.6 manifests for `LaRoft.AVON` ([dist/winget/](dist/winget/manifests/l/LaRoft/AVON/0.2.0/LaRoft.AVON.yaml)).
+- **Examples & Tests:** Added [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av) and [examples/basics/fs_and_collections.av](examples/basics/fs_and_collections.av); expanded `tools/test/run_tests.py` to **212 tests** on `D:\AVON\build\compiler\av.exe` (`212/212 passed`) while keeping `113/113 passed` on `av1`.
+- **Verified `v0.2.0` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av1` (`build/bootstrap/av.exe`): `55,296 B`, SHA-256 `7AEB1ECD893773FB8FF2E757ED93FEE3E1C24F0B13BDFCE0A72A5CDEC6F65E3B3`
+  - `av2.exe` (by `av1`): `849,920 B`, SHA-256 `076EEDE0387C16733DC3D4377D19D4491E5F05C4E8FEC940A043E58A25371EB1`
+  - `av2_gen2.exe` == `av2_gen3.exe` == `build/compiler/av.exe`: `849,920 B`, SHA-256 `91112F5B365D4507B6446CEC0A98A3FB477C6506E22899FFC4C8951128D96482`
+
 ## [0.1.0] — 2026-12-25 (First Usable Language — Canonical Self-Hosted `av.exe`, `av test`, `av clean` & Tutorial)
 
 ### Added

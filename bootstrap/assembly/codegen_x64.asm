@@ -2145,6 +2145,20 @@ codegen_apply_fixups:
     je .t_iat_gec
     cmp eax, FIX_IAT_GETFILESIZE
     je .t_iat_gfs
+    cmp eax, FIX_IAT_VIRTUALFREE
+    je .t_iat_vf
+    cmp eax, FIX_IAT_CREATEDIR
+    je .t_iat_cd
+    cmp eax, FIX_IAT_REMOVEDIR
+    je .t_iat_rd
+    cmp eax, FIX_IAT_GETFILEATTRS
+    je .t_iat_gfa
+    cmp eax, FIX_IAT_FINDFIRST
+    je .t_iat_ff
+    cmp eax, FIX_IAT_FINDNEXT
+    je .t_iat_fn
+    cmp eax, FIX_IAT_FINDCLOSE
+    je .t_iat_fc
     cmp eax, FIX_POOL_RAW_OVF
     je .t_raw_ovf
     cmp eax, FIX_POOL_RAW_DIV0
@@ -2195,6 +2209,27 @@ codegen_apply_fixups:
     jmp .patch
 .t_iat_gfs:    mov eax, r13d
     add eax, EMIT_IDATA_SYS_IAT_OFF + 96
+    jmp .patch
+.t_iat_vf:     mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 104
+    jmp .patch
+.t_iat_cd:     mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 112
+    jmp .patch
+.t_iat_rd:     mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 120
+    jmp .patch
+.t_iat_gfa:    mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 128
+    jmp .patch
+.t_iat_ff:     mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 136
+    jmp .patch
+.t_iat_fn:     mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 144
+    jmp .patch
+.t_iat_fc:     mov eax, r13d
+    add eax, EMIT_IDATA_SYS_IAT_OFF + 152
     jmp .patch
 .t_intr:
     mov eax, [rbx + 0x0C]

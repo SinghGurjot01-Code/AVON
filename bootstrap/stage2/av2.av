@@ -167,7 +167,7 @@ fn state_init() -> i64 {
     let s = __mem_alloc(4096)
     gset(s, 0, __mem_alloc(4194304))      // src 4 MiB (multi-module arena)
     gset(s, 16, 4194304)
-    gset(s, 24, __mem_alloc(8388608))     // tok 131072 * 64B (or 40B -> use 64B slots = 8 qwords!)
+    gset(s, 24, __mem_alloc(16777216))    // tok 262144 * 64B
     gset(s, 40, __mem_alloc(2097152))     // str_raw 2 MiB
     gset(s, 56, __mem_alloc(8388608))     // ast 131072 * 64B (8 qwords/node -> super simple!)
     gset(s, 72, __mem_alloc(1048576))     // stmt_list 131072 * 8B
@@ -180,7 +180,7 @@ fn state_init() -> i64 {
     gset(s, 184, __mem_alloc(131072))     // scope 16384 * 8B
     gset(s, 216, __mem_alloc(4096))       // loop_brk 512 * 8B
     gset(s, 224, __mem_alloc(4096))       // loop_cnt 512 * 8B
-    gset(s, 232, __mem_alloc(16777216))   // ir 262144 * 64B (8 qwords)
+    gset(s, 232, __mem_alloc(33554432))   // ir 524288 * 64B (8 qwords)
     gset(s, 248, __mem_alloc(1048576))    // ir_arg 131072 * 8B
     gset(s, 264, __mem_alloc(524288))     // slot_to_pool 65536 * 8B
     gset(s, 280, __mem_alloc(2097152))    // pool 2 MiB
@@ -190,7 +190,7 @@ fn state_init() -> i64 {
     gset(s, 344, __mem_alloc(1048576))    // local_meta 65536 * 16B (2 qwords)
     gset(s, 352, __mem_alloc(524288))     // label_offs 65536 * 8B
     gset(s, 368, __mem_alloc(8192))       // fn_code_offs 1024 * 8B
-    gset(s, 376, __mem_alloc(4194304))    // fixup 131072 * 32B (4 qwords)
+    gset(s, 376, __mem_alloc(8388608))    // fixup 262144 * 32B (4 qwords)
     gset(s, 392, __mem_alloc(4194304))    // code 4 MiB
     gset(s, 408, __mem_alloc(256))        // tmp_num
     gset(s, 416, __mem_alloc(4194304))    // pe 4 MiB
@@ -231,6 +231,16 @@ fn state_init() -> i64 {
     gset(s, 1240, 0)                      // flag_release
     gset(s, 1248, __mem_alloc(4096))      // ptr_struct_vis (512 * 8B)
     gset(s, 1256, __mem_alloc(4096))      // ptr_enum_vis (512 * 8B)
+    gset(s, 1264, __mem_alloc(131072))    // ptr_sym_imm_cnt (16384 * 8B)
+    gset(s, 1272, __mem_alloc(131072))    // ptr_sym_mut_line (16384 * 8B)
+    gset(s, 1280, __mem_alloc(131072))    // ptr_sym_imm_line (16384 * 8B)
+    gset(s, 1288, __mem_alloc(131072))    // ptr_sym_btarget (16384 * 8B)
+    gset(s, 1296, __mem_alloc(131072))    // ptr_sym_bmut (16384 * 8B)
+    gset(s, 1304, __mem_alloc(131072))    // ptr_sym_bdepth (16384 * 8B)
+    gset(s, 1352, __mem_alloc(65536))     // ptr_drop_lid (8192 * 8B)
+    gset(s, 1360, __mem_alloc(65536))     // ptr_drop_ty (8192 * 8B)
+    gset(s, 1368, 0)                      // drop_sp
+    gset(s, 1376, __mem_alloc(4096))      // ptr_loop_drop_sp (512 * 8B)
     return s
 }
 
@@ -397,19 +407,100 @@ fn ty_is_box(s: i64, t: i64) -> bool {
     return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 9
 }
 
+fn ty_is_imm_ref(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 10
+}
+
+fn ty_is_mut_ref(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 11
+}
+
+fn ty_is_ref(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    let k = i64_get(gget(s, 792) + __bit_shl(t, 5), 0)
+    return k == 10 || k == 11
+}
+
+fn ty_is_vec(s: i64, t: i64) -> bool {
+    if t < 17 { return false }
+    return i64_get(gget(s, 792) + __bit_shl(t, 5), 0) == 12
+}
+
+fn ty_needs_drop_d(s: i64, t: i64, d: i64) -> bool {
+    if t < 17 || d > 16 { return false }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 12 { return true }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            if ty_needs_drop_d(s, i64_get(field_at(s, fs + i), 16), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            if ty_needs_drop_d(s, i64_get(pay_at(s, ps + i), 0), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+fn ty_needs_drop(s: i64, t: i64) -> bool {
+    return ty_needs_drop_d(s, t, 0)
+}
+
 fn ty_res_err(s: i64, t: i64) -> i64 {
     if t < 17 { return 0 }
     return i64_get(gget(s, 792) + __bit_shl(t, 5), 24)
 }
 
+fn ty_is_move_d(s: i64, t: i64, d: i64) -> bool {
+    if t < 17 || d > 16 { return false }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 11 || k == 12 { return true }
+    if k == 7 { return ty_is_move_d(s, i64_get(p, 8), d + 1) }
+    if k == 8 { return ty_is_move_d(s, i64_get(p, 8), d + 1) || ty_is_move_d(s, i64_get(p, 24), d + 1) }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            if ty_is_move_d(s, i64_get(field_at(s, fs + i), 16), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            if ty_is_move_d(s, i64_get(pay_at(s, ps + i), 0), d + 1) { return true }
+            i = i + 1
+        }
+    }
+    return false
+}
+
 fn ty_is_move(s: i64, t: i64) -> bool {
-    return ty_is_box(s, t)
+    return ty_is_move_d(s, t, 0)
 }
 
 fn ty_is_agg(s: i64, t: i64) -> bool {
     if t < 17 { return false }
     let k = i64_get(gget(s, 792) + __bit_shl(t, 5), 0)
-    return k == 1 || k == 3 || k == 4 || k == 5 || k == 7 || k == 8
+    return k == 1 || k == 3 || k == 4 || k == 5 || k == 7 || k == 8 || k == 12
 }
 
 fn ty_is_pair(s: i64, t: i64) -> bool {
@@ -451,6 +542,7 @@ fn ty_size(s: i64, t: i64) -> i64 {
         if s1 >= s2 { return 8 + s1 }
         return 8 + s2
     }
+    if k == 12 { return 24 }
     return 8
 }
 
@@ -585,7 +677,7 @@ fn ty_intern(s: i64, kind: i64, elem_ty: i64, n: i64) -> i64 {
         mut i: i64 = 17
         while i < cnt {
             let p = tb + __bit_shl(i, 5)
-            if i64_get(p, 0) == kind && i64_get(p, 8) == elem_ty && (kind == 7 || kind == 9 || i64_get(p, 16) == n) {
+            if i64_get(p, 0) == kind && i64_get(p, 8) == elem_ty && (kind == 7 || kind == 9 || kind == 10 || kind == 11 || kind == 12 || i64_get(p, 16) == n) {
                 return i
             }
             i = i + 1
@@ -686,6 +778,9 @@ fn ty_can_widen(src: i64, dst: i64) -> bool {
 fn ty_compat(s: i64, src: i64, dst: i64) -> bool {
     if ty_can_widen(src, dst) { return true }
     if ty_is_array(s, src) && ty_is_slice(s, dst) && ty_elem(s, src) == ty_elem(s, dst) {
+        return true
+    }
+    if ty_is_mut_ref(s, src) && ty_is_imm_ref(s, dst) && ty_elem(s, src) == ty_elem(s, dst) {
         return true
     }
     return false
@@ -789,19 +884,26 @@ fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__print_buf") { return 20 }
     if str_eq_buf(p, n, "__run_exe") { return 21 }
     if str_eq_buf(p, n, "__exit") { return 22 }
+    if str_eq_buf(p, n, "__dir_create") { return 23 }
+    if str_eq_buf(p, n, "__dir_remove") { return 24 }
+    if str_eq_buf(p, n, "__file_attrs") { return 25 }
+    if str_eq_buf(p, n, "__dir_list") { return 26 }
+    if str_eq_buf(p, n, "__file_size") { return 27 }
+    if str_eq_buf(p, n, "__str_from_parts") { return 28 }
     return 0
 }
 
 fn intr_argc(id: i64) -> i64 {
     if id == 14 { return 0 }
     if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 { return 1 }
-    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 { return 2 }
-    if id == 17 || id == 18 { return 4 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 { return 2 }
+    if id == 17 || id == 18 || id == 26 { return 4 }
     return 3
 }
 
 fn intr_ret_ty(id: i64) -> i64 {
     if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 { return 1 }
+    if id == 28 { return 14 }
     return 5
 }
 
@@ -811,7 +913,7 @@ fn intr_param_ty(id: i64, idx: i64) -> i64 {
 }
 
 fn intr_is_sys(id: i64) -> bool {
-    return id == 1 || (id >= 14 && id <= 22)
+    return id == 1 || (id >= 14 && id <= 27)
 }
 
 fn intr_is_arg(id: i64) -> bool {
@@ -1007,7 +1109,7 @@ fn kw_lookup(p: i64, n: i64) -> i64 {
 
 fn tok_emit(s: i64, kind: i64, line: i64, col: i64, len: i64, val: i64) -> bool {
     let cnt = gget(s, 32)
-    if cnt >= 131072 {
+    if cnt >= 262144 {
         diag_err(s, "E013", "token buffer capacity exceeded")
         return false
     }
@@ -1466,6 +1568,23 @@ fn consume_gt(s: i64) -> bool {
 fn parse_type_tok(s: i64) -> i64 {
     let t = cur_tok(s)
     let k = i64_get(t, 0)
+    if k == 50 {
+        let bln = i64_get(t, 8)
+        let bcl = i64_get(t, 16)
+        tok_adv(s)
+        mut rk: i64 = 10
+        if cur_kind(s) == 11 {
+            rk = 11
+            tok_adv(s)
+        }
+        let inner = parse_type_tok(s)
+        if inner == 0 { return 0 }
+        if inner == 1 {
+            diag_at(s, "E026", "cannot create reference to 'void'", bln, bcl)
+            return 0
+        }
+        return ty_intern(s, rk, inner, 0)
+    }
     if k == 4 {
         let bln = i64_get(t, 8)
         let bcl = i64_get(t, 16)
@@ -1577,6 +1696,17 @@ fn parse_type_tok(s: i64) -> i64 {
             if inner == 0 { return 0 }
             if !consume_gt(s) { return 0 }
             return ty_intern(s, 9, inner, 0)
+        }
+        if str_eq_buf(gget(s, 0) + toff, tlen, "Vec") || str_eq_buf(gget(s, 0) + toff, tlen, "Vector") {
+            tok_adv(s)
+            let inner = parse_type_tok(s)
+            if inner == 0 { return 0 }
+            if inner == 1 {
+                diag_at(s, "E026", "Vec element cannot have type 'void'", i64_get(t, 8), i64_get(t, 16))
+                return 0
+            }
+            if !consume_gt(s) { return 0 }
+            return ty_intern(s, 12, inner, 24)
         }
         if str_eq_buf(gget(s, 0) + toff, tlen, "Result") {
             tok_adv(s)
@@ -2221,7 +2351,8 @@ fn parse_primary(s: i64) -> i64 {
             let vlen = i64_get(vt, 24)
             let voff = i64_get(vt, 32)
             tok_adv(s)
-            if str_eq_buf(gget(s, 0) + noff, nlen, "Box") && str_eq_buf(gget(s, 0) + voff, vlen, "new") && cur_kind(s) == 4 {
+            if str_eq_buf(gget(s, 0) + noff, nlen, "Box") && (str_eq_buf(gget(s, 0) + voff, vlen, "new") || str_eq_buf(gget(s, 0) + voff, vlen, "try_new")) && cur_kind(s) == 4 {
+                let is_try = str_eq_buf(gget(s, 0) + voff, vlen, "try_new")
                 let saved_al = gget(s, 1056)
                 gset(s, 1056, 1)
                 tok_adv(s)
@@ -2235,7 +2366,32 @@ fn parse_primary(s: i64) -> i64 {
                 }
                 tok_adv(s)
                 gset(s, 1056, saved_al)
-                let idx = ast_alloc(s, 40, ln, cl)
+                mut ak: i64 = 40
+                if is_try { ak = 47 }
+                let idx = ast_alloc(s, ak, ln, cl)
+                if idx < 0 { return -1 }
+                i64_set(ast_at(s, idx), 24, arg)
+                return idx
+            }
+            if (str_eq_buf(gget(s, 0) + noff, nlen, "Vec") || str_eq_buf(gget(s, 0) + noff, nlen, "Vector")) && (str_eq_buf(gget(s, 0) + voff, vlen, "new") || str_eq_buf(gget(s, 0) + voff, vlen, "with_capacity")) && cur_kind(s) == 4 {
+                let is_wc = str_eq_buf(gget(s, 0) + voff, vlen, "with_capacity")
+                let saved_al = gget(s, 1056)
+                gset(s, 1056, 1)
+                tok_adv(s)
+                mut arg: i64 = -1
+                if is_wc {
+                    arg = parse_expr(s)
+                    if arg < 0 { gset(s, 1056, saved_al); return -1 }
+                }
+                if cur_kind(s) != 5 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected ')' after Vec constructor", i64_get(t2, 8), i64_get(t2, 16))
+                    gset(s, 1056, saved_al)
+                    return -1
+                }
+                tok_adv(s)
+                gset(s, 1056, saved_al)
+                let idx = ast_alloc(s, 48, ln, cl)
                 if idx < 0 { return -1 }
                 i64_set(ast_at(s, idx), 24, arg)
                 return idx
@@ -2365,6 +2521,29 @@ fn parse_unary(s: i64) -> i64 {
         let p = ast_at(s, idx)
         i64_set(p, 24, 3)
         i64_set(p, 32, ex)
+        return idx
+    }
+    if k == 50 {
+        tok_adv(s)
+        mut ak: i64 = 44
+        if cur_kind(s) == 11 {
+            ak = 45
+            tok_adv(s)
+        }
+        let ex = parse_unary(s)
+        if ex < 0 { return -1 }
+        let idx = ast_alloc(s, ak, ln, cl)
+        if idx < 0 { return -1 }
+        i64_set(ast_at(s, idx), 24, ex)
+        return idx
+    }
+    if k == 20 {
+        tok_adv(s)
+        let ex = parse_unary(s)
+        if ex < 0 { return -1 }
+        let idx = ast_alloc(s, 46, ln, cl)
+        if idx < 0 { return -1 }
+        i64_set(ast_at(s, idx), 24, ex)
         return idx
     }
     return parse_postfix_ops(s, parse_primary(s))
@@ -2685,6 +2864,26 @@ fn parse_block(s: i64) -> i64 {
             i64_set(p, 56, init)
             if !push_stmt_tmp(s, idx) { return -1 }
             if !need_stmt_sep(s) { return -1 }
+        } else if k == 20 {
+            let nln = i64_get(t, 8)
+            let ncl = i64_get(t, 16)
+            let lhs = parse_unary(s)
+            if lhs < 0 { return -1 }
+            if cur_kind(s) != 17 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected '=' in dereference assignment", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+            tok_adv(s)
+            let rhs = parse_expr(s)
+            if rhs < 0 { return -1 }
+            let idx = ast_alloc(s, 31, nln, ncl)
+            if idx < 0 { return -1 }
+            let p = ast_at(s, idx)
+            i64_set(p, 24, lhs)
+            i64_set(p, 32, rhs)
+            if !push_stmt_tmp(s, idx) { return -1 }
+            if !need_stmt_sep(s) { return -1 }
         } else if k == 1 {
             let nln = i64_get(t, 8)
             let ncl = i64_get(t, 16)
@@ -2805,9 +3004,11 @@ fn parse_block(s: i64) -> i64 {
                 } else {
                     let ce = parse_call_rest(s, nlen, noff, nln, ncl)
                     if ce < 0 { return -1 }
+                    let ce2 = parse_postfix_ops(s, ce)
+                    if ce2 < 0 { return -1 }
                     let idx = ast_alloc(s, 23, nln, ncl)
                     if idx < 0 { return -1 }
-                    i64_set(ast_at(s, idx), 24, ce)
+                    i64_set(ast_at(s, idx), 24, ce2)
                     if !push_stmt_tmp(s, idx) { return -1 }
                     if !need_stmt_sep(s) { return -1 }
                 }
@@ -3070,6 +3271,34 @@ fn load_and_parse_mod(s: i64, p_ptr: i64, p_len: i64, ln: i64, cl: i64) -> i64 {
     return mid
 }
 
+fn resolve_std_mod(sub_ptr: i64, sub_len: i64, out_buf: i64) -> i64 {
+    let exe_p = __mem_alloc(1024)
+    let exe_n = __arg_copy(0, exe_p, 1023)
+    let dlen = mod_dir_len(exe_p, exe_n)
+    // Candidate 1: <exe_dir>std\<subpath>
+    if dlen > 0 {
+        __mem_copy(out_buf, exe_p, dlen)
+        __mem_copy(out_buf + dlen, __str_ptr("std\\"), 4)
+        __mem_copy(out_buf + dlen + 4, sub_ptr, sub_len)
+        if __file_attrs(out_buf, dlen + 4 + sub_len) >= 0 { return dlen + 4 + sub_len }
+        // Candidate 2: <exe_dir>..\std\<subpath> (portable ZIP: bin\av.exe + std\)
+        __mem_copy(out_buf, exe_p, dlen)
+        __mem_copy(out_buf + dlen, __str_ptr("..\\std\\"), 7)
+        __mem_copy(out_buf + dlen + 7, sub_ptr, sub_len)
+        if __file_attrs(out_buf, dlen + 7 + sub_len) >= 0 { return dlen + 7 + sub_len }
+        // Candidate 3: <exe_dir>..\..\std\<subpath> (repo: build\compiler\av.exe + std\)
+        __mem_copy(out_buf, exe_p, dlen)
+        __mem_copy(out_buf + dlen, __str_ptr("..\\..\\std\\"), 10)
+        __mem_copy(out_buf + dlen + 10, sub_ptr, sub_len)
+        if __file_attrs(out_buf, dlen + 10 + sub_len) >= 0 { return dlen + 10 + sub_len }
+    }
+    // Fallback: D:\AVON\std\<subpath>
+    let pfx = "D:\\AVON\\std\\"
+    __mem_copy(out_buf, __str_ptr(pfx), 12)
+    __mem_copy(out_buf + 12, sub_ptr, sub_len)
+    return 12 + sub_len
+}
+
 fn parse_module_decls(s: i64, mid: i64) -> bool {
     let local_imps = __mem_alloc(512)
     mut local_icnt: i64 = 0
@@ -3107,27 +3336,36 @@ fn parse_module_decls(s: i64, mid: i64) -> bool {
             if str_eq_buf(src + s0_off, s0_len, "std") && scnt >= 2 {
                 let s1_off = i64_get(seg_offs, 8)
                 let s1_len = i64_get(seg_lens, 8)
-                let pfx = "D:\\AVON\\std\\"
-                __mem_copy(pbuf, __str_ptr(pfx), 12)
-                plen = 12
+                let sbuf = __mem_alloc(256)
+                mut slen: i64 = 0
                 if str_eq_buf(src + s1_off, s1_len, "io") {
                     let sub = "io\\io.av"
-                    __mem_copy(pbuf + plen, __str_ptr(sub), 8); plen = plen + 8
+                    __mem_copy(sbuf, __str_ptr(sub), 8); slen = 8
                 } else if str_eq_buf(src + s1_off, s1_len, "math") {
                     let sub = "math\\math.av"
-                    __mem_copy(pbuf + plen, __str_ptr(sub), 12); plen = plen + 12
+                    __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
                 } else if str_eq_buf(src + s1_off, s1_len, "string") {
                     let sub = "strings\\string.av"
-                    __mem_copy(pbuf + plen, __str_ptr(sub), 17); plen = plen + 17
+                    __mem_copy(sbuf, __str_ptr(sub), 17); slen = 17
                 } else if str_eq_buf(src + s1_off, s1_len, "array") {
                     let sub = "array\\array.av"
-                    __mem_copy(pbuf + plen, __str_ptr(sub), 14); plen = plen + 14
+                    __mem_copy(sbuf, __str_ptr(sub), 14); slen = 14
+                } else if str_eq_buf(src + s1_off, s1_len, "fs") {
+                    let sub = "filesystem\\fs.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
+                } else if str_eq_buf(src + s1_off, s1_len, "path") {
+                    let sub = "path\\path.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+                } else if str_eq_buf(src + s1_off, s1_len, "collections") {
+                    let sub = "collections\\collections.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 26); slen = 26
                 } else {
-                    __mem_copy(pbuf + plen, src + s1_off, s1_len); plen = plen + s1_len
-                    u8_set(pbuf, plen, 92); plen = plen + 1
-                    __mem_copy(pbuf + plen, src + s1_off, s1_len); plen = plen + s1_len
-                    __mem_copy(pbuf + plen, __str_ptr(".av"), 3); plen = plen + 3
+                    __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
+                    u8_set(sbuf, slen, 92); slen = slen + 1
+                    __mem_copy(sbuf + slen, src + s1_off, s1_len); slen = slen + s1_len
+                    __mem_copy(sbuf + slen, __str_ptr(".av"), 3); slen = slen + 3
                 }
+                plen = resolve_std_mod(sbuf, slen, pbuf)
             } else {
                 let mp = mod_at(s, mid)
                 let cur_p = gget(s, 1216) + i64_get(mp, 0)
@@ -3579,6 +3817,12 @@ fn sym_add(s: i64, noff: i64, nlen: i64, ty: i64, is_mut: i64, line: i64, col: i
     i64_set(sp, 48, lid)
     i64_set(sp, 56, gget(s, 200))
     i64_set(gget(s, 1176), __bit_shl(sid, 3), 0)
+    i64_set(gget(s, 1264), __bit_shl(sid, 3), 0)
+    i64_set(gget(s, 1272), __bit_shl(sid, 3), 0)
+    i64_set(gget(s, 1280), __bit_shl(sid, 3), 0)
+    i64_set(gget(s, 1288), __bit_shl(sid, 3), -1)
+    i64_set(gget(s, 1296), __bit_shl(sid, 3), 0)
+    i64_set(gget(s, 1304), __bit_shl(sid, 3), 0)
     gset(s, 488, lid + 1)
     i64_set(gget(s, 184), __bit_shl(act, 3), sid)
     gset(s, 192, act + 1)
@@ -3595,11 +3839,195 @@ fn check_not_moved(s: i64, sid: i64, ln: i64, cl: i64) -> bool {
     return true
 }
 
+fn check_not_borrowed(s: i64, sid: i64, ln: i64, cl: i64, msg: str) -> bool {
+    let ml = i64_get(gget(s, 1272), __bit_shl(sid, 3))
+    if ml != 0 {
+        diag_at_note(s, "E092", msg, ln, cl, "mutably borrowed on line ", ml)
+        return false
+    }
+    let ic = i64_get(gget(s, 1264), __bit_shl(sid, 3))
+    if ic > 0 {
+        let il = i64_get(gget(s, 1280), __bit_shl(sid, 3))
+        diag_at_note(s, "E092", msg, ln, cl, "borrowed on line ", il)
+        return false
+    }
+    return true
+}
+
+fn check_can_borrow(s: i64, sid: i64, is_mut: i64, ln: i64, cl: i64) -> bool {
+    let ml = i64_get(gget(s, 1272), __bit_shl(sid, 3))
+    if ml != 0 {
+        diag_at_note(s, "E091", "cannot borrow value while it is mutably borrowed", ln, cl, "mutably borrowed on line ", ml)
+        return false
+    }
+    if is_mut != 0 {
+        let ic = i64_get(gget(s, 1264), __bit_shl(sid, 3))
+        if ic > 0 {
+            let il = i64_get(gget(s, 1280), __bit_shl(sid, 3))
+            diag_at_note(s, "E091", "cannot mutably borrow value while it is immutably borrowed", ln, cl, "borrowed on line ", il)
+            return false
+        }
+    }
+    return true
+}
+
+fn expr_is_place(s: i64, idx: i64) -> bool {
+    let k = i64_get(ast_at(s, idx), 0)
+    return k == 9 || k == 30 || k == 26 || k == 46
+}
+
+fn expr_root_sym(s: i64, idx: i64) -> i64 {
+    mut cur = idx
+    while cur >= 0 {
+        let p = ast_at(s, cur)
+        let k = i64_get(p, 0)
+        if k == 9 { return i64_get(p, 40) }
+        if k == 30 || k == 26 { cur = i64_get(p, 24) }
+        else { return -1 }
+    }
+    return -1
+}
+
+fn expr_place_is_mut(s: i64, idx: i64) -> bool {
+    mut cur = idx
+    while cur >= 0 {
+        let p = ast_at(s, cur)
+        let k = i64_get(p, 0)
+        if k == 9 {
+            let sid = i64_get(p, 40)
+            let ty = i64_get(sym_at(s, sid), 16)
+            if ty_is_mut_ref(s, ty) { return true }
+            if ty_is_imm_ref(s, ty) { return false }
+            return i64_get(sym_at(s, sid), 24) != 0
+        }
+        if k == 46 {
+            let op_ty = ast_expr_ty(s, i64_get(p, 24))
+            return ty_is_mut_ref(s, op_ty)
+        }
+        if k == 30 || k == 26 {
+            let b = i64_get(p, 24)
+            let bty = ast_expr_ty(s, b)
+            if ty_is_mut_ref(s, bty) { return true }
+            if ty_is_imm_ref(s, bty) { return false }
+            cur = b
+        } else {
+            return false
+        }
+    }
+    return false
+}
+
+fn expr_ref_origin(s: i64, idx: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 44 || k == 45 {
+        let op = i64_get(p, 24)
+        let rsid = expr_root_sym(s, op)
+        if rsid >= 0 {
+            let rty = i64_get(sym_at(s, rsid), 16)
+            if ty_is_ref(s, rty) { return i64_get(gget(s, 1288), __bit_shl(rsid, 3)) }
+            return rsid
+        }
+        if i64_get(ast_at(s, op), 0) == 46 {
+            return expr_ref_origin(s, i64_get(ast_at(s, op), 24))
+        }
+        return -1
+    }
+    if k == 9 {
+        let sid = i64_get(p, 40)
+        return i64_get(gget(s, 1288), __bit_shl(sid, 3))
+    }
+    if k == 28 {
+        let mid = __bit_and(i64_get(p, 56), 65535)
+        if mid == 21 || mid == 22 { return expr_root_sym(s, i64_get(p, 24)) }
+    }
+    return -1
+}
+
+fn expr_ref_depth(s: i64, idx: i64) -> i64 {
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    if k == 44 || k == 45 {
+        let op = i64_get(p, 24)
+        let rsid = expr_root_sym(s, op)
+        if rsid >= 0 {
+            let rty = i64_get(sym_at(s, rsid), 16)
+            if ty_is_ref(s, rty) { return i64_get(gget(s, 1304), __bit_shl(rsid, 3)) }
+            return i64_get(sym_at(s, rsid), 56)
+        }
+        if i64_get(ast_at(s, op), 0) == 46 {
+            return expr_ref_depth(s, i64_get(ast_at(s, op), 24))
+        }
+        return 0
+    }
+    if k == 9 {
+        let sid = i64_get(p, 40)
+        return i64_get(gget(s, 1304), __bit_shl(sid, 3))
+    }
+    if k == 28 {
+        let mid = __bit_and(i64_get(p, 56), 65535)
+        if mid == 21 || mid == 22 {
+            let rsid = expr_root_sym(s, i64_get(p, 24))
+            if rsid >= 0 { return i64_get(sym_at(s, rsid), 56) }
+        }
+    }
+    return 0
+}
+
+fn release_sym_borrow(s: i64, sid: i64) {
+    let tgt = i64_get(gget(s, 1288), __bit_shl(sid, 3))
+    if tgt >= 0 {
+        if i64_get(gget(s, 1296), __bit_shl(sid, 3)) != 0 {
+            i64_set(gget(s, 1272), __bit_shl(tgt, 3), 0)
+        } else {
+            let c = i64_get(gget(s, 1264), __bit_shl(tgt, 3))
+            if c > 0 { i64_set(gget(s, 1264), __bit_shl(tgt, 3), c - 1) }
+        }
+        i64_set(gget(s, 1288), __bit_shl(sid, 3), -1)
+    }
+}
+
+fn release_borrows_from(s: i64, act0: i64) {
+    let act = gget(s, 192)
+    let sc = gget(s, 184)
+    mut i = act0
+    while i < act {
+        let sid = i64_get(sc, __bit_shl(i, 3))
+        release_sym_borrow(s, sid)
+        i = i + 1
+    }
+}
+
+fn bind_ref_borrow(s: i64, sid: i64, rhs: i64, ty: i64, ln: i64) {
+    if !ty_is_ref(s, ty) { return }
+    let tgt = expr_ref_origin(s, rhs)
+    let dp = expr_ref_depth(s, rhs)
+    mut bm: i64 = 0
+    if ty_is_mut_ref(s, ty) { bm = 1 }
+    i64_set(gget(s, 1288), __bit_shl(sid, 3), tgt)
+    i64_set(gget(s, 1296), __bit_shl(sid, 3), bm)
+    i64_set(gget(s, 1304), __bit_shl(sid, 3), dp)
+    if tgt >= 0 {
+        if bm != 0 {
+            i64_set(gget(s, 1272), __bit_shl(tgt, 3), ln)
+        } else {
+            i64_set(gget(s, 1264), __bit_shl(tgt, 3), i64_get(gget(s, 1264), __bit_shl(tgt, 3)) + 1)
+            i64_set(gget(s, 1280), __bit_shl(tgt, 3), ln)
+        }
+    }
+}
+
 fn maybe_move_expr(s: i64, ex_node: i64, ty: i64, ln: i64) {
     if !ty_is_move(s, ty) { return }
     let ep = ast_at(s, ex_node)
-    if i64_get(ep, 0) == 9 {
+    let ek = i64_get(ep, 0)
+    if ek == 46 {
+        diag_at(s, "E095", "cannot move out of borrowed reference", ln, i64_get(ep, 16))
+        return
+    }
+    if ek == 9 {
         let sid = i64_get(ep, 40)
+        if !check_not_borrowed(s, sid, ln, i64_get(ep, 16), "cannot move value while it is borrowed") { return }
         i64_set(gget(s, 1176), __bit_shl(sid, 3), ln)
     }
 }
@@ -3714,13 +4142,49 @@ fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
         }
         if argc > gget(s, 496) { gset(s, 496, argc) }
         let ps = i64_get(fp, 16)
+        let tmp_bt = __mem_alloc(128)
+        let tmp_bm = __mem_alloc(128)
+        mut tbc: i64 = 0
         mut i: i64 = 0
         while i < argc {
             let pty = i64_get(param_at(s, ps + i), 16)
             let aex = i64_get(gget(s, 136), __bit_shl(astart + i, 3))
-            if check_expr(s, aex, pty) == 0 { return 0 }
+            if check_expr(s, aex, pty) == 0 {
+                mut rj: i64 = 0
+                while rj < tbc {
+                    let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+                    if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+                    else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+                    rj = rj + 1
+                }
+                return 0
+            }
             maybe_move_expr(s, aex, pty, ln)
+            if gget(s, 464) != 0 { return 0 }
+            let ak = i64_get(ast_at(s, aex), 0)
+            if (ak == 44 || ak == 45) && tbc < 16 {
+                let btgt = expr_ref_origin(s, aex)
+                if btgt >= 0 {
+                    i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
+                    if ak == 45 {
+                        i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
+                        i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
+                    } else {
+                        i64_set(tmp_bm, __bit_shl(tbc, 3), 0)
+                        i64_set(gget(s, 1264), __bit_shl(btgt, 3), i64_get(gget(s, 1264), __bit_shl(btgt, 3)) + 1)
+                        i64_set(gget(s, 1280), __bit_shl(btgt, 3), ln)
+                    }
+                    tbc = tbc + 1
+                }
+            }
             i = i + 1
+        }
+        mut rj: i64 = 0
+        while rj < tbc {
+            let rtgt = i64_get(tmp_bt, __bit_shl(rj, 3))
+            if i64_get(tmp_bm, __bit_shl(rj, 3)) != 0 { i64_set(gget(s, 1272), __bit_shl(rtgt, 3), 0) }
+            else { i64_set(gget(s, 1264), __bit_shl(rtgt, 3), i64_get(gget(s, 1264), __bit_shl(rtgt, 3)) - 1) }
+            rj = rj + 1
         }
         ret_ty = i64_get(fp, 32)
         tag = fid
@@ -3766,8 +4230,12 @@ fn check_method_call(s: i64, idx: i64) -> i64 {
     let argc = __bit_shr(ameta, 32)
     let ln = i64_get(p, 8)
     let cl = i64_get(p, 16)
-    let rty = check_expr(s, recv, 0)
-    if rty == 0 { return 0 }
+    let raw_rty = check_expr(s, recv, 0)
+    if raw_rty == 0 { return 0 }
+    mut rty = raw_rty
+    if ty_is_ref(s, rty) && (ty_elem(s, rty) == 14 || ty_is_array(s, ty_elem(s, rty)) || ty_is_slice(s, ty_elem(s, rty)) || ty_is_box(s, ty_elem(s, rty)) || ty_is_vec(s, ty_elem(s, rty))) {
+        rty = ty_elem(s, rty)
+    }
     let mp = gget(s, 0) + moff
     let ca = gget(s, 136)
     mut mid: i64 = 0
@@ -3867,10 +4335,13 @@ fn check_method_call(s: i64, idx: i64) -> i64 {
             mid = 17; ret_ty = inner
         } else if str_eq_buf(mp, mlen, "set") {
             if argc != 1 { diag_at(s, "E051", "Box.set(val) takes 1 argument", ln, cl); return 0 }
-            let rp = ast_at(s, recv)
-            if i64_get(rp, 0) != 9 || i64_get(sym_at(s, i64_get(rp, 40)), 24) == 0 {
+            if !expr_place_is_mut(s, recv) {
                 diag_at(s, "E064", "cannot call 'set' on immutable Box", ln, cl)
                 return 0
+            }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_not_borrowed(s, rsid, ln, cl, "cannot mutate Box while it is borrowed") { return 0 }
             }
             let aex = i64_get(ca, __bit_shl(astart, 3))
             if check_expr(s, aex, inner) == 0 { return 0 }
@@ -3878,17 +4349,111 @@ fn check_method_call(s: i64, idx: i64) -> i64 {
             mid = 18; ret_ty = 1
         } else if str_eq_buf(mp, mlen, "free") {
             if argc != 0 { diag_at(s, "E051", "Box.free() takes 0 arguments", ln, cl); return 0 }
+            if ty_is_ref(s, raw_rty) { diag_at(s, "E095", "cannot free borrowed Box", ln, cl); return 0 }
             maybe_move_expr(s, recv, rty, ln)
             mid = 19; ret_ty = 1
+        } else if str_eq_buf(mp, mlen, "into_inner") {
+            if argc != 0 { diag_at(s, "E051", "Box.into_inner() takes 0 arguments", ln, cl); return 0 }
+            if ty_is_ref(s, raw_rty) { diag_at(s, "E095", "cannot move out of borrowed Box", ln, cl); return 0 }
+            maybe_move_expr(s, recv, rty, ln)
+            mid = 20; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "as_ref") {
+            if argc != 0 { diag_at(s, "E051", "Box.as_ref() takes 0 arguments", ln, cl); return 0 }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_can_borrow(s, rsid, 0, ln, cl) { return 0 }
+            }
+            mid = 21; ret_ty = ty_intern(s, 10, inner, 0)
+        } else if str_eq_buf(mp, mlen, "as_mut") {
+            if argc != 0 { diag_at(s, "E051", "Box.as_mut() takes 0 arguments", ln, cl); return 0 }
+            if !expr_place_is_mut(s, recv) {
+                diag_at(s, "E090", "cannot borrow immutable Box as mutable", ln, cl)
+                return 0
+            }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_can_borrow(s, rsid, 1, ln, cl) { return 0 }
+            }
+            mid = 22; ret_ty = ty_intern(s, 11, inner, 0)
         } else {
             diag_at(s, "E063", "unknown method on Box<T>", ln, cl)
+            return 0
+        }
+    } else if ty_is_vec(s, rty) {
+        let inner = ty_elem(s, rty)
+        if str_eq_buf(mp, mlen, "len") {
+            if argc != 0 { diag_at(s, "E051", "Vec.len() takes 0 arguments", ln, cl); return 0 }
+            mid = 23; ret_ty = 5
+        } else if str_eq_buf(mp, mlen, "capacity") {
+            if argc != 0 { diag_at(s, "E051", "Vec.capacity() takes 0 arguments", ln, cl); return 0 }
+            mid = 24; ret_ty = 5
+        } else if str_eq_buf(mp, mlen, "is_empty") {
+            if argc != 0 { diag_at(s, "E051", "Vec.is_empty() takes 0 arguments", ln, cl); return 0 }
+            mid = 25; ret_ty = 12
+        } else if str_eq_buf(mp, mlen, "push") {
+            if argc != 1 { diag_at(s, "E051", "Vec.push(val) takes 1 argument", ln, cl); return 0 }
+            if !expr_place_is_mut(s, recv) { diag_at(s, "E064", "cannot call 'push' on immutable Vec", ln, cl); return 0 }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_not_borrowed(s, rsid, ln, cl, "cannot mutate Vec while it is borrowed") { return 0 }
+            }
+            let aex = i64_get(ca, __bit_shl(astart, 3))
+            if check_expr(s, aex, inner) == 0 { return 0 }
+            maybe_move_expr(s, aex, inner, ln)
+            mid = 26; ret_ty = 1
+        } else if str_eq_buf(mp, mlen, "pop") {
+            if argc != 0 { diag_at(s, "E051", "Vec.pop() takes 0 arguments", ln, cl); return 0 }
+            if !expr_place_is_mut(s, recv) { diag_at(s, "E064", "cannot call 'pop' on immutable Vec", ln, cl); return 0 }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_not_borrowed(s, rsid, ln, cl, "cannot mutate Vec while it is borrowed") { return 0 }
+            }
+            mid = 27; ret_ty = ty_intern(s, 7, inner, 0)
+        } else if str_eq_buf(mp, mlen, "get") {
+            if argc != 1 { diag_at(s, "E051", "Vec.get(index) takes 1 argument", ln, cl); return 0 }
+            let it = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if it == 0 { return 0 }
+            if !ty_is_int(it) { diag_at(s, "E062", "Vec index must be an integer", ln, cl); return 0 }
+            mid = 28; ret_ty = ty_intern(s, 7, inner, 0)
+        } else if str_eq_buf(mp, mlen, "set") {
+            if argc != 2 { diag_at(s, "E051", "Vec.set(index, val) takes 2 arguments", ln, cl); return 0 }
+            if !expr_place_is_mut(s, recv) { diag_at(s, "E064", "cannot call 'set' on immutable Vec", ln, cl); return 0 }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_not_borrowed(s, rsid, ln, cl, "cannot mutate Vec while it is borrowed") { return 0 }
+            }
+            let it = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if it == 0 { return 0 }
+            if !ty_is_int(it) { diag_at(s, "E062", "Vec index must be an integer", ln, cl); return 0 }
+            let aex = i64_get(ca, __bit_shl(astart + 1, 3))
+            if check_expr(s, aex, inner) == 0 { return 0 }
+            maybe_move_expr(s, aex, inner, ln)
+            mid = 29; ret_ty = 1
+        } else if str_eq_buf(mp, mlen, "clear") {
+            if argc != 0 { diag_at(s, "E051", "Vec.clear() takes 0 arguments", ln, cl); return 0 }
+            if !expr_place_is_mut(s, recv) { diag_at(s, "E064", "cannot call 'clear' on immutable Vec", ln, cl); return 0 }
+            let rsid = expr_root_sym(s, recv)
+            if rsid >= 0 && !ty_is_ref(s, raw_rty) {
+                if !check_not_borrowed(s, rsid, ln, cl, "cannot mutate Vec while it is borrowed") { return 0 }
+            }
+            mid = 30; ret_ty = 1
+        } else if str_eq_buf(mp, mlen, "as_slice") {
+            if argc != 0 { diag_at(s, "E051", "Vec.as_slice() takes 0 arguments", ln, cl); return 0 }
+            mid = 31; ret_ty = ty_intern(s, 2, inner, 0)
+        } else if str_eq_buf(mp, mlen, "free") {
+            if argc != 0 { diag_at(s, "E051", "Vec.free() takes 0 arguments", ln, cl); return 0 }
+            if ty_is_ref(s, raw_rty) { diag_at(s, "E095", "cannot free borrowed Vec", ln, cl); return 0 }
+            maybe_move_expr(s, recv, rty, ln)
+            mid = 32; ret_ty = 1
+        } else {
+            diag_at(s, "E063", "unknown method on Vec<T>", ln, cl)
             return 0
         }
     } else {
         diag_at(s, "E063", "unknown method on type", ln, cl)
         return 0
     }
-    i64_set(p, 56, __bit_or(__bit_or(mid, __bit_shl(rty, 16)), __bit_shl(ret_ty, 32)))
+    i64_set(p, 56, __bit_or(__bit_or(mid, __bit_shl(raw_rty, 16)), __bit_shl(ret_ty, 32)))
     return ret_ty
 }
 
@@ -3981,6 +4546,20 @@ fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
         if et == 0 { return 0 }
         let ntid = ty_intern(s, 9, et, 0)
         i64_set(tb + __bit_shl(ntid, 5), 16, 8)
+        return ntid
+    }
+    if k == 10 || k == 11 {
+        let et = resolve_type(s, i64_get(p, 8), depth + 1)
+        if et == 0 { return 0 }
+        let ntid = ty_intern(s, k, et, 0)
+        i64_set(tb + __bit_shl(ntid, 5), 16, 8)
+        return ntid
+    }
+    if k == 12 {
+        let et = resolve_type(s, i64_get(p, 8), depth + 1)
+        if et == 0 { return 0 }
+        let ntid = ty_intern(s, 12, et, 24)
+        i64_set(tb + __bit_shl(ntid, 5), 16, 24)
         return ntid
     }
     return tid
@@ -4325,8 +4904,10 @@ fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
         i64_set(p, 24, stid)
         ty = stid
     } else if k == 30 {
-        let bty = check_expr(s, i64_get(p, 24), 0)
-        if bty == 0 { return 0 }
+        let raw_bty = check_expr(s, i64_get(p, 24), 0)
+        if raw_bty == 0 { return 0 }
+        mut bty = raw_bty
+        if ty_is_ref(s, bty) { bty = ty_elem(s, bty) }
         let flen = i64_get(p, 40)
         let foff_or_idx = i64_get(p, 32)
         if flen == -1 {
@@ -4343,7 +4924,7 @@ fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
             let pp = pay_at(s, i64_get(tp, 8) + foff_or_idx)
             ty = i64_get(pp, 0)
             i64_set(p, 48, i64_get(pp, 8))
-            i64_set(p, 56, __bit_or(bty, __bit_shl(ty, 16)))
+            i64_set(p, 56, __bit_or(raw_bty, __bit_shl(ty, 16)))
         } else {
             if !ty_is_struct(s, bty) {
                 diag_at(s, "E075", "field access requires a struct value", ln, cl)
@@ -4358,7 +4939,7 @@ fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
             let fp = field_at(s, fid)
             ty = i64_get(fp, 16)
             i64_set(p, 48, i64_get(fp, 24))
-            i64_set(p, 56, __bit_or(bty, __bit_shl(ty, 16)))
+            i64_set(p, 56, __bit_or(raw_bty, __bit_shl(ty, 16)))
         }
     } else if k == 32 {
         let etid = resolve_type(s, i64_get(p, 24), 0)
@@ -4508,6 +5089,60 @@ fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
         }
         i64_set(p, 40, ty)
         i64_set(p, 48, ity)
+    } else if k == 44 || k == 45 {
+        let op = i64_get(p, 24)
+        if !expr_is_place(s, op) {
+            diag_at(s, "E094", "cannot borrow temporary rvalue; bind to a variable first", ln, cl)
+            return 0
+        }
+        let ity = check_expr(s, op, 0)
+        if ity == 0 { return 0 }
+        mut is_mut: i64 = 0
+        if k == 45 { is_mut = 1 }
+        if is_mut != 0 && !expr_place_is_mut(s, op) {
+            diag_at(s, "E090", "cannot borrow immutable value as mutable '&mut'", ln, cl)
+            return 0
+        }
+        let rsid = expr_ref_origin(s, idx)
+        if rsid >= 0 {
+            if !check_can_borrow(s, rsid, is_mut, ln, cl) { return 0 }
+        }
+        mut rk: i64 = 10
+        if is_mut != 0 { rk = 11 }
+        ty = ty_intern(s, rk, ity, 0)
+        i64_set(p, 40, ty)
+    } else if k == 46 {
+        let ity = check_expr(s, i64_get(p, 24), 0)
+        if ity == 0 { return 0 }
+        if !ty_is_ref(s, ity) {
+            diag_at(s, "E094", "cannot dereference non-reference value", ln, cl)
+            return 0
+        }
+        ty = ty_elem(s, ity)
+        i64_set(p, 40, ty)
+    } else if k == 47 {
+        let aex = i64_get(p, 24)
+        mut hint: i64 = 0
+        if ty_is_result(s, exp) && ty_is_box(s, ty_elem(s, exp)) { hint = ty_elem(s, ty_elem(s, exp)) }
+        let aty = check_expr(s, aex, hint)
+        if aty == 0 { return 0 }
+        maybe_move_expr(s, aex, aty, ln)
+        let bty = ty_intern(s, 9, aty, 0)
+        ty = ty_intern_result(s, bty, 14)
+        i64_set(p, 40, ty)
+    } else if k == 48 {
+        let aex = i64_get(p, 24)
+        if aex >= 0 {
+            let ct = check_expr(s, aex, 0)
+            if ct == 0 { return 0 }
+            if !ty_is_int(ct) { diag_at(s, "E021", "Vec::with_capacity requires an integer capacity", ln, cl); return 0 }
+        }
+        if !ty_is_vec(s, exp) {
+            diag_at(s, "E081", "cannot infer element type for 'Vec::new()'; provide an explicit Vec<T> type", ln, cl)
+            return 0
+        }
+        ty = exp
+        i64_set(p, 40, ty)
     }
     return ty
 }
@@ -4595,9 +5230,11 @@ fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
         }
         i64_set(p, 40, ty)
     } else if k == 26 {
-        let bty = check_expr(s, i64_get(p, 24), 0)
-        if bty == 0 { return 0 }
-        if !ty_is_array(s, bty) && !ty_is_slice(s, bty) {
+        let raw_bty = check_expr(s, i64_get(p, 24), 0)
+        if raw_bty == 0 { return 0 }
+        mut bty = raw_bty
+        if ty_is_ref(s, bty) { bty = ty_elem(s, bty) }
+        if !ty_is_array(s, bty) && !ty_is_slice(s, bty) && !ty_is_vec(s, bty) {
             diag_at(s, "E062", "cannot index non-array/non-slice value", ln, cl)
             return 0
         }
@@ -4609,11 +5246,11 @@ fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
         }
         ty = ty_elem(s, bty)
         i64_set(p, 40, ty)
-        i64_set(p, 48, bty)
+        i64_set(p, 48, raw_bty)
     } else if k == 28 {
         ty = check_method_call(s, idx)
         if ty == 0 { return 0 }
-    } else if k >= 29 && k <= 42 {
+    } else if k >= 29 && k <= 48 {
         ty = check_expr_ext(s, idx, exp)
         if ty == 0 { return 0 }
     } else if k == 11 {
@@ -4847,43 +5484,58 @@ fn sem_block(s: i64, blk: i64) -> bool {
                     if ty == 0 { ok = false }
                     else {
                         maybe_move_expr(s, i64_get(p, 56), ty, i64_get(p, 8))
-                        let sid = sym_add(s, noff, nlen, ty, __bit_and(flags, 1), i64_get(p, 8), i64_get(p, 16))
-                        if sid < 0 { ok = false }
+                        if gget(s, 464) != 0 { ok = false }
                         else {
-                            i64_set(p, 40, sid)
-                            i64_set(p, 48, __bit_or(flags, __bit_shl(ty, 32)))
+                            let sid = sym_add(s, noff, nlen, ty, __bit_and(flags, 1), i64_get(p, 8), i64_get(p, 16))
+                            if sid < 0 { ok = false }
+                            else {
+                                bind_ref_borrow(s, sid, i64_get(p, 56), ty, i64_get(p, 8))
+                                i64_set(p, 40, sid)
+                                i64_set(p, 48, __bit_or(flags, __bit_shl(ty, 32)))
+                            }
                         }
                     }
                 }
             }
         } else if k == 31 {
-            // AST_FIELD_ASSIGN: lhs chain of AST_FIELD / AST_INDEX rooted at IDENT
             let lhs = i64_get(p, 24)
             let fty = check_expr(s, lhs, 0)
             if fty == 0 { ok = false }
             else {
-                mut cur = lhs
-                mut root_mut = false
-                mut has_slice = false
-                while cur >= 0 {
-                    let ck = i64_get(ast_at(s, cur), 0)
-                    if ck == 30 || ck == 26 {
-                        if ck == 26 && ty_is_slice(s, i64_get(ast_at(s, cur), 48)) { has_slice = true }
-                        cur = i64_get(ast_at(s, cur), 24)
-                    } else if ck == 9 {
-                        let rsid = i64_get(ast_at(s, cur), 40)
-                        if i64_get(sym_at(s, rsid), 24) != 0 { root_mut = true }
-                        break
+                let lk = i64_get(ast_at(s, lhs), 0)
+                if lk == 46 {
+                    let op_ty = ast_expr_ty(s, i64_get(ast_at(s, lhs), 24))
+                    if !ty_is_mut_ref(s, op_ty) {
+                        diag_at(s, "E094", "cannot assign through immutable reference '&T'", i64_get(p, 8), i64_get(p, 16))
+                        ok = false
+                    }
+                } else {
+                    mut has_slice = false
+                    mut cur = lhs
+                    while cur >= 0 {
+                        let ck = i64_get(ast_at(s, cur), 0)
+                        if ck == 30 || ck == 26 {
+                            if ck == 26 && ty_is_slice(s, i64_get(ast_at(s, cur), 48)) { has_slice = true }
+                            cur = i64_get(ast_at(s, cur), 24)
+                        } else { break }
+                    }
+                    if !expr_place_is_mut(s, lhs) && !has_slice {
+                        diag_at(s, "E064", "cannot mutate field/element of immutable value", i64_get(p, 8), i64_get(p, 16))
+                        ok = false
                     } else {
-                        break
+                        let rsid = expr_root_sym(s, lhs)
+                        if rsid >= 0 && !ty_is_ref(s, i64_get(sym_at(s, rsid), 16)) {
+                            if !check_not_borrowed(s, rsid, i64_get(p, 8), i64_get(p, 16), "cannot mutate variable while it is borrowed") { ok = false }
+                        }
                     }
                 }
-                if !root_mut && !has_slice {
-                    diag_at(s, "E064", "cannot mutate field/element of immutable value", i64_get(p, 8), i64_get(p, 16))
-                    ok = false
-                } else {
+                if ok {
                     i64_set(p, 56, fty)
                     if check_expr(s, i64_get(p, 32), fty) == 0 { ok = false }
+                    else {
+                        maybe_move_expr(s, i64_get(p, 32), fty, i64_get(p, 8))
+                        if gget(s, 464) != 0 { ok = false }
+                    }
                 }
             }
         } else if k == 34 {
@@ -4895,12 +5547,19 @@ fn sem_block(s: i64, blk: i64) -> bool {
                 ok = false
             } else {
                 let sp = sym_at(s, sid)
-                let vty = i64_get(sp, 16)
-                if !ty_is_array(s, vty) && !ty_is_slice(s, vty) {
+                let raw_vty = i64_get(sp, 16)
+                mut vty = raw_vty
+                if ty_is_ref(s, vty) { vty = ty_elem(s, vty) }
+                if !ty_is_array(s, vty) && !ty_is_slice(s, vty) && !ty_is_vec(s, vty) {
                     diag_at(s, "E062", "cannot index non-array/non-slice value", i64_get(p, 8), i64_get(p, 16))
                     ok = false
-                } else if ty_is_array(s, vty) && i64_get(sp, 24) == 0 {
+                } else if ty_is_imm_ref(s, raw_vty) {
+                    diag_at(s, "E064", "cannot mutate element through immutable reference", i64_get(p, 8), i64_get(p, 16))
+                    ok = false
+                } else if !ty_is_mut_ref(s, raw_vty) && (ty_is_array(s, vty) || ty_is_vec(s, vty)) && i64_get(sp, 24) == 0 {
                     diag_at_note(s, "E064", "cannot mutate element of immutable array", i64_get(p, 8), i64_get(p, 16), "declared as immutable with 'let' on line ", i64_get(sp, 32))
+                    ok = false
+                } else if !ty_is_ref(s, raw_vty) && !check_not_borrowed(s, sid, i64_get(p, 8), i64_get(p, 16), "cannot mutate array while it is borrowed") {
                     ok = false
                 } else {
                     let it = check_expr(s, i64_get(p, 40), 0)
@@ -4924,13 +5583,29 @@ fn sem_block(s: i64, blk: i64) -> bool {
                 if i64_get(sp, 24) == 0 {
                     diag_at_note(s, "E020", "cannot assign to immutable variable", i64_get(p, 8), i64_get(p, 16), "declared as immutable with 'let' on line ", i64_get(sp, 32))
                     ok = false
+                } else if !check_not_borrowed(s, sid, i64_get(p, 8), i64_get(p, 16), "cannot assign to variable while it is borrowed") {
+                    ok = false
                 } else {
                     i64_set(p, 40, sid)
                     let sty = i64_get(sp, 16)
-                    if check_expr(s, i64_get(p, 48), sty) == 0 { ok = false }
+                    let rhs = i64_get(p, 48)
+                    if check_expr(s, rhs, sty) == 0 { ok = false }
                     else {
-                        maybe_move_expr(s, i64_get(p, 48), sty, i64_get(p, 8))
-                        i64_set(gget(s, 1176), __bit_shl(sid, 3), 0)
+                        maybe_move_expr(s, rhs, sty, i64_get(p, 8))
+                        if gget(s, 464) != 0 { ok = false }
+                        else {
+                            if ty_is_ref(s, sty) {
+                                let rdp = expr_ref_depth(s, rhs)
+                                if rdp > i64_get(sp, 56) {
+                                    diag_at(s, "E093", "borrowed value does not live long enough (dangling reference)", i64_get(p, 8), i64_get(p, 16))
+                                    ok = false
+                                } else {
+                                    release_sym_borrow(s, sid)
+                                    bind_ref_borrow(s, sid, rhs, sty, i64_get(p, 8))
+                                }
+                            }
+                            if ok { i64_set(gget(s, 1176), __bit_shl(sid, 3), 0) }
+                        }
                     }
                 }
             }
@@ -4969,6 +5644,11 @@ fn sem_block(s: i64, blk: i64) -> bool {
                 ok = false
             } else {
                 maybe_move_expr(s, ex, rty, i64_get(p, 8))
+                if gget(s, 464) != 0 { ok = false }
+                else if ty_is_ref(s, rty) && expr_ref_depth(s, ex) > 0 {
+                    diag_at(s, "E093", "cannot return reference to local variable (would dangle)", i64_get(p, 8), i64_get(p, 16))
+                    ok = false
+                }
             }
         } else if k == 14 {
             if !sem_if(s, idx) { ok = false }
@@ -4994,11 +5674,13 @@ fn sem_block(s: i64, blk: i64) -> bool {
             if incl == 2 {
                 let cty = check_expr(s, i64_get(mp, 32), 0)
                 if cty == 0 { ok = false }
-                else if !ty_is_array(s, cty) && !ty_is_slice(s, cty) {
-                    diag_at(s, "E062", "'for ... in' requires a range, array, or slice", i64_get(p, 8), i64_get(p, 16))
+                else if !ty_is_array(s, cty) && !ty_is_slice(s, cty) && !ty_is_vec(s, cty) && !(ty_is_ref(s, cty) && (ty_is_array(s, ty_elem(s, cty)) || ty_is_slice(s, ty_elem(s, cty)) || ty_is_vec(s, ty_elem(s, cty)))) {
+                    diag_at(s, "E062", "'for ... in' requires a range, array, slice, or Vec", i64_get(p, 8), i64_get(p, 16))
                     ok = false
                 } else {
-                    ety = ty_elem(s, cty)
+                    mut col_t = cty
+                    if ty_is_ref(s, col_t) { col_t = ty_elem(s, col_t) }
+                    ety = ty_elem(s, col_t)
                     i64_set(mp, 40, cty) // store collection type in mp.end_expr slot!
                 }
             } else {
@@ -5034,6 +5716,7 @@ fn sem_block(s: i64, blk: i64) -> bool {
         }
         i = i + 1
     }
+    release_borrows_from(s, act0)
     gset(s, 200, gget(s, 200) - 1)
     gset(s, 192, act0)
     return ok
@@ -5221,7 +5904,7 @@ fn sem_check(s: i64) -> bool {
 // ============================================================================
 fn ir_emit(s: i64, op: i64, dst: i64, op0: i64, op1: i64) -> bool {
     let cnt = gget(s, 240)
-    if cnt >= 262144 {
+    if cnt >= 524288 {
         diag_err(s, "E013", "A-IR buffer capacity exceeded")
         return false
     }
@@ -5268,13 +5951,105 @@ fn ast_expr_ty(s: i64, idx: i64) -> i64 {
     if k == 32 { return i64_get(p, 24) }
     if k == 33 { return i64_get(p, 40) }
     if k == 35 { return i64_get(p, 56) }
-    if k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 41 || k == 42 { return i64_get(p, 40) }
+    if k == 36 || k == 37 || k == 38 || k == 39 || k == 40 || k == 41 || k == 42 || k == 44 || k == 45 || k == 46 || k == 47 || k == 48 { return i64_get(p, 40) }
     return 0
+}
+
+fn emit_zero_owned(s: i64, lid: i64, ty: i64, boff: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let p = gget(s, 792) + __bit_shl(ty, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 12 {
+        ir_emit(s, 50, lid, boff, 0)
+        return
+    }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            let fp = field_at(s, fs + i)
+            emit_zero_owned(s, lid, i64_get(fp, 16), boff + i64_get(fp, 24))
+            i = i + 1
+        }
+    } else if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            let pp = pay_at(s, ps + i)
+            emit_zero_owned(s, lid, i64_get(pp, 0), boff + i64_get(pp, 8))
+            i = i + 1
+        }
+    }
+}
+
+fn lower_zero_moved(s: i64, ex: i64, ty: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let ep = ast_at(s, ex)
+    if i64_get(ep, 0) == 9 {
+        let sp = sym_at(s, i64_get(ep, 40))
+        emit_zero_owned(s, i64_get(sp, 48), ty, 0)
+    }
+}
+
+fn emit_drop_owned(s: i64, lid: i64, ty: i64, boff: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let p = gget(s, 792) + __bit_shl(ty, 5)
+    let k = i64_get(p, 0)
+    if k == 9 || k == 12 {
+        ir_emit(s, 51, lid, boff, 0)
+        return
+    }
+    if k == 3 {
+        let sp = struct_at(s, i64_get(p, 8))
+        let fs = i64_get(sp, 16)
+        let fc = i64_get(sp, 24)
+        mut i: i64 = 0
+        while i < fc {
+            let fp = field_at(s, fs + i)
+            emit_drop_owned(s, lid, i64_get(fp, 16), boff + i64_get(fp, 24))
+            i = i + 1
+        }
+    } else if k == 5 {
+        let ps = i64_get(p, 8)
+        let pc = i64_get(p, 24)
+        mut i: i64 = 0
+        while i < pc {
+            let pp = pay_at(s, ps + i)
+            emit_drop_owned(s, lid, i64_get(pp, 0), boff + i64_get(pp, 8))
+            i = i + 1
+        }
+    }
+}
+
+fn emit_drops_down_to(s: i64, target_sp: i64) {
+    mut sp = gget(s, 1368)
+    let lids = gget(s, 1352)
+    let tys = gget(s, 1360)
+    while sp > target_sp {
+        sp = sp - 1
+        emit_drop_owned(s, i64_get(lids, __bit_shl(sp, 3)), i64_get(tys, __bit_shl(sp, 3)), 0)
+    }
+}
+
+fn push_drop_local(s: i64, lid: i64, ty: i64) {
+    if !ty_needs_drop(s, ty) { return }
+    let sp = gget(s, 1368)
+    if sp < 8192 {
+        i64_set(gget(s, 1352), __bit_shl(sp, 3), lid)
+        i64_set(gget(s, 1360), __bit_shl(sp, 3), ty)
+        gset(s, 1368, sp + 1)
+    }
 }
 
 fn lower_lval_addr(s: i64, idx: i64) -> i64 {
     let p = ast_at(s, idx)
     let k = i64_get(p, 0)
+    if k == 46 {
+        return lower_expr(s, i64_get(p, 24))
+    }
     if k == 9 {
         let sp = sym_at(s, i64_get(p, 40))
         let pt = alloc_temp(s)
@@ -5282,7 +6057,10 @@ fn lower_lval_addr(s: i64, idx: i64) -> i64 {
         return pt
     }
     if k == 30 {
-        let bp = lower_lval_addr(s, i64_get(p, 24))
+        let raw_bty = __bit_and(i64_get(p, 56), 65535)
+        mut bp: i64 = -1
+        if ty_is_ref(s, raw_bty) { bp = lower_expr(s, i64_get(p, 24)) }
+        else { bp = lower_lval_addr(s, i64_get(p, 24)) }
         if bp < 0 { return -1 }
         let off = i64_get(p, 48)
         if off == 0 { return bp }
@@ -5291,18 +6069,22 @@ fn lower_lval_addr(s: i64, idx: i64) -> i64 {
         return pt
     }
     if k == 26 {
-        let bty = i64_get(p, 48)
+        let raw_bty = i64_get(p, 48)
+        mut bty = raw_bty
+        if ty_is_ref(s, bty) { bty = ty_elem(s, bty) }
         let ety = i64_get(p, 40)
         mut pair_t: i64 = -1
         if ty_is_array(s, bty) {
-            let bp = lower_lval_addr(s, i64_get(p, 24))
+            mut bp: i64 = -1
+            if ty_is_ref(s, raw_bty) { bp = lower_expr(s, i64_get(p, 24)) }
+            else { bp = lower_lval_addr(s, i64_get(p, 24)) }
             if bp < 0 { return -1 }
             let lt = alloc_temp(s)
             if !ir_emit(s, 13, lt, 11, ty_arr_len(s, bty)) { return -1 }
             pair_t = alloc_temp(s)
             if !ir_emit(s, 29, pair_t, bp, lt) { return -1 }
         } else {
-            pair_t = lower_to_pair(s, i64_get(p, 24), bty)
+            pair_t = lower_to_pair(s, i64_get(p, 24), raw_bty)
         }
         if pair_t < 0 { return -1 }
         let it = lower_expr(s, i64_get(p, 32))
@@ -5438,6 +6220,38 @@ fn lower_match(s: i64, idx: i64, is_expr: bool) -> i64 {
 }
 
 fn lower_to_pair(s: i64, ex: i64, ty: i64) -> i64 {
+    if ty_is_ref(s, ty) {
+        let inner = ty_elem(s, ty)
+        let pt = lower_expr(s, ex)
+        if pt < 0 { return -1 }
+        if ty_is_array(s, inner) {
+            let lt = alloc_temp(s)
+            if !ir_emit(s, 13, lt, 11, ty_arr_len(s, inner)) { return -1 }
+            let pair_t = alloc_temp(s)
+            if !ir_emit(s, 29, pair_t, pt, lt) { return -1 }
+            return pair_t
+        }
+        if ty_is_vec(s, inner) {
+            let sl_ty = ty_intern(s, 2, ty_elem(s, inner), 0)
+            let pair_t = alloc_temp(s)
+            if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+            if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(pt, 32)) { return -1 }
+            return pair_t
+        }
+        let pair_t = alloc_temp(s)
+        if !ir_emit(s, 7, pair_t, inner, 0) { return -1 }
+        if !ir_emit(s, 38, pair_t, inner, __bit_shl(pt, 32)) { return -1 }
+        return pair_t
+    }
+    if ty_is_vec(s, ty) {
+        let vp = lower_lval_addr(s, ex)
+        if vp < 0 { return -1 }
+        let sl_ty = ty_intern(s, 2, ty_elem(s, ty), 0)
+        let pair_t = alloc_temp(s)
+        if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+        if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(vp, 32)) { return -1 }
+        return pair_t
+    }
     if ty == 14 || ty_is_slice(s, ty) {
         return lower_expr(s, ex)
     }
@@ -5562,6 +6376,7 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
                 if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
             }
             if !ir_emit(s, 39, fty, __bit_or(__bit_shl(ptr_t, 32), foff), vt2) { return -1 }
+            lower_zero_moved(s, ex, fty)
             i = i + 1
         }
         return res
@@ -5569,11 +6384,26 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
     if k == 30 {
         let foff = i64_get(p, 48)
         let fty = __bit_and(__bit_shr(i64_get(p, 56), 16), 65535)
-        let ptr_t = lower_lval_addr(s, i64_get(p, 24))
+        let raw_bty = __bit_and(i64_get(p, 56), 65535)
+        mut ptr_t: i64 = -1
+        if ty_is_ref(s, raw_bty) { ptr_t = lower_expr(s, i64_get(p, 24)) }
+        else { ptr_t = lower_lval_addr(s, i64_get(p, 24)) }
         if ptr_t < 0 { return -1 }
         let res = alloc_temp(s)
         if !ir_emit(s, 7, res, fty, 0) { return -1 }
         if !ir_emit(s, 38, res, fty, __bit_or(__bit_shl(ptr_t, 32), foff)) { return -1 }
+        return res
+    }
+    if k == 44 || k == 45 {
+        return lower_lval_addr(s, i64_get(p, 24))
+    }
+    if k == 46 {
+        let ty = i64_get(p, 40)
+        let pt = lower_expr(s, i64_get(p, 24))
+        if pt < 0 { return -1 }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, ty, 0) { return -1 }
+        if !ir_emit(s, 38, res, ty, __bit_shl(pt, 32)) { return -1 }
         return res
     }
     if k == 32 {
@@ -5635,6 +6465,7 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
                 if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
             }
             if !ir_emit(s, 39, ety, __bit_or(__bit_shl(ptr_t, 32), eoff), vt2) { return -1 }
+            lower_zero_moved(s, aex, ety)
             i = i + 1
         }
         return res
@@ -5682,7 +6513,67 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
         let ptr_t = alloc_temp(s)
         if !ir_emit(s, 44, ptr_t, ty_size(s, ety), 0) { return -1 }
         if !ir_emit(s, 39, ety, __bit_shl(ptr_t, 32), vt2) { return -1 }
+        lower_zero_moved(s, aex, ety)
         return ptr_t
+    }
+    if k == 47 {
+        let rty = i64_get(p, 40)
+        let bty = ty_elem(s, rty)
+        let ety = ty_elem(s, bty)
+        let aex = i64_get(p, 24)
+        let vt = lower_expr(s, aex)
+        if vt < 0 { return -1 }
+        mut vt2 = vt
+        if ety == 16 && ast_expr_ty(s, aex) == 15 {
+            vt2 = alloc_temp(s)
+            if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+        }
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, rty, 0) { return -1 }
+        let rptr = alloc_temp(s)
+        if !ir_emit(s, 28, rptr, res, rty) { return -1 }
+        let ptr_t = alloc_temp(s)
+        if !ir_emit(s, 44, ptr_t, ty_size(s, ety), 1) { return -1 }
+        let lerr = alloc_label(s)
+        let lend = alloc_label(s)
+        if !ir_emit(s, 22, lerr, ptr_t, 0) { return -1 }
+        if !ir_emit(s, 39, ety, __bit_shl(ptr_t, 32), vt2) { return -1 }
+        lower_zero_moved(s, aex, ety)
+        let t1 = alloc_temp(s)
+        if !ir_emit(s, 13, t1, 5, 1) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), t1) { return -1 }
+        if !ir_emit(s, 39, bty, __bit_or(__bit_shl(rptr, 32), 8), ptr_t) { return -1 }
+        if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+        if !ir_emit(s, 20, lerr, 0, 0) { return -1 }
+        let t0 = alloc_temp(s)
+        if !ir_emit(s, 13, t0, 5, 0) { return -1 }
+        if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), t0) { return -1 }
+        let sraw = gget(s, 40)
+        let slen_r = gget(s, 48)
+        let omsg = "out of memory"
+        __mem_copy(sraw + slen_r, __str_ptr(omsg), 13)
+        gset(s, 48, slen_r + 13)
+        let slot = gget(s, 272)
+        gset(s, 272, slot + 1)
+        if !ir_emit(s, 2, slot, slen_r, 13) { return -1 }
+        let mt = alloc_temp(s)
+        if !ir_emit(s, 9, mt, slot, 0) { return -1 }
+        if !ir_emit(s, 39, 14, __bit_or(__bit_shl(rptr, 32), 8), mt) { return -1 }
+        if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+        return res
+    }
+    if k == 48 {
+        let vty = i64_get(p, 40)
+        let stride = ty_elem_stride(s, ty_elem(s, vty))
+        let res = alloc_temp(s)
+        if !ir_emit(s, 7, res, vty, 0) { return -1 }
+        mut ct: i64 = -1
+        if i64_get(p, 24) >= 0 {
+            ct = lower_expr(s, i64_get(p, 24))
+            if ct < 0 { return -1 }
+        }
+        if !ir_emit(s, 48, res, ct, stride) { return -1 }
+        return res
     }
     if k == 41 {
         let mt = lower_expr(s, i64_get(p, 24))
@@ -5793,10 +6684,20 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
             if !ir_emit(s, 20, lend, 0, 0) { return -1 }
             return res
         }
-        if mid >= 17 && mid <= 19 {
-            let bptr = lower_expr(s, recv)
-            if bptr < 0 { return -1 }
-            let inner = ty_elem(s, rty)
+        if mid >= 17 && mid <= 22 {
+            mut bty = rty
+            mut bptr: i64 = -1
+            if ty_is_ref(s, rty) {
+                bty = ty_elem(s, rty)
+                let rpt = lower_expr(s, recv)
+                if rpt < 0 { return -1 }
+                bptr = alloc_temp(s)
+                if !ir_emit(s, 38, bptr, bty, __bit_shl(rpt, 32)) { return -1 }
+            } else {
+                bptr = lower_expr(s, recv)
+                if bptr < 0 { return -1 }
+            }
+            let inner = ty_elem(s, bty)
             if mid == 17 {
                 let res = alloc_temp(s)
                 if !ir_emit(s, 7, res, inner, 0) { return -1 }
@@ -5813,9 +6714,204 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
                     if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
                 }
                 if !ir_emit(s, 39, inner, __bit_shl(bptr, 32), vt2) { return -1 }
+                lower_zero_moved(s, aex, inner)
                 return 0
             }
-            if !ir_emit(s, 45, 0, bptr, 0) { return -1 }
+            if mid == 19 {
+                if !ir_emit(s, 45, 0, bptr, 0) { return -1 }
+                lower_zero_moved(s, recv, bty)
+                return 0
+            }
+            if mid == 20 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, inner, 0) { return -1 }
+                if !ir_emit(s, 38, res, inner, __bit_shl(bptr, 32)) { return -1 }
+                if !ir_emit(s, 45, 0, bptr, 0) { return -1 }
+                lower_zero_moved(s, recv, bty)
+                return res
+            }
+            return bptr
+        }
+        if mid >= 23 && mid <= 32 {
+            mut vty = rty
+            mut vp: i64 = -1
+            if ty_is_ref(s, rty) {
+                vty = ty_elem(s, rty)
+                vp = lower_expr(s, recv)
+            } else {
+                vp = lower_lval_addr(s, recv)
+            }
+            if vp < 0 { return -1 }
+            let inner = ty_elem(s, vty)
+            let stride = ty_elem_stride(s, inner)
+            if mid == 23 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 38, res, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                return res
+            }
+            if mid == 24 {
+                let res = alloc_temp(s)
+                if !ir_emit(s, 38, res, 5, __bit_or(__bit_shl(vp, 32), 16)) { return -1 }
+                return res
+            }
+            if mid == 25 {
+                let lt = alloc_temp(s)
+                if !ir_emit(s, 38, lt, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                let res = alloc_temp(s)
+                if !ir_emit(s, 17, res, __bit_or(__bit_shl(6, 32), 5), __bit_or(__bit_shl(lt, 32), zt)) { return -1 }
+                return res
+            }
+            if mid == 26 {
+                let aex = i64_get(ca, __bit_shl(astart, 3))
+                let vt = lower_expr(s, aex)
+                if vt < 0 { return -1 }
+                mut vt2 = vt
+                if inner == 16 && ast_expr_ty(s, aex) == 15 {
+                    vt2 = alloc_temp(s)
+                    if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+                }
+                if !ir_emit(s, 49, vp, stride, 0) { return -1 }
+                let dp = alloc_temp(s)
+                if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+                let ln_t = alloc_temp(s)
+                if !ir_emit(s, 38, ln_t, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let st_t = alloc_temp(s)
+                if !ir_emit(s, 13, st_t, 5, stride) { return -1 }
+                let off_t = alloc_temp(s)
+                if !ir_emit(s, 17, off_t, __bit_or(__bit_shl(3, 32), 5), __bit_or(__bit_shl(ln_t, 32), st_t)) { return -1 }
+                let elem_p = alloc_temp(s)
+                if !ir_emit(s, 17, elem_p, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(dp, 32), off_t)) { return -1 }
+                if !ir_emit(s, 39, inner, __bit_shl(elem_p, 32), vt2) { return -1 }
+                lower_zero_moved(s, aex, inner)
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 5, 1) { return -1 }
+                let nln = alloc_temp(s)
+                if !ir_emit(s, 17, nln, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(ln_t, 32), one_t)) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), nln) { return -1 }
+                return 0
+            }
+            if mid == 27 {
+                let oty = ty_intern(s, 7, inner, 0)
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, oty, 0) { return -1 }
+                let rptr = alloc_temp(s)
+                if !ir_emit(s, 28, rptr, res, oty) { return -1 }
+                let ln_t = alloc_temp(s)
+                if !ir_emit(s, 38, ln_t, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let lemp = alloc_label(s)
+                let lend = alloc_label(s)
+                if !ir_emit(s, 22, lemp, ln_t, 0) { return -1 }
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 5, 1) { return -1 }
+                let nln = alloc_temp(s)
+                if !ir_emit(s, 17, nln, __bit_or(__bit_shl(2, 32), 5), __bit_or(__bit_shl(ln_t, 32), one_t)) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), nln) { return -1 }
+                let dp = alloc_temp(s)
+                if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+                let st_t = alloc_temp(s)
+                if !ir_emit(s, 13, st_t, 5, stride) { return -1 }
+                let off_t = alloc_temp(s)
+                if !ir_emit(s, 17, off_t, __bit_or(__bit_shl(3, 32), 5), __bit_or(__bit_shl(nln, 32), st_t)) { return -1 }
+                let elem_p = alloc_temp(s)
+                if !ir_emit(s, 17, elem_p, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(dp, 32), off_t)) { return -1 }
+                let val_t = alloc_temp(s)
+                if !ir_emit(s, 7, val_t, inner, 0) { return -1 }
+                if !ir_emit(s, 38, val_t, inner, __bit_shl(elem_p, 32)) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), one_t) { return -1 }
+                if !ir_emit(s, 39, inner, __bit_or(__bit_shl(rptr, 32), 8), val_t) { return -1 }
+                if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+                if !ir_emit(s, 20, lemp, 0, 0) { return -1 }
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), zt) { return -1 }
+                if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+                return res
+            }
+            if mid == 28 {
+                let oty = ty_intern(s, 7, inner, 0)
+                let res = alloc_temp(s)
+                if !ir_emit(s, 7, res, oty, 0) { return -1 }
+                let rptr = alloc_temp(s)
+                if !ir_emit(s, 28, rptr, res, oty) { return -1 }
+                let it = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+                if it < 0 { return -1 }
+                let ln_t = alloc_temp(s)
+                if !ir_emit(s, 38, ln_t, 5, __bit_or(__bit_shl(vp, 32), 8)) { return -1 }
+                let loob = alloc_label(s)
+                let lend = alloc_label(s)
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                let c1 = alloc_temp(s)
+                if !ir_emit(s, 17, c1, __bit_or(__bit_shl(8, 32), 5), __bit_or(__bit_shl(it, 32), zt)) { return -1 }
+                if !ir_emit(s, 23, loob, c1, 0) { return -1 }
+                let c2 = alloc_temp(s)
+                if !ir_emit(s, 17, c2, __bit_or(__bit_shl(11, 32), 5), __bit_or(__bit_shl(it, 32), ln_t)) { return -1 }
+                if !ir_emit(s, 23, loob, c2, 0) { return -1 }
+                let dp = alloc_temp(s)
+                if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+                let st_t = alloc_temp(s)
+                if !ir_emit(s, 13, st_t, 5, stride) { return -1 }
+                let off_t = alloc_temp(s)
+                if !ir_emit(s, 17, off_t, __bit_or(__bit_shl(3, 32), 5), __bit_or(__bit_shl(it, 32), st_t)) { return -1 }
+                let elem_p = alloc_temp(s)
+                if !ir_emit(s, 17, elem_p, __bit_or(__bit_shl(1, 32), 5), __bit_or(__bit_shl(dp, 32), off_t)) { return -1 }
+                let val_t = alloc_temp(s)
+                if !ir_emit(s, 7, val_t, inner, 0) { return -1 }
+                if !ir_emit(s, 38, val_t, inner, __bit_shl(elem_p, 32)) { return -1 }
+                let one_t = alloc_temp(s)
+                if !ir_emit(s, 13, one_t, 5, 1) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), one_t) { return -1 }
+                if !ir_emit(s, 39, inner, __bit_or(__bit_shl(rptr, 32), 8), val_t) { return -1 }
+                if !ir_emit(s, 21, lend, 0, 0) { return -1 }
+                if !ir_emit(s, 20, loob, 0, 0) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_shl(rptr, 32), zt) { return -1 }
+                if !ir_emit(s, 20, lend, 0, 0) { return -1 }
+                return res
+            }
+            if mid == 29 {
+                let sl_ty = ty_intern(s, 2, inner, 0)
+                let pair_t = alloc_temp(s)
+                if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+                if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(vp, 32)) { return -1 }
+                let it = lower_expr(s, i64_get(ca, __bit_shl(astart, 3)))
+                if it < 0 { return -1 }
+                let aex = i64_get(ca, __bit_shl(astart + 1, 3))
+                let vt = lower_expr(s, aex)
+                if vt < 0 { return -1 }
+                mut vt2 = vt
+                if inner == 16 && ast_expr_ty(s, aex) == 15 {
+                    vt2 = alloc_temp(s)
+                    if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
+                }
+                if !ir_emit(s, 31, __bit_or(__bit_shl(inner, 32), stride), __bit_or(__bit_shl(pair_t, 32), it), vt2) { return -1 }
+                lower_zero_moved(s, aex, inner)
+                return 0
+            }
+            if mid == 30 {
+                let zt = alloc_temp(s)
+                if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+                if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), zt) { return -1 }
+                return 0
+            }
+            if mid == 31 {
+                let sl_ty = ty_intern(s, 2, inner, 0)
+                let pair_t = alloc_temp(s)
+                if !ir_emit(s, 7, pair_t, sl_ty, 0) { return -1 }
+                if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(vp, 32)) { return -1 }
+                return pair_t
+            }
+            // mid == 32: free()
+            let dp = alloc_temp(s)
+            if !ir_emit(s, 38, dp, 5, __bit_shl(vp, 32)) { return -1 }
+            if !ir_emit(s, 45, 0, dp, 0) { return -1 }
+            let zt = alloc_temp(s)
+            if !ir_emit(s, 13, zt, 5, 0) { return -1 }
+            if !ir_emit(s, 39, 5, __bit_shl(vp, 32), zt) { return -1 }
+            if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 8), zt) { return -1 }
+            if !ir_emit(s, 39, 5, __bit_or(__bit_shl(vp, 32), 16), zt) { return -1 }
+            lower_zero_moved(s, recv, vty)
             return 0
         }
         let pair_t = lower_to_pair(s, recv, rty)
@@ -5982,6 +7078,7 @@ fn lower_expr(s: i64, idx: i64) -> i64 {
                     if !ir_emit(s, 35, at, __bit_or(__bit_shl(16, 32), 15), raw_t) { return -1 }
                 } else {
                     at = lower_expr(s, aex)
+                    lower_zero_moved(s, aex, pty)
                 }
             } else {
                 at = lower_expr(s, aex)
@@ -6110,6 +7207,7 @@ fn lower_block(s: i64, blk: i64) -> bool {
     let cnt = i64_get(bp, 24)
     let st = i64_get(bp, 32)
     let sl = gget(s, 72)
+    let drop_sp0 = gget(s, 1368)
     mut i: i64 = 0
     while i < cnt {
         let idx = i64_get(sl, __bit_shl(st + i, 3))
@@ -6121,6 +7219,8 @@ fn lower_block(s: i64, blk: i64) -> bool {
             let ty = i64_get(sp, 16)
             if !ir_emit(s, 7, lid, ty, 0) { return false }
             if !lower_store_expr(s, lid, ty, i64_get(p, 56)) { return false }
+            lower_zero_moved(s, i64_get(p, 56), ty)
+            push_drop_local(s, lid, ty)
         } else if k == 31 {
             let lhs = i64_get(p, 24)
             let fty = i64_get(p, 56)
@@ -6135,17 +7235,40 @@ fn lower_block(s: i64, blk: i64) -> bool {
                 if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return false }
             }
             if !ir_emit(s, 39, fty, __bit_shl(ptr_t, 32), vt2) { return false }
+            lower_zero_moved(s, rhs, fty)
         } else if k == 34 {
             lower_match(s, idx, false)
             if gget(s, 464) != 0 { return false }
         } else if k == 27 {
             let sp = sym_at(s, i64_get(p, 56))
             let lid = i64_get(sp, 48)
-            let vty = i64_get(sp, 16)
+            let raw_vty = i64_get(sp, 16)
+            mut vty = raw_vty
+            if ty_is_ref(s, vty) { vty = ty_elem(s, vty) }
             let ety = ty_elem(s, vty)
             let stride = ty_elem_stride(s, ety)
             mut pair_t: i64 = -1
-            if ty_is_array(s, vty) {
+            if ty_is_ref(s, raw_vty) {
+                let pt = alloc_temp(s)
+                if !ir_emit(s, 14, pt, lid, raw_vty) { return false }
+                if ty_is_array(s, vty) {
+                    let lt = alloc_temp(s)
+                    if !ir_emit(s, 13, lt, 11, ty_arr_len(s, vty)) { return false }
+                    pair_t = alloc_temp(s)
+                    if !ir_emit(s, 29, pair_t, pt, lt) { return false }
+                } else {
+                    pair_t = alloc_temp(s)
+                    if !ir_emit(s, 7, pair_t, vty, 0) { return false }
+                    if !ir_emit(s, 38, pair_t, vty, __bit_shl(pt, 32)) { return false }
+                }
+            } else if ty_is_vec(s, vty) {
+                let pt = alloc_temp(s)
+                if !ir_emit(s, 28, pt, lid, vty) { return false }
+                let sl_ty = ty_intern(s, 2, ety, 0)
+                pair_t = alloc_temp(s)
+                if !ir_emit(s, 7, pair_t, sl_ty, 0) { return false }
+                if !ir_emit(s, 38, pair_t, sl_ty, __bit_shl(pt, 32)) { return false }
+            } else if ty_is_array(s, vty) {
                 let pt = alloc_temp(s)
                 if !ir_emit(s, 28, pt, lid, vty) { return false }
                 let lt = alloc_temp(s)
@@ -6168,7 +7291,18 @@ fn lower_block(s: i64, blk: i64) -> bool {
             if !ir_emit(s, 31, __bit_or(__bit_shl(ety, 32), stride), __bit_or(__bit_shl(pair_t, 32), it), vt2) { return false }
         } else if k == 4 {
             let sp = sym_at(s, i64_get(p, 40))
-            if !lower_store_expr(s, i64_get(sp, 48), i64_get(sp, 16), i64_get(p, 48)) { return false }
+            let lid = i64_get(sp, 48)
+            let sty = i64_get(sp, 16)
+            let rhs = i64_get(p, 48)
+            if ty_needs_drop(s, sty) {
+                let tmp = lower_expr(s, rhs)
+                if tmp < 0 { return false }
+                lower_zero_moved(s, rhs, sty)
+                emit_drop_owned(s, lid, sty, 0)
+                if !ir_emit(s, 15, sty, lid, tmp) { return false }
+            } else {
+                if !lower_store_expr(s, lid, sty, rhs) { return false }
+            }
         } else if k == 2 {
             let ty = i64_get(p, 48)
             let aex = i64_get(p, 40)
@@ -6232,11 +7366,14 @@ fn lower_block(s: i64, blk: i64) -> bool {
         } else if k == 22 {
             let ex = i64_get(p, 24)
             if ex < 0 {
+                emit_drops_down_to(s, 0)
                 if !ir_emit(s, 4, 0, 0, 0) { return false }
             } else {
                 let t = lower_expr(s, ex)
                 if t < 0 { return false }
                 let rty = gget(s, 480)
+                lower_zero_moved(s, ex, rty)
+                emit_drops_down_to(s, 0)
                 if ty_is_agg(s, rty) {
                     if !ir_emit(s, 42, rty, gget(s, 1080), t) { return false }
                 } else {
@@ -6255,6 +7392,7 @@ fn lower_block(s: i64, blk: i64) -> bool {
             let ld = gget(s, 208)
             i64_set(gget(s, 216), __bit_shl(ld, 3), le)
             i64_set(gget(s, 224), __bit_shl(ld, 3), lc)
+            i64_set(gget(s, 1376), __bit_shl(ld, 3), gget(s, 1368))
             gset(s, 208, ld + 1)
             let ok = lower_block(s, i64_get(p, 32))
             gset(s, 208, ld)
@@ -6268,6 +7406,7 @@ fn lower_block(s: i64, blk: i64) -> bool {
             let ld = gget(s, 208)
             i64_set(gget(s, 216), __bit_shl(ld, 3), le)
             i64_set(gget(s, 224), __bit_shl(ld, 3), lt)
+            i64_set(gget(s, 1376), __bit_shl(ld, 3), gget(s, 1368))
             gset(s, 208, ld + 1)
             let ok = lower_block(s, i64_get(p, 32))
             gset(s, 208, ld)
@@ -6339,6 +7478,7 @@ fn lower_block(s: i64, blk: i64) -> bool {
             let ld = gget(s, 208)
             i64_set(gget(s, 216), __bit_shl(ld, 3), lend)
             i64_set(gget(s, 224), __bit_shl(ld, 3), lcont)
+            i64_set(gget(s, 1376), __bit_shl(ld, 3), gget(s, 1368))
             gset(s, 208, ld + 1)
             let ok = lower_block(s, i64_get(p, 40))
             gset(s, 208, ld)
@@ -6361,15 +7501,19 @@ fn lower_block(s: i64, blk: i64) -> bool {
             }
         } else if k == 19 {
             let ld = gget(s, 208) - 1
+            emit_drops_down_to(s, i64_get(gget(s, 1376), __bit_shl(ld, 3)))
             if !ir_emit(s, 21, i64_get(gget(s, 216), __bit_shl(ld, 3)), 0, 0) { return false }
         } else if k == 20 {
             let ld = gget(s, 208) - 1
+            emit_drops_down_to(s, i64_get(gget(s, 1376), __bit_shl(ld, 3)))
             if !ir_emit(s, 21, i64_get(gget(s, 224), __bit_shl(ld, 3)), 0, 0) { return false }
         } else if k == 13 {
             if !lower_block(s, idx) { return false }
         }
         i = i + 1
     }
+    emit_drops_down_to(s, drop_sp0)
+    gset(s, 1368, drop_sp0)
     return true
 }
 
@@ -6387,6 +7531,7 @@ fn ir_lower(s: i64) -> bool {
         gset(s, 520, i64_get(fp, 72))
         gset(s, 528, 0)
         gset(s, 208, 0)
+        gset(s, 1368, 0)
         if !ir_emit(s, 1, i, i64_get(fp, 24), i64_get(fp, 32)) { return false }
         if ty_is_agg(s, i64_get(fp, 32)) {
             let sr = alloc_temp(s)
@@ -6402,11 +7547,14 @@ fn ir_lower(s: i64) -> bool {
         while p < pc {
             let pp = param_at(s, ps + p)
             let lid = i64_get(sym_at(s, i64_get(pp, 40)), 48)
-            if !ir_emit(s, 25, lid, p, i64_get(pp, 16)) { return false }
+            let pty = i64_get(pp, 16)
+            if !ir_emit(s, 25, lid, p, pty) { return false }
+            push_drop_local(s, lid, pty)
             p = p + 1
         }
         if !lower_block(s, i64_get(fp, 48)) { return false }
         if i64_get(fp, 32) == 1 {
+            emit_drops_down_to(s, 0)
             if !ir_emit(s, 4, 0, 0, 0) { return false }
         }
         if !ir_emit(s, 5, i, 0, 0) { return false }
@@ -6717,7 +7865,7 @@ fn ehex(s: i64, hx: str) -> i64 {
 
 fn add_fix(s: i64, off: i64, nxt: i64, kind: i64, idx: i64) {
     let cnt = gget(s, 384)
-    if cnt >= 131072 {
+    if cnt >= 262144 {
         diag_err(s, "E013", "fixup buffer exceeded")
         return
     }
@@ -6970,7 +8118,7 @@ fn emit_intr_stubs(s: i64) {
         add_fix(s, b + 41, b + 45, 19, 0)
     }
     mut id: i64 = 1
-    while id <= 22 {
+    while id <= 28 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             mut b: i64 = 0
             if id == 1 {
@@ -7029,6 +8177,27 @@ fn emit_intr_stubs(s: i64) {
             } else if id == 22 {
                 b = ehex(s, "4883EC28FF1500000000CC")
                 add_fix(s, b + 6, b + 10, 3, 0)
+            } else if id == 23 {
+                b = ehex(s, "56574881EC380200004881FAFF0100000F872C000000488D7C24284889CE4889D1F3A4C60700488D4C242831D2FF150000000085C00F840700000031C0E90A00000048B8FFFFFFFFFFFFFFFF4881C4380200005F5EC3")
+                add_fix(s, b + 47, b + 51, 43, 0)
+            } else if id == 24 {
+                b = ehex(s, "56574881EC380200004881FAFF0100000F872A000000488D7C24284889CE4889D1F3A4C60700488D4C2428FF150000000085C00F840700000031C0E90A00000048B8FFFFFFFFFFFFFFFF4881C4380200005F5EC3")
+                add_fix(s, b + 45, b + 49, 44, 0)
+            } else if id == 25 {
+                b = ehex(s, "56574881EC380200004881FAFF0100000F872B000000488D7C24284889CE4889D1F3A4C60700488D4C2428FF150000000083F8FF0F840700000089C0E90A00000048B8FFFFFFFFFFFFFFFF4881C4380200005F5EC3")
+                add_fix(s, b + 45, b + 49, 45, 0)
+            } else if id == 26 {
+                b = ehex(s, "5356574154415541564881ECA80300004D89C44D89CD4D31F64881FAFF0100000F87B9000000488DBC24680100004889CE4889D1F3A4C60700488D8C2468010000488D542420FF15000000004883F8FF0F84890000004889C3488D74244C803E2E0F851E000000807E01000F8447000000807E012E0F850A000000807E02000F843300000031C9803C0E000F840800000048FFC1E9EEFFFFFF498D440E014C39E80F87110000004B8D3C344901CEF3A443C604340A49FFC64889D9488D542420FF150000000085C00F858BFFFFFF4889D9FF15000000004C89F0E90A00000048B8FFFFFFFFFFFFFFFF4881C4A8030000415E415D415C5F5E5BC3")
+                add_fix(s, b + 72, b + 76, 46, 0)
+                add_fix(s, b + 194, b + 198, 47, 0)
+                add_fix(s, b + 211, b + 215, 48, 0)
+            } else if id == 27 {
+                b = ehex(s, "5356574881EC500200004881FAFF0100000F8777000000488D7C24484889CE4889D1F3A4C60700488D4C2448BA0000008041B8010000004D31C948C74424200300000048C74424288000000048C744243000000000FF15000000004883F8FF0F84290000004889C34889D931D2FF150000000089C64889D9FF150000000083FEFF0F840700000089F0E90A00000048B8FFFFFFFFFFFFFFFF4881C4500200005F5E5BC3")
+                add_fix(s, b + 87, b + 91, 20, 0)
+                add_fix(s, b + 111, b + 115, 27, 0)
+                add_fix(s, b + 122, b + 126, 22, 0)
+            } else if id == 28 {
+                b = ehex(s, "4889C8C3")
             }
             i64_set(offs, __bit_shl(id, 3), b)
         }
@@ -7058,6 +8227,8 @@ fn codegen_x64(s: i64) -> bool {
     gset(s, 1112, 0)
     gset(s, 1128, 0)
     gset(s, 1152, 0)
+    gset(s, 1312, 0)
+    gset(s, 1336, 0)
     mem_zero(gget(s, 672), 256)
 
     let ir = gget(s, 232)
@@ -7070,10 +8241,12 @@ fn codegen_x64(s: i64) -> bool {
         if op == 3 { has_print = true }
         else if op == 36 { has_print = true; gset(s, 808, 1) }
         else if op == 30 || op == 31 || op == 33 || op == 43 { gset(s, 824, 1) }
-        else if op == 44 { gset(s, 1096, 1); gset(s, 584, 1) }
-        else if op == 45 { gset(s, 1112, 1); gset(s, 584, 1) }
+        else if op == 44 { gset(s, 1096, 1); gset(s, 584, 1); if i64_get(p, 24) == 0 { gset(s, 1312, 1) } }
+        else if op == 45 || op == 51 { gset(s, 1112, 1); gset(s, 584, 1) }
         else if op == 46 { gset(s, 1128, 1) }
         else if op == 47 { gset(s, 1152, 1) }
+        else if op == 48 { if i64_get(p, 16) >= 0 { gset(s, 1096, 1); gset(s, 1312, 1); gset(s, 584, 1) } }
+        else if op == 49 { gset(s, 1336, 1); gset(s, 1312, 1); gset(s, 584, 1) }
         else if op == 34 {
             let sop = i64_get(p, 16)
             if sop == 1 || sop == 2 { gset(s, 848, 1) }
@@ -7500,10 +8673,50 @@ fn codegen_x64(s: i64) -> bool {
         } else if op == 44 {
             eb(s, 72); eb(s, 185); eq(s, i64_get(p, 16))
             ecall(s, 37, 0)
+            if i64_get(p, 24) == 0 {
+                ehex(s, "4885C0")
+                ejcc(s, 132, 49, 0)
+            }
             store_rax(s, loc_off(s, i64_get(p, 8)))
         } else if op == 45 {
             load_rcx(s, loc_off(s, i64_get(p, 16)))
             ecall(s, 38, 0)
+        } else if op == 48 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let ct = i64_get(p, 16)
+            let stride = i64_get(p, 24)
+            ehex(s, "4831C0")
+            store_rax(s, doff)
+            store_rax(s, doff - 8)
+            store_rax(s, doff - 16)
+            if ct >= 0 {
+                load_rcx(s, loc_off(s, ct))
+                ehex(s, "4885C90F8E")
+                let joff = gget(s, 400)
+                ed(s, 0)
+                let jnxt = gget(s, 400)
+                erbp(s, 72, 137, 1, doff - 16)
+                eb(s, 72); eb(s, 184); eq(s, stride)
+                ehex(s, "480FAFC8")
+                ecall(s, 37, 0)
+                ehex(s, "4885C0")
+                ejcc(s, 132, 49, 0)
+                store_rax(s, doff)
+                u32_set(gget(s, 392), joff, gget(s, 400) - jnxt)
+            }
+        } else if op == 49 {
+            load_rcx(s, loc_off(s, i64_get(p, 8)))
+            eb(s, 72); eb(s, 186); eq(s, i64_get(p, 16))
+            ecall(s, 51, 0)
+        } else if op == 50 {
+            ehex(s, "4831C0")
+            store_rax(s, loc_off(s, i64_get(p, 8)) - i64_get(p, 16))
+        } else if op == 51 {
+            let off_s = loc_off(s, i64_get(p, 8)) - i64_get(p, 16)
+            load_rcx(s, off_s)
+            ecall(s, 38, 0)
+            ehex(s, "4831C0")
+            store_rax(s, off_s)
         } else if op == 46 {
             load_rax(s, loc_off(s, i64_get(p, 16)))
             ehex(s, "4885C0")
@@ -7779,9 +8992,21 @@ fn codegen_x64(s: i64) -> bool {
         add_fix(s, b + 24, b + 28, 18, 0)
     }
     if gget(s, 1112) != 0 {
-        let b = ehex(s, "4883EC2831D241B800800000FF15000000004883C428C3")
+        let b = ehex(s, "4885C974164883EC2831D241B800800000FF15000000004883C428C3")
         gset(s, 1120, b)
-        add_fix(s, b + 14, b + 18, 36, 0)
+        add_fix(s, b + 19, b + 23, 36, 0)
+    }
+    if gget(s, 1312) != 0 {
+        gset(s, 1328, append_pool_raw(s, "runtime panic: out of memory"))
+        gset(s, 1320, gget(s, 400))
+        emit_trap_stub(s, 50, 29)
+    }
+    if gget(s, 1336) != 0 {
+        let b = ehex(s, "488B4108483B41100F82970000005356574154415541564883EC284889CB4989D44C8B6B104D85ED0F850F00000049BD0400000000000000E90300000049D1E54C89EA490FAFD431C941B80030000041B904000000FF15000000004885C00F84000000004989C6488B334885F60F841E000000488B4B08490FAFCC4C89F7F3A4488B0B31D241B800800000FF15000000004C89334C896B104883C428415E415D415C5F5E5BC3")
+        gset(s, 1344, b)
+        add_fix(s, b + 87, b + 91, 18, 0)
+        add_fix(s, b + 96, b + 100, 49, 0)
+        add_fix(s, b + 141, b + 145, 36, 0)
     }
     if gget(s, 1128) != 0 {
         gset(s, 1144, append_pool_raw(s, "runtime panic: called unwrap on None/Error"))
@@ -7838,6 +9063,12 @@ fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 26 { tgt = idata_rva + iat_base + 88 }
         else if kind == 27 { tgt = idata_rva + iat_base + 96 }
         else if kind == 36 { tgt = idata_rva + iat_base + 104 }
+        else if kind == 43 { tgt = idata_rva + iat_base + 112 }
+        else if kind == 44 { tgt = idata_rva + iat_base + 120 }
+        else if kind == 45 { tgt = idata_rva + iat_base + 128 }
+        else if kind == 46 { tgt = idata_rva + iat_base + 136 }
+        else if kind == 47 { tgt = idata_rva + iat_base + 144 }
+        else if kind == 48 { tgt = idata_rva + iat_base + 152 }
         else if kind == 4 { tgt = i64_get(pm + __bit_shl(idx, 5), 24) }
         else if kind == 5 { tgt = 4096 + gget(s, 600) }
         else if kind == 6 { tgt = 4096 + gget(s, 608) }
@@ -7865,6 +9096,9 @@ fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 40 { tgt = rdata_rva + gget(s, 1144) }
         else if kind == 41 { tgt = 4096 + gget(s, 1160) }
         else if kind == 42 { tgt = rdata_rva + gget(s, 1168) }
+        else if kind == 49 { tgt = 4096 + gget(s, 1320) }
+        else if kind == 50 { tgt = rdata_rva + gget(s, 1328) }
+        else if kind == 51 { tgt = 4096 + gget(s, 1344) }
         u32_set(code, off, w64_sub(tgt, 4096 + nxt))
         i = i + 1
     }
@@ -7903,8 +9137,8 @@ fn pe_build(s: i64) -> bool {
     mut iat_sz: i64 = 32
     mut id_raw: i64 = 512
     if is_sys {
-        iat_off = 160
-        iat_sz = 120
+        iat_off = 208
+        iat_sz = 168
         id_raw = 1024
     }
     mut bss_vs: i64 = 16
@@ -7998,7 +9232,7 @@ fn pe_build(s: i64) -> bool {
     u32_set(idp, 0, idata_rva + 40)
     u32_set(idp, 16, idata_rva + iat_off)
     mut cur: i64 = 104
-    if is_sys { cur = 280 }
+    if is_sys { cur = 376 }
     cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
     cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
     cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
@@ -8014,6 +9248,12 @@ fn pe_build(s: i64) -> bool {
         cur = idata_add_imp(idp, idata_rva, iat_off, 11, cur, "GetExitCodeProcess")
         cur = idata_add_imp(idp, idata_rva, iat_off, 12, cur, "GetFileSize")
         cur = idata_add_imp(idp, idata_rva, iat_off, 13, cur, "VirtualFree")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 14, cur, "CreateDirectoryA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 15, cur, "RemoveDirectoryA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 16, cur, "GetFileAttributesA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 17, cur, "FindFirstFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 18, cur, "FindNextFileA")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 19, cur, "FindClose")
     }
     u32_set(idp, 12, idata_rva + cur)
     let dll = "kernel32.dll"
@@ -8124,7 +9364,7 @@ fn run_one_test(path_p: i64, path_len: i64) -> bool {
     let s = state_init()
     __mem_copy(gget(s, 432), path_p, path_len)
     gset(s, 440, path_len)
-    let rt = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+    let rt = "av_run_tmp.exe"
     __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
     gset(s, 456, __str_len(rt))
     if !has_av_ext(gget(s, 432), gget(s, 440)) {
@@ -8157,26 +9397,386 @@ fn run_one_test(path_p: i64, path_len: i64) -> bool {
     return false
 }
 
+// ============================================================================
+// Native Source Formatter (`av fmt`) & Project Scaffolder (`av new`)
+// ============================================================================
+fn fmt_put(out: i64, pos: i64, cap: i64, ch: i64) -> i64 {
+    if pos < cap { u8_set(out, pos, ch); return pos + 1 }
+    return pos
+}
+
+fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
+    mut op: i64 = 0
+    mut i: i64 = 0
+    mut indent: i64 = 0
+    mut blank_run: i64 = 0
+    mut in_blk_cmt = false
+    mut emitted_any = false
+
+    while i < n {
+        // Find line end
+        let ls = i
+        while i < n && u8_get(src, i) != 10 { i = i + 1 }
+        mut le = i
+        if le > ls && u8_get(src, le - 1) == 13 { le = le - 1 }
+        if i < n && u8_get(src, i) == 10 { i = i + 1 }
+
+        // Trim leading and trailing spaces/tabs
+        mut s0 = ls
+        while s0 < le && (u8_get(src, s0) == 32 || u8_get(src, s0) == 9) { s0 = s0 + 1 }
+        mut e0 = le
+        while e0 > s0 && (u8_get(src, e0 - 1) == 32 || u8_get(src, e0 - 1) == 9) { e0 = e0 - 1 }
+
+        if s0 == e0 {
+            if emitted_any && blank_run == 0 {
+                op = fmt_put(out, op, cap, 10)
+                blank_run = 1
+            }
+            continue
+        }
+        blank_run = 0
+        emitted_any = true
+
+        // Dedent for leading '}'
+        mut lead_close: i64 = 0
+        if !in_blk_cmt {
+            mut k = s0
+            while k < e0 && u8_get(src, k) == 125 {
+                lead_close = lead_close + 1
+                k = k + 1
+            }
+        }
+        mut line_ind = indent - lead_close
+        if line_ind < 0 { line_ind = 0 }
+
+        // Emit 4-space indentation
+        mut sp: i64 = 0
+        while sp < line_ind * 4 {
+            op = fmt_put(out, op, cap, 32)
+            sp = sp + 1
+        }
+
+        // Format line body preserving strings, chars, and comments verbatim
+        mut p = s0
+        mut in_str = false
+        mut in_chr = false
+        mut in_lcmt = false
+        mut opens: i64 = 0
+        mut closes: i64 = 0
+        mut prev_ws = false
+        mut prev_ch: i64 = 0
+        while p < e0 {
+            let ch = u8_get(src, p)
+            mut nxt: i64 = 0
+            if p + 1 < e0 { nxt = u8_get(src, p + 1) }
+
+            if in_lcmt {
+                op = fmt_put(out, op, cap, ch)
+                p = p + 1
+                continue
+            }
+            if in_blk_cmt {
+                op = fmt_put(out, op, cap, ch)
+                if ch == 42 && nxt == 47 {
+                    op = fmt_put(out, op, cap, 47)
+                    in_blk_cmt = false
+                    p = p + 2
+                } else {
+                    p = p + 1
+                }
+                continue
+            }
+            if in_str {
+                op = fmt_put(out, op, cap, ch)
+                if ch == 92 && p + 1 < e0 {
+                    op = fmt_put(out, op, cap, nxt)
+                    p = p + 2
+                } else {
+                    if ch == 34 { in_str = false }
+                    p = p + 1
+                }
+                prev_ws = false
+                prev_ch = ch
+                continue
+            }
+            if in_chr {
+                op = fmt_put(out, op, cap, ch)
+                if ch == 92 && p + 1 < e0 {
+                    op = fmt_put(out, op, cap, nxt)
+                    p = p + 2
+                } else {
+                    if ch == 39 { in_chr = false }
+                    p = p + 1
+                }
+                prev_ws = false
+                prev_ch = ch
+                continue
+            }
+
+            if ch == 47 && nxt == 47 {
+                in_lcmt = true
+                op = fmt_put(out, op, cap, 47)
+                op = fmt_put(out, op, cap, 47)
+                p = p + 2
+                continue
+            }
+            if ch == 47 && nxt == 42 {
+                in_blk_cmt = true
+                op = fmt_put(out, op, cap, 47)
+                op = fmt_put(out, op, cap, 42)
+                p = p + 2
+                continue
+            }
+            if ch == 34 {
+                in_str = true
+                op = fmt_put(out, op, cap, 34)
+                prev_ws = false
+                prev_ch = 34
+                p = p + 1
+                continue
+            }
+            if ch == 39 {
+                in_chr = true
+                op = fmt_put(out, op, cap, 39)
+                prev_ws = false
+                prev_ch = 39
+                p = p + 1
+                continue
+            }
+
+            if ch == 32 || ch == 9 {
+                if !prev_ws && prev_ch != 40 && prev_ch != 91 {
+                    op = fmt_put(out, op, cap, 32)
+                    prev_ws = true
+                }
+                p = p + 1
+                continue
+            }
+
+            // Strip space before ',', ')', ']', ';'
+            if (ch == 44 || ch == 41 || ch == 93 || ch == 59) && prev_ws && op > 0 {
+                op = op - 1
+            }
+            // Ensure space before '{' if preceded by non-ws non-'(' non-'['
+            if ch == 123 && !prev_ws && prev_ch != 0 && prev_ch != 40 && prev_ch != 91 && prev_ch != 123 {
+                op = fmt_put(out, op, cap, 32)
+            }
+
+            op = fmt_put(out, op, cap, ch)
+            if ch == 123 { opens = opens + 1 }
+            else if ch == 125 { closes = closes + 1 }
+
+            // Ensure space after ',' if followed by non-space
+            if ch == 44 && p + 1 < e0 && u8_get(src, p + 1) != 32 && u8_get(src, p + 1) != 9 && u8_get(src, p + 1) != 41 && u8_get(src, p + 1) != 93 && u8_get(src, p + 1) != 125 {
+                op = fmt_put(out, op, cap, 32)
+                prev_ws = true
+                prev_ch = 44
+                p = p + 1
+                continue
+            }
+            prev_ws = false
+            prev_ch = ch
+            p = p + 1
+        }
+        // Trim any trailing space on this line
+        while op > 0 && u8_get(out, op - 1) == 32 { op = op - 1 }
+        op = fmt_put(out, op, cap, 10)
+        indent = indent + opens - closes
+        if indent < 0 { indent = 0 }
+    }
+    // Strip trailing blank lines, keep single trailing LF
+    while op >= 2 && u8_get(out, op - 1) == 10 && u8_get(out, op - 2) == 10 { op = op - 1 }
+    return op
+}
+
+fn fmt_one_file(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) -> bool {
+    let s = state_init()
+    let rlen = __file_read(path_p, path_len, gget(s, 0), 2097152)
+    if rlen < 0 {
+        diag_err(s, "E009", "unable to read source file for formatting")
+        return false
+    }
+    u8_set(gget(s, 0), rlen, 0)
+    gset(s, 8, rlen)
+    if !lex_range(s, 0, rlen) { return false }
+    let out = __mem_alloc(2097152)
+    let olen = fmt_source(gget(s, 0), rlen, out, 2097152)
+    if olen == rlen && mem_eq(gget(s, 0), out, rlen) {
+        return true
+    }
+    i64_set(changed_p, 0, i64_get(changed_p, 0) + 1)
+    if check_only {
+        put_str(1, "Needs formatting: ")
+        put_bytes(1, path_p, path_len)
+        put_nl(1)
+        return true
+    }
+    if __file_write(path_p, path_len, out, olen) < 0 {
+        diag_err(s, "E009", "unable to write formatted source file")
+        return false
+    }
+    put_str(0, "Formatted ")
+    put_bytes(0, path_p, path_len)
+    put_nl(0)
+    return true
+}
+
+fn fmt_walk(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) -> bool {
+    let attrs = __file_attrs(path_p, path_len)
+    if attrs < 0 {
+        put_str(1, "error[E009]: path not found: ")
+        put_bytes(1, path_p, path_len)
+        put_nl(1)
+        return false
+    }
+    if __bit_and(attrs, 16) == 0 {
+        if has_av_ext(path_p, path_len) {
+            return fmt_one_file(path_p, path_len, check_only, changed_p)
+        }
+        return true
+    }
+    let pat = __mem_alloc(1024)
+    __mem_copy(pat, path_p, path_len)
+    mut plen = path_len
+    if plen > 0 && u8_get(pat, plen - 1) != 92 && u8_get(pat, plen - 1) != 47 {
+        u8_set(pat, plen, 92)
+        plen = plen + 1
+    }
+    u8_set(pat, plen, 42)
+    let lbuf = __mem_alloc(65536)
+    let n = __dir_list(pat, plen + 1, lbuf, 65536)
+    if n < 0 { return true }
+    let child = __mem_alloc(1024)
+    mut st: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        if u8_get(lbuf, i) == 10 {
+            let elen = i - st
+            if elen > 0 {
+                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
+                if !skip {
+                    __mem_copy(child, pat, plen)
+                    __mem_copy(child + plen, lbuf + st, elen)
+                    if !fmt_walk(child, plen + elen, check_only, changed_p) { return false }
+                }
+            }
+            st = i + 1
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn cmd_new(name_p: i64, name_len: i64) -> bool {
+    if name_len <= 0 || name_len > 200 {
+        put_str(1, "error[E001]: invalid project name\n")
+        return false
+    }
+    if __file_attrs(name_p, name_len) >= 0 {
+        put_str(1, "error[E009]: target directory already exists\n")
+        return false
+    }
+    if __dir_create(name_p, name_len) < 0 {
+        put_str(1, "error[E009]: failed to create project directory\n")
+        return false
+    }
+    let pb = __mem_alloc(1024)
+    __mem_copy(pb, name_p, name_len)
+    __mem_copy(pb + name_len, __str_ptr("\\src"), 4)
+    if __dir_create(pb, name_len + 4) < 0 {
+        put_str(1, "error[E009]: failed to create src directory\n")
+        return false
+    }
+    // Write av.toml
+    let tb = __mem_alloc(2048)
+    mut tl: i64 = 0
+    let t1 = "[package]\nname = \""
+    __mem_copy(tb, __str_ptr(t1), __str_len(t1)); tl = __str_len(t1)
+    __mem_copy(tb + tl, name_p, name_len); tl = tl + name_len
+    let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/main.av\"\n"
+    __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
+    __mem_copy(pb + name_len, __str_ptr("\\av.toml"), 8)
+    if __file_write(pb, name_len + 8, tb, tl) < 0 {
+        put_str(1, "error[E009]: failed to write av.toml\n")
+        return false
+    }
+    // Write src/main.av
+    let mb = __mem_alloc(2048)
+    mut ml: i64 = 0
+    let m1 = "fn main() {\n    print(\"Hello from "
+    __mem_copy(mb, __str_ptr(m1), __str_len(m1)); ml = __str_len(m1)
+    __mem_copy(mb + ml, name_p, name_len); ml = ml + name_len
+    let m2 = "!\")\n}\n"
+    __mem_copy(mb + ml, __str_ptr(m2), __str_len(m2)); ml = ml + __str_len(m2)
+    __mem_copy(pb + name_len, __str_ptr("\\src\\main.av"), 12)
+    if __file_write(pb, name_len + 12, mb, ml) < 0 {
+        put_str(1, "error[E009]: failed to write src/main.av\n")
+        return false
+    }
+    put_str(0, "Created new AVON project '")
+    put_bytes(0, name_p, name_len)
+    put_str(0, "'\n")
+    return true
+}
+
 fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v0.1.0 (self-hosted in AVON)\nUsage: av build|run|check|test|clean [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v0.2.0 (self-hosted in AVON)\nUsage: av build|run|check|test|fmt|new|clean [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        put_str(0, "avon 0.1.0 (x86_64-windows-pe32+, stage2-self-hosted)\n")
+        put_str(0, "avon 0.2.0 (x86_64-windows-pe32+, stage2-self-hosted)\n")
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.1.0 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v0.2.0 (self-hosted Stage 2)\nUsage:\n  av build [<file.av>] [-o <out.exe>] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av new   <project-name>\n  av clean\n  av --version | version\n  av --help    | help\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "new") {
+        if argc < 3 {
+            diag_err(s, "E001", "missing project name after 'av new'")
+            __exit(1)
+        }
+        let nlen = __arg_copy(2, tmp, 1020)
+        if !cmd_new(tmp, nlen) { __exit(1) }
+        return
+    }
+    if str_eq_buf(tmp, c1len, "fmt") {
+        mut check_only = false
+        mut target_set = false
+        let tbuf = __mem_alloc(1024)
+        mut tlen: i64 = 0
+        mut fi: i64 = 2
+        while fi < argc {
+            let alen = __arg_copy(fi, tmp, 1020)
+            if str_eq_buf(tmp, alen, "--check") {
+                check_only = true
+            } else {
+                __mem_copy(tbuf, tmp, alen)
+                tlen = alen
+                target_set = true
+            }
+            fi = fi + 1
+        }
+        if !target_set {
+            u8_set(tbuf, 0, 46)
+            tlen = 1
+        }
+        let changed_p = __mem_alloc(16)
+        i64_set(changed_p, 0, 0)
+        if !fmt_walk(tbuf, tlen, check_only, changed_p) { __exit(1) }
+        if check_only && i64_get(changed_p, 0) > 0 { __exit(1) }
         return
     }
     if str_eq_buf(tmp, c1len, "clean") {
-        let rt = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
-        __file_delete(__str_ptr(rt), __str_len(rt))
+        let rt1 = "av_run_tmp.exe"
+        __file_delete(__str_ptr(rt1), __str_len(rt1))
+        let rt2 = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+        __file_delete(__str_ptr(rt2), __str_len(rt2))
         if parse_av_toml(s, false) && gget(s, 456) > 0 {
             __file_delete(gget(s, 448), gget(s, 456))
         }
@@ -8264,7 +9864,7 @@ fn main() {
         __exit(1)
     }
     if gget(s, 736) != 0 {
-        let rt = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+        let rt = "av_run_tmp.exe"
         __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
         gset(s, 456, __str_len(rt))
     } else if gget(s, 728) == 0 && !has_out {

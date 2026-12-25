@@ -1,0 +1,348 @@
+// AVON Standard Library — std.collections (v0.2.0)
+// 100% memory-safe pure-AVON hash maps and sets built on owned Vec<T> and borrows.
+// Note: Generic Vec<T> (Vector<T>) is built-in; generic user-defined Map<K, V> / Set<T>
+// will follow once user-defined generic structs & Hash/Eq traits land in v0.3.0.
+
+// ---- Helpers ----
+fn hash_i64(k: i64) -> i64 {
+    mut h: i64 = k ^ (k >> 16)
+    if h < 0 { h = -(h + 1) }
+    return h
+}
+
+fn hash_str(s: str) -> i64 {
+    mut h: i64 = 5381
+    let n = s.len() as i64
+    mut i: i64 = 0
+    while i < n {
+        let b = s.byte_at(i) as i64
+        h = ((h * 33) ^ b) & 9223372036854775807
+        i = i + 1
+    }
+    return h
+}
+
+// ============================================================================
+// IntMap (i64 -> i64 open-addressed hash map)
+// ============================================================================
+pub struct IntMap {
+    keys: Vec<i64>,
+    vals: Vec<i64>,
+    states: Vec<i64>,
+    count: i64,
+}
+
+pub fn int_map_new() -> IntMap {
+    mut ks: Vec<i64> = Vec::with_capacity(16)
+    mut vs: Vec<i64> = Vec::with_capacity(16)
+    mut st: Vec<i64> = Vec::with_capacity(16)
+    mut i: i64 = 0
+    while i < 16 {
+        ks.push(0)
+        vs.push(0)
+        st.push(0)
+        i = i + 1
+    }
+    return IntMap { keys: ks, vals: vs, states: st, count: 0 }
+}
+
+pub fn int_map_len(m: &IntMap) -> i64 {
+    return m.count
+}
+
+fn int_map_rehash(m: &mut IntMap, new_cap: i64) {
+    mut nks: Vec<i64> = Vec::with_capacity(new_cap)
+    mut nvs: Vec<i64> = Vec::with_capacity(new_cap)
+    mut nst: Vec<i64> = Vec::with_capacity(new_cap)
+    mut i: i64 = 0
+    while i < new_cap {
+        nks.push(0)
+        nvs.push(0)
+        nst.push(0)
+        i = i + 1
+    }
+    let old_cap = m.states.len()
+    i = 0
+    while i < old_cap {
+        if m.states[i] == 1 {
+            let k = m.keys[i]
+            let v = m.vals[i]
+            mut idx = hash_i64(k) % new_cap
+            while nst[idx] == 1 {
+                idx = (idx + 1) % new_cap
+            }
+            nks[idx] = k
+            nvs[idx] = v
+            nst[idx] = 1
+        }
+        i = i + 1
+    }
+    m.keys = nks
+    m.vals = nvs
+    m.states = nst
+}
+
+pub fn int_map_insert(m: &mut IntMap, k: i64, v: i64) {
+    let cap = m.states.len()
+    if (m.count + 1) * 10 > cap * 7 {
+        int_map_rehash(&mut *m, cap * 2)
+    }
+    let c = m.states.len()
+    mut idx = hash_i64(k) % c
+    mut first_tomb: i64 = -1
+    mut steps: i64 = 0
+    while steps < c {
+        let st = m.states[idx]
+        if st == 0 {
+            mut dst = idx
+            if first_tomb >= 0 { dst = first_tomb }
+            m.keys[dst] = k
+            m.vals[dst] = v
+            m.states[dst] = 1
+            m.count = m.count + 1
+            return
+        }
+        if st == 1 && m.keys[idx] == k {
+            m.vals[idx] = v
+            return
+        }
+        if st == 2 && first_tomb < 0 {
+            first_tomb = idx
+        }
+        idx = (idx + 1) % c
+        steps = steps + 1
+    }
+    if first_tomb >= 0 {
+        m.keys[first_tomb] = k
+        m.vals[first_tomb] = v
+        m.states[first_tomb] = 1
+        m.count = m.count + 1
+    }
+}
+
+pub fn int_map_get(m: &IntMap, k: i64) -> Option<i64> {
+    let c = m.states.len()
+    mut idx = hash_i64(k) % c
+    mut steps: i64 = 0
+    while steps < c {
+        let st = m.states[idx]
+        if st == 0 { return None }
+        if st == 1 && m.keys[idx] == k { return Some(m.vals[idx]) }
+        idx = (idx + 1) % c
+        steps = steps + 1
+    }
+    return None
+}
+
+pub fn int_map_contains(m: &IntMap, k: i64) -> bool {
+    return int_map_get(m, k).is_some()
+}
+
+pub fn int_map_remove(m: &mut IntMap, k: i64) -> Option<i64> {
+    let c = m.states.len()
+    mut idx = hash_i64(k) % c
+    mut steps: i64 = 0
+    while steps < c {
+        let st = m.states[idx]
+        if st == 0 { return None }
+        if st == 1 && m.keys[idx] == k {
+            let old = m.vals[idx]
+            m.states[idx] = 2
+            m.count = m.count - 1
+            return Some(old)
+        }
+        idx = (idx + 1) % c
+        steps = steps + 1
+    }
+    return None
+}
+
+// ============================================================================
+// StrMap (str -> i64 open-addressed hash map)
+// ============================================================================
+pub struct StrMap {
+    keys: Vec<str>,
+    vals: Vec<i64>,
+    states: Vec<i64>,
+    count: i64,
+}
+
+pub fn str_map_new() -> StrMap {
+    mut ks: Vec<str> = Vec::with_capacity(16)
+    mut vs: Vec<i64> = Vec::with_capacity(16)
+    mut st: Vec<i64> = Vec::with_capacity(16)
+    mut i: i64 = 0
+    while i < 16 {
+        ks.push("")
+        vs.push(0)
+        st.push(0)
+        i = i + 1
+    }
+    return StrMap { keys: ks, vals: vs, states: st, count: 0 }
+}
+
+pub fn str_map_len(m: &StrMap) -> i64 {
+    return m.count
+}
+
+fn str_map_rehash(m: &mut StrMap, new_cap: i64) {
+    mut nks: Vec<str> = Vec::with_capacity(new_cap)
+    mut nvs: Vec<i64> = Vec::with_capacity(new_cap)
+    mut nst: Vec<i64> = Vec::with_capacity(new_cap)
+    mut i: i64 = 0
+    while i < new_cap {
+        nks.push("")
+        nvs.push(0)
+        nst.push(0)
+        i = i + 1
+    }
+    let old_cap = m.states.len()
+    i = 0
+    while i < old_cap {
+        if m.states[i] == 1 {
+            let k = m.keys[i]
+            let v = m.vals[i]
+            mut idx = hash_str(k) % new_cap
+            while nst[idx] == 1 {
+                idx = (idx + 1) % new_cap
+            }
+            nks[idx] = k
+            nvs[idx] = v
+            nst[idx] = 1
+        }
+        i = i + 1
+    }
+    m.keys = nks
+    m.vals = nvs
+    m.states = nst
+}
+
+pub fn str_map_insert(m: &mut StrMap, k: str, v: i64) {
+    let cap = m.states.len()
+    if (m.count + 1) * 10 > cap * 7 {
+        str_map_rehash(&mut *m, cap * 2)
+    }
+    let c = m.states.len()
+    mut idx = hash_str(k) % c
+    mut first_tomb: i64 = -1
+    mut steps: i64 = 0
+    while steps < c {
+        let st = m.states[idx]
+        if st == 0 {
+            mut dst = idx
+            if first_tomb >= 0 { dst = first_tomb }
+            m.keys[dst] = k
+            m.vals[dst] = v
+            m.states[dst] = 1
+            m.count = m.count + 1
+            return
+        }
+        if st == 1 && m.keys[idx] == k {
+            m.vals[idx] = v
+            return
+        }
+        if st == 2 && first_tomb < 0 {
+            first_tomb = idx
+        }
+        idx = (idx + 1) % c
+        steps = steps + 1
+    }
+    if first_tomb >= 0 {
+        m.keys[first_tomb] = k
+        m.vals[first_tomb] = v
+        m.states[first_tomb] = 1
+        m.count = m.count + 1
+    }
+}
+
+pub fn str_map_get(m: &StrMap, k: str) -> Option<i64> {
+    let c = m.states.len()
+    mut idx = hash_str(k) % c
+    mut steps: i64 = 0
+    while steps < c {
+        let st = m.states[idx]
+        if st == 0 { return None }
+        if st == 1 && m.keys[idx] == k { return Some(m.vals[idx]) }
+        idx = (idx + 1) % c
+        steps = steps + 1
+    }
+    return None
+}
+
+pub fn str_map_contains(m: &StrMap, k: str) -> bool {
+    return str_map_get(m, k).is_some()
+}
+
+pub fn str_map_remove(m: &mut StrMap, k: str) -> Option<i64> {
+    let c = m.states.len()
+    mut idx = hash_str(k) % c
+    mut steps: i64 = 0
+    while steps < c {
+        let st = m.states[idx]
+        if st == 0 { return None }
+        if st == 1 && m.keys[idx] == k {
+            let old = m.vals[idx]
+            m.states[idx] = 2
+            m.count = m.count - 1
+            return Some(old)
+        }
+        idx = (idx + 1) % c
+        steps = steps + 1
+    }
+    return None
+}
+
+// ============================================================================
+// IntSet & StrSet (hash sets built on IntMap / StrMap)
+// ============================================================================
+pub struct IntSet {
+    inner: IntMap,
+}
+
+pub fn int_set_new() -> IntSet {
+    return IntSet { inner: int_map_new() }
+}
+
+pub fn int_set_insert(s: &mut IntSet, v: i64) -> bool {
+    if int_map_contains(&s.inner, v) { return false }
+    int_map_insert(&mut s.inner, v, 1)
+    return true
+}
+
+pub fn int_set_contains(s: &IntSet, v: i64) -> bool {
+    return int_map_contains(&s.inner, v)
+}
+
+pub fn int_set_remove(s: &mut IntSet, v: i64) -> bool {
+    return int_map_remove(&mut s.inner, v).is_some()
+}
+
+pub fn int_set_len(s: &IntSet) -> i64 {
+    return int_map_len(&s.inner)
+}
+
+pub struct StrSet {
+    inner: StrMap,
+}
+
+pub fn str_set_new() -> StrSet {
+    return StrSet { inner: str_map_new() }
+}
+
+pub fn str_set_insert(s: &mut StrSet, v: str) -> bool {
+    if str_map_contains(&s.inner, v) { return false }
+    str_map_insert(&mut s.inner, v, 1)
+    return true
+}
+
+pub fn str_set_contains(s: &StrSet, v: str) -> bool {
+    return str_map_contains(&s.inner, v)
+}
+
+pub fn str_set_remove(s: &mut StrSet, v: str) -> bool {
+    return str_map_remove(&mut s.inner, v).is_some()
+}
+
+pub fn str_set_len(s: &StrSet) -> i64 {
+    return str_map_len(&s.inner)
+}

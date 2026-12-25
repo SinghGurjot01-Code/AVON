@@ -1,0 +1,60 @@
+// AVON Standard Library — std.path (v0.2.0)
+// Pure-AVON path manipulation helpers.
+
+pub fn join(a: str, b: str) -> str {
+    let al = a.len() as i64
+    let bl = b.len() as i64
+    if al == 0 { return b }
+    if bl == 0 { return a }
+    let last = a.byte_at(al - 1)
+    if last == 92 || last == 47 {
+        return str_concat(a, b)
+    }
+    let with_sep = str_concat(a, "\\")
+    return str_concat(with_sep, b)
+}
+
+pub fn file_name(p: str) -> str {
+    let n = p.len() as i64
+    mut i = n
+    while i > 0 {
+        i = i - 1
+        let ch = p.byte_at(i)
+        if ch == 92 || ch == 47 {
+            return p.slice(i + 1, n)
+        }
+    }
+    return p
+}
+
+pub fn parent(p: str) -> str {
+    let n = p.len() as i64
+    mut i = n
+    while i > 0 {
+        i = i - 1
+        let ch = p.byte_at(i)
+        if ch == 92 || ch == 47 {
+            if i == 0 { return p.slice(0, 1) }
+            return p.slice(0, i)
+        }
+    }
+    return ""
+}
+
+pub fn extension(p: str) -> str {
+    let name = file_name(p)
+    let n = name.len() as i64
+    mut i = n
+    while i > 0 {
+        i = i - 1
+        if name.byte_at(i) == 46 {
+            if i == 0 { return "" }
+            return name.slice(i + 1, n)
+        }
+    }
+    return ""
+}
+
+pub fn has_ext(p: str, ext: str) -> bool {
+    return extension(p) == ext
+}
