@@ -3292,11 +3292,11 @@ fn resolve_std_mod(sub_ptr: i64, sub_len: i64, out_buf: i64) -> i64 {
         __mem_copy(out_buf + dlen + 10, sub_ptr, sub_len)
         if __file_attrs(out_buf, dlen + 10 + sub_len) >= 0 { return dlen + 10 + sub_len }
     }
-    // Fallback: D:\AVON\std\<subpath>
-    let pfx = "D:\\AVON\\std\\"
-    __mem_copy(out_buf, __str_ptr(pfx), 12)
-    __mem_copy(out_buf + 12, sub_ptr, sub_len)
-    return 12 + sub_len
+    // Fallback: std\<subpath> relative to working directory
+    let pfx = "std\\"
+    __mem_copy(out_buf, __str_ptr(pfx), 4)
+    __mem_copy(out_buf + 4, sub_ptr, sub_len)
+    return 4 + sub_len
 }
 
 fn parse_module_decls(s: i64, mid: i64) -> bool {
@@ -9775,7 +9775,7 @@ fn main() {
     if str_eq_buf(tmp, c1len, "clean") {
         let rt1 = "av_run_tmp.exe"
         __file_delete(__str_ptr(rt1), __str_len(rt1))
-        let rt2 = "D:\\AVON\\build\\binaries\\av_run_tmp.exe"
+        let rt2 = "build\\binaries\\av_run_tmp.exe"
         __file_delete(__str_ptr(rt2), __str_len(rt2))
         if parse_av_toml(s, false) && gget(s, 456) > 0 {
             __file_delete(gget(s, 448), gget(s, 456))

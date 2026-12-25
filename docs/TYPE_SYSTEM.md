@@ -1,6 +1,6 @@
 # AVON Type System Specification
 
-**Status:** Implemented for `v0.2.0` in canonical self-hosted `D:\AVON\build\compiler\av.exe` (all signed/unsigned/platform integers, `f32`/`f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, structs, enums, tuples, `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>`/`Vector<T>`, `&T`, `&mut T`). User-defined generics & traits are `v0.3.0+`.
+**Status:** Implemented for `v0.2.0` in canonical self-hosted `build\compiler\av.exe` (all signed/unsigned/platform integers, `f32`/`f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, structs, enums, tuples, `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>`/`Vector<T>`, `&T`, `&mut T`). User-defined generics & traits are `v0.3.0+`.
 
 ---
 

@@ -14,7 +14,7 @@ Brief summary of the change and why it is needed.
 ## Architectural Verification
 - [ ] No LLVM introduced
 - [ ] No unapproved foreign-language compiler dependency introduced
-- [ ] All project files remain inside `D:\AVON`
+- [ ] All project files remain inside `the repository root`
 - [ ] Documentation updated alongside implementation
 - [ ] No unimplemented features claimed as complete
 

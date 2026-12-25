@@ -1,6 +1,6 @@
 # AVON Memory Model (`v0.2.0`)
 
-**Status:** Core ownership, borrowing, heap allocation (`Box<T>`, `Vec<T>`), and deterministic RAII scope-exit cleanup are **implemented & verified in `v0.2.0`** (`D:\AVON\build\compiler\av.exe`). Arenas, `Rc<T>`/`Arc<T>`, and `unsafe` blocks remain planned for `v0.3.0+`.
+**Status:** Core ownership, borrowing, heap allocation (`Box<T>`, `Vec<T>`), and deterministic RAII scope-exit cleanup are **implemented & verified in `v0.2.0`** (`build\compiler\av.exe`). Arenas, `Rc<T>`/`Arc<T>`, and `unsafe` blocks remain planned for `v0.3.0+`.
 
 ---
 

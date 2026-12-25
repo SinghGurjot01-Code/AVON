@@ -1,4 +1,4 @@
-# AVON Build Artifacts (generated under D:\AVON\build)
+# AVON Build Artifacts (generated under build)
 build/bootstrap/*.exe
 build/bootstrap/*.lst
 build/bootstrap/*.map

@@ -10,5 +10,5 @@
 - **Developer Toolchain:** Native v fmt [--check], v new <project>, portable std discovery, v build [--release], v run, v check, v test, v clean.
 
 ## Verified Checksums (SHA-256)
-- `avon-v0.2.0-windows-x86_64.zip` (331343 bytes): `F9368346D0A07A78CAAAE7F9D4805DB429862EACB82694672167E1D89D52AE6D`
-- `bin/av.exe` (849920 bytes): `91112F5B365D4507B6446CEC0A98A3FB477C6506E22899FFC4C8951128D96482`
+- `avon-v0.2.0-windows-x86_64.zip` (331265 bytes): `0661D9518709CD4110425860B322600595246ADE3932DBCC27DB6A054C8D91D7`
+- `bin/av.exe` (849920 bytes): `9572C77A3F815434A108BA2BC9C09C7E9B1855B0EA19C080C66126CDE63E90C7`

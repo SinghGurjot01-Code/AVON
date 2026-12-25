@@ -1,3 +1,3 @@
 # projects/
 
-Dedicated workspace inside `D:\AVON` for standalone applications, libraries, and experiments written in AVON.
+Dedicated workspace inside `the repository root` for standalone applications, libraries, and experiments written in AVON.

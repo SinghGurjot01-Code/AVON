@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$Root = "D:\AVON"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $AsmTool = Join-Path $Root "bootstrap\stage0\asm64.py"
 $EntryAsm = Join-Path $Root "bootstrap\assembly\av_stage1.asm"
 $OutExe = Join-Path $Root "build\bootstrap\av.exe"

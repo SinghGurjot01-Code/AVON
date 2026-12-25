@@ -1,6 +1,6 @@
 # AVON Borrowing & Lifetimes Specification (`v0.2.0`)
 
-**Status:** Implemented & verified in canonical self-hosted `D:\AVON\build\compiler\av.exe` (`v0.2.0`).
+**Status:** Implemented & verified in canonical self-hosted `build\compiler\av.exe` (`v0.2.0`).
 
 AVON's borrowing system provides compile-time memory safety without a tracing garbage collector, tailored cleanly to AVON's static type system.
 

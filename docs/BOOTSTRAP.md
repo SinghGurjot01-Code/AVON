@@ -6,7 +6,7 @@
 | --- | --- |
 | OS | Microsoft Windows 11 Home Single Language `10.0.26300` (64-bit) |
 | CPU | AMD Ryzen 5 7235HS (`AMD64` / `x86_64`, 4C/8T) |
-| Project Drive | `D:\` (156.43 GB free), root `D:\AVON` |
+| Project Drive | `D:\` (156.43 GB free), root `the repository root` |
 | System DLLs | `C:\Windows\System32\kernel32.dll` (`10.0.26100.10068`), `ntdll.dll` |
 | Standalone Assemblers | **None installed** (`nasm`, `yasm`, `fasm`, `ml64`, `ml`, `gas`/`as`, `uasm`, `jwasm`, `poasm`, `goasm`) |
 | Standalone Linkers | **None installed** (`link.exe`, `ld`, `lld`, `lld-link`, `polink`, `golink`) |
@@ -36,7 +36,7 @@ Instead, the bootstrap is cleanly separated into:
   - **Strict boundary:** `asm64.py` knows **nothing** about `.av` syntax, lexing, parsing, A-IR, or AVON semantics. It strictly encodes Intel x86-64 instructions (`mov`, `lea`, `add`, `sub`, `xor`, `and`, `or`, `cmp`, `test`, `inc`, `dec`, `shl`, `shr`, `push`, `pop`, `call`, `ret`, `jmp`, `jcc`, `movzx`, `movsx`, `rep movsb`, `int3`, etc.), directives (`%include`, `db`/`dw`/`dd`/`dq`, `resb`/`resq`, `equ`, `section`, `align`), and emits a PE32+ executable plus an auditable listing (`build/bootstrap/av_stage1.lst`).
   - **Temporary status:** `asm64.py` exists ONLY until either `nasm`/`fasm` is used as an assembly check or AVON's own assembler (Stage 2/3) replaces it.
 - **Stage 1 (`bootstrap/assembly/*.asm`):** The **actual AVON `v0.0.1` compiler**, written 100% in Intel x86-64 assembly!
-  - Assembling `bootstrap/assembly/av_stage1.asm` produces `D:\AVON\build\bootstrap\av.exe`.
+  - Assembling `bootstrap/assembly/av_stage1.asm` produces `build\bootstrap\av.exe`.
   - When running `av.exe build hello.av`, **no Python, no Zig, no C, no LLVM, no external assembler, and no external linker executes**. `av.exe` reads `hello.av`, runs all compiler phases natively in x86-64 machine code, and writes a native PE32+ `hello.exe` directly.
 
 ## 4. Full Five-Stage Bootstrap Path
@@ -64,12 +64,12 @@ Normal programs (like `hello.av`) never trigger the extended 13-import `.idata` 
 
 ```powershell
 # 1. Assemble Stage 1 compiler from x86-64 assembly
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_bootstrap.ps1
+powershell -ExecutionPolicy Bypass -File tools\build\build_bootstrap.ps1
 
 # 2. Build Stage 2 self-hosted compiler & verify SHA-256 fixpoint (av1 -> av2 -> av2_gen2 -> av2_gen3)
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_stage2.ps1
+powershell -ExecutionPolicy Bypass -File tools\build\build_stage2.ps1
 
 # 3. Run full 113-test suite on Stage 1 (av1) and Stage 2 (av2_gen2)
-python D:\AVON\tools\test\run_tests.py
-$env:AV_COMPILER = "D:\AVON\build\compiler\av2_gen2.exe"; python D:\AVON\tools\test\run_tests.py
+python tools\test\run_tests.py
+$env:AV_COMPILER = "build\compiler\av2_gen2.exe"; python tools\test\run_tests.py
 ```

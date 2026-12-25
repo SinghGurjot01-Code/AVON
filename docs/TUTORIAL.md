@@ -2,7 +2,7 @@
 
 **Simple to write. Fast to run. Powerful when needed.**
 
-AVON compiles directly to standalone native Windows x86-64 PE32+ executables (`kernel32.dll` only, zero LLVM, zero CRT) using its own self-hosted compiler (`D:\AVON\build\compiler\av.exe`).
+AVON compiles directly to standalone native Windows x86-64 PE32+ executables (`kernel32.dll` only, zero LLVM, zero CRT) using its own self-hosted compiler (`build\compiler\av.exe`).
 
 ---
 
@@ -17,8 +17,8 @@ fn main() {
 Run it immediately or build a standalone `.exe`:
 
 ```powershell
-D:\AVON\build\compiler\av.exe run D:\AVON\examples\hello_world\hello.av
-D:\AVON\build\compiler\av.exe build D:\AVON\examples\hello_world\hello.av -o hello.exe
+build\compiler\av.exe run examples\hello_world\hello.av
+build\compiler\av.exe build examples\hello_world\hello.av -o hello.exe
 .\hello.exe
 ```
 

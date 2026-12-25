@@ -29,10 +29,9 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.2.0` — Borrowing, RAII Memory, `Vec<T>`, `std.fs`/`collections`, `av fmt` & `av new`** (`212/212` tests passing on self-hosted `D:\AVON\build\compiler\av.exe`, `113/113` on `av1`)
-- **Project root:** `D:\AVON`
+- **Current milestone:** **`v0.2.0` — Borrowing, RAII Memory, `Vec<T>`, `std.fs`/`collections`, `av fmt` & `av new`** (`212/212` tests passing on self-hosted `build/compiler/av.exe`, `113/113` on `av1`)
 
-## Quick Start (`v0.2.0` Self-Hosted `av.exe`)
+## Quick Start (`v0.2.0` Self-Hosted `av`)
 
 ```avon
 fn main() {
@@ -40,15 +39,16 @@ fn main() {
 }
 ```
 
-Compile, run, format, and scaffold projects using AVON's **canonical self-hosted compiler** (`D:\AVON\build\compiler\av.exe`, written in pure AVON, zero LLVM, zero CRT):
+Compile, run, format, and scaffold projects using AVON's **self-hosted native compiler** (`av` on `PATH`, or `.\build\compiler\av.exe` when building from source — written in pure AVON, zero LLVM, zero CRT):
 
 ```powershell
-D:\AVON\build\compiler\av.exe new my_app
-D:\AVON\build\compiler\av.exe fmt --check .
-D:\AVON\build\compiler\av.exe run D:\AVON\examples\hello_world\hello.av
+av new my_app
+av fmt --check .
+av run examples/hello_world/hello.av
+
 # or build a standalone native .exe (2,560 bytes, kernel32.dll only):
-D:\AVON\build\compiler\av.exe build D:\AVON\examples\hello_world\hello.av -o D:\AVON\build\binaries\hello.exe
-D:\AVON\build\binaries\hello.exe
+av build examples/hello_world/hello.av -o hello.exe
+.\hello.exe
 ```
 
 Output:
@@ -87,18 +87,18 @@ See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [d
 
 ## Build & Test
 
-All commands run from `D:\AVON` using the scripts under `tools\`:
+All commands run from the repository root using the scripts under `tools/`:
 
 ```powershell
-# 1. Assemble Stage 1 x86-64 seed compiler into D:\AVON\build\bootstrap\av.exe
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_bootstrap.ps1
+# 1. Assemble Stage 1 x86-64 seed compiler into build/bootstrap/av.exe
+powershell -ExecutionPolicy Bypass -File .\tools\build\build_bootstrap.ps1
 
-# 2. Build & verify Stage 2 self-hosted fixpoint into D:\AVON\build\compiler\av.exe
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_stage2.ps1
+# 2. Build & verify Stage 2 self-hosted fixpoint into build/compiler/av.exe
+powershell -ExecutionPolicy Bypass -File .\tools\build\build_stage2.ps1
 
-# 3. Run the full v0.1.0 automated test suite (191/191)
-$env:AV_COMPILER = "D:\AVON\build\compiler\av.exe"
-python D:\AVON\tools\test\run_tests.py
+# 3. Run the full v0.2.0 automated test suite (212/212)
+$env:AV_COMPILER = ".\build\compiler\av.exe"
+python .\tools\test\run_tests.py
 ```
 
 See [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) for the exact temporary role of `bootstrap/stage0/asm64.py` (used solely because no standalone assembler such as `nasm`/`fasm`/`ml64` is installed on the bootstrap host) and why `zig 0.16.0` is intentionally unused (it embeds LLVM).

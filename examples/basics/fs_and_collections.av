@@ -4,7 +4,7 @@ import std.path
 import std.collections
 
 fn main() {
-    let dir = "D:\\AVON\\build\\binaries\\_ex_v020_demo"
+    let dir = "build\\binaries\\_ex_v020_demo"
     let file = join(dir, "notes.txt")
     assert(file_name(file) == "notes.txt")
     assert(has_ext(file, "txt"))

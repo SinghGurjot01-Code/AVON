@@ -70,7 +70,7 @@ When multi-file compilation arrives (`v0.1.0`), `codegen` will emit relocatable 
 - `compiler/` — Interface specifications and future Stage 3 self-hosted AVON compiler modules.
 - `runtime/`, `std/`, `targets/` — Layered runtime, stdlib, and platform ABI specs/implementations.
 - `tests/` — Automated verification per pipeline layer.
-- `build/` — All generated artifacts (never scattered outside `D:\AVON`).
+- `build/` — All generated artifacts (never scattered outside `the repository root`).
 
 ## 4. Non-Negotiable Constraints
 

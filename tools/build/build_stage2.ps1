@@ -1,7 +1,7 @@
 # Reproducible Stage 2 Self-Hosting Bootstrap Build (av1 -> av2 -> av2_gen2 -> av2_gen3)
 $ErrorActionPreference = "Stop"
 
-$Root = "D:\AVON"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Av1 = "$Root\build\bootstrap\av.exe"
 $Av2Src = "$Root\bootstrap\stage2\av2.av"
 $Av2 = "$Root\build\compiler\av2.exe"

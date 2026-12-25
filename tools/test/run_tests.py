@@ -2,7 +2,7 @@
 """
 AVON Automated Test Suite (v0.0.1–v0.0.5)
 Runs lexer, parser, semantic, A-IR/optimizer, codegen, PE32+ format,
-integration, CLI (build/run/check), determinism, and regression checks strictly under D:\\AVON.
+integration, CLI (build/run/check), determinism, and regression checks within the repository root.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ import subprocess
 import sys
 from typing import List, Tuple
 
-ROOT = r"D:\AVON"
-AV_EXE = os.environ.get("AV_COMPILER", os.path.join(ROOT, "build", "bootstrap", "av.exe"))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+AV_EXE = os.path.abspath(os.environ.get("AV_COMPILER", os.path.join(ROOT, "build", "bootstrap", "av.exe")))
 OUT_DIR = os.path.join(ROOT, "tests", "integration", ".out")
 ASM_TOOL = os.path.join(ROOT, "bootstrap", "stage0", "asm64.py")
 STAGE1_ASM = os.path.join(ROOT, "bootstrap", "assembly", "av_stage1.asm")
@@ -201,7 +201,7 @@ def main() -> int:
         assert r.returncode != 0 and "E001" in r.stderr
         r = run([AV_EXE, "build", "foo.txt"])
         assert r.returncode != 0 and "E001" in r.stderr
-        r = run([AV_EXE, "build", r"D:\AVON\tests\compiler\does_not_exist.av"])
+        r = run([AV_EXE, "build", os.path.join(ROOT, "tests", "compiler", "does_not_exist.av")])
         assert r.returncode != 0 and "E009" in r.stderr
         return "8 CLI checks"
 
@@ -261,7 +261,7 @@ def main() -> int:
     def t_escapes():
         _, e, _ = compile_and_run(os.path.join(ROOT, "examples", "basics", "escapes.av"), "escapes")
         assert e.returncode == 0
-        expected = 'Tabs:\tA\tB\nQuotes: "AVON"\nBackslash: D:\\AVON\nTwo\nLines\n'
+        expected = 'Tabs:\tA\tB\nQuotes: "AVON"\nBackslash: avon\\src\nTwo\nLines\n'
         assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
         return "\\t \\\" \\\\ \\n verified"
 

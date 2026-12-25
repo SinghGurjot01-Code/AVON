@@ -19,4 +19,4 @@ What other designs were considered and what are the trade-offs?
 ## Architectural Check
 - [ ] Does NOT introduce LLVM
 - [ ] Does NOT add a permanent non-AVON compiler dependency
-- [ ] Stays strictly inside `D:\AVON`
+- [ ] Stays strictly inside `the repository root`

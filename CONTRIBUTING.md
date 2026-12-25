@@ -8,7 +8,7 @@ Before proposing changes, verify they respect AVON's non-negotiable rules:
 
 1. **No LLVM** — Do not introduce LLVM, Clang/LLD codegen, or third-party compiler backends.
 2. **No permanent foreign-language compiler** — The current Stage 1 compiler lives in Intel x86-64 assembly (`bootstrap/assembly/`). Do not replace it with C, C++, Rust, Python, or JavaScript.
-3. **Stay inside `D:\AVON`** — All source, docs, tests, scripts, and build outputs belong under the repository root.
+3. **Stay inside `the repository root`** — All source, docs, tests, scripts, and build outputs belong under the repository root.
 4. **Honesty over hype** — Never claim a feature works unless it is implemented and verified by automated tests.
 5. **Backward compatibility** — Once syntax enters an official specification release, preserve compatibility or follow [docs/VERSIONING.md](docs/VERSIONING.md).
 6. **Zero silent stubs** — Do not add fake CLI subcommands or placeholder code pretending to compile unimplemented language features.
@@ -17,11 +17,11 @@ Before proposing changes, verify they respect AVON's non-negotiable rules:
 
 1. **Build Stage 1 compiler:**
    ```powershell
-   powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_bootstrap.ps1
+   powershell -ExecutionPolicy Bypass -File tools\build\build_bootstrap.ps1
    ```
 2. **Run all tests:**
    ```powershell
-   python D:\AVON\tools\test\run_tests.py
+   python tools\test\run_tests.py
    ```
 3. **Document architectural decisions:** Any change to syntax, ABI, A-IR, memory model, or bootstrap tooling must update the corresponding file under `docs/` in the same change.
 4. **Add tests for every subsystem change:**

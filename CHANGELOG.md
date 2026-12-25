@@ -18,18 +18,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
   - [std/filesystem/fs.av](std/filesystem/fs.av) (`import std.fs`): `FileMetadata`, `exists`, `is_file`, `is_dir`, `file_size`, `metadata`, `read_file`, `write_file`, `append_file`, `remove_file`, `create_dir`, `remove_dir`, `list_dir -> Result<Vec<str>, str>`.
   - [std/path/path.av](std/path/path.av) (`import std.path`): `join`, `file_name`, `parent`, `extension`, `has_ext`.
   - [std/collections/collections.av](std/collections/collections.av) (`import std.collections`): 100% memory-safe open-addressed `IntMap`, `StrMap`, `IntSet`, `StrSet` built on `Vec<T>`, `&`/`&mut`, and `Option<T>`.
-  - Portable `std` discovery relative to `av.exe` (`<exe_dir>\std`, `..\std`, `..\..\std`, fallback `D:\AVON\std`).
+  - Portable `std` discovery relative to `av.exe` (`<exe_dir>\std`, `..\std`, `..\..\std`, fallback `std`).
 - **Native `av fmt` & `av new` CLI:**
   - `av fmt [--check] [<file.av | dir>]`: lex-validated, comment- and string-preserving canonical 4-space formatter with recursive directory walk and idempotency.
   - `av new <project-name>`: scaffolds `<name>/av.toml` and `<name>/src/main.av`.
 - **Distribution Preparation ([docs/INSTALL.md](docs/INSTALL.md)):**
   - [tools/build/package_release.ps1](tools/build/package_release.ps1) generating portable `avon-v0.2.0-windows-x86_64.zip` + `SHA256SUMS.txt` + release notes.
   - npm `avon-lang` package scaffold ([dist/npm/](dist/npm/package.json)) with SHA-256 verification and platform check; WinGet 1.6 manifests for `LaRoft.AVON` ([dist/winget/](dist/winget/manifests/l/LaRoft/AVON/0.2.0/LaRoft.AVON.yaml)).
-- **Examples & Tests:** Added [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av) and [examples/basics/fs_and_collections.av](examples/basics/fs_and_collections.av); expanded `tools/test/run_tests.py` to **212 tests** on `D:\AVON\build\compiler\av.exe` (`212/212 passed`) while keeping `113/113 passed` on `av1`.
+- **Examples & Tests:** Added [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av) and [examples/basics/fs_and_collections.av](examples/basics/fs_and_collections.av); expanded `tools/test/run_tests.py` to **212 tests** on `build\compiler\av.exe` (`212/212 passed`) while keeping `113/113 passed` on `av1`.
 - **Verified `v0.2.0` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
-  - `av1` (`build/bootstrap/av.exe`): `55,296 B`, SHA-256 `7AEB1ECD893773FB8FF2E757ED93FEE3E1C24F0B13BDFCE0A72A5CDEC6F65E3B3`
-  - `av2.exe` (by `av1`): `849,920 B`, SHA-256 `076EEDE0387C16733DC3D4377D19D4491E5F05C4E8FEC940A043E58A25371EB1`
-  - `av2_gen2.exe` == `av2_gen3.exe` == `build/compiler/av.exe`: `849,920 B`, SHA-256 `91112F5B365D4507B6446CEC0A98A3FB477C6506E22899FFC4C8951128D96482`
+  - `av1` (`build/bootstrap/av.exe`): `55,296 B`, SHA-256 `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6`
+  - `av2.exe` (by `av1`): `849,920 B`, SHA-256 `5550A80E57943026ACC3A0C9748206C657C1B594231F971B37A9C2E606C493B1`
+  - `av2_gen2.exe` == `av2_gen3.exe` == `build/compiler/av.exe`: `849,920 B`, SHA-256 `9572C77A3F815434A108BA2BC9C09C7E9B1855B0EA19C080C66126CDE63E90C7`
 
 ## [0.1.0] — 2026-12-25 (First Usable Language — Canonical Self-Hosted `av.exe`, `av test`, `av clean` & Tutorial)
 
@@ -38,14 +38,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
   - `av test [<file1.av> ...]` — compiles and executes `.av` test files (or the `av.toml` `[package]` entry when no files are passed), printing `[PASS]` / `[FAIL]` per file, a pass/fail summary, and exiting non-zero on any failure.
   - `av clean` — removes generated build outputs (`av_run_tmp.exe`, `av_test_tmp.exe`, and the `av.toml` package binary if present).
   - Updated `--version` (`avon 0.1.0 (x86_64-windows-pe32+, stage2-self-hosted)`) and `--help`.
-- **Canonical self-hosted compiler (`tools/build/build_stage2.ps1`):** Copies the verified self-hosting fixpoint `av2_gen2.exe` to `D:\AVON\build\compiler\av.exe` (keeping the Stage 1 assembly seed untouched at `D:\AVON\build\bootstrap\av.exe`).
+- **Canonical self-hosted compiler (`tools/build/build_stage2.ps1`):** Copies the verified self-hosting fixpoint `av2_gen2.exe` to `build\compiler\av.exe` (keeping the Stage 1 assembly seed untouched at `build\bootstrap\av.exe`).
 - **Getting-started tutorial:** Added [docs/TUTORIAL.md](docs/TUTORIAL.md) covering installation/build, variables, control flow, functions, floats/strings/arrays, structs/enums/tuples/`match`, `Option`/`Result`/`?`/`Box`, modules & core stdlib, and `av.toml` + `av test`/`av clean`.
-- **Full-stack integration & CLI tests:** Expanded `tools/test/run_tests.py` to **191 tests** (`v010/cli_test_and_clean`, `v010/full_language_integration`) on `D:\AVON\build\compiler\av.exe` (`191/191 passed`) while keeping `113/113 passed` on `av1`.
+- **Full-stack integration & CLI tests:** Expanded `tools/test/run_tests.py` to **191 tests** (`v010/cli_test_and_clean`, `v010/full_language_integration`) on `build\compiler\av.exe` (`191/191 passed`) while keeping `113/113 passed` on `av1`.
 - **Verified `v0.1.0` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
   - `av2.exe` (by `av1`): `698,368 B`, SHA-256 `3027770C15EC604C8731977B2467B0FEC90225636516B432CA2DEDBDDCA460B7`
   - `av2_gen2.exe` (by `av2.exe`): `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
   - `av2_gen3.exe` (by `av2_gen2.exe`): `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
-  - Canonical `D:\AVON\build\compiler\av.exe`: `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
+  - Canonical `build\compiler\av.exe`: `698,880 B`, SHA-256 `3EF017004FD5AD426385106D025EC4D7A2CE7CF4F98D294B1CC99483E0894399`
 
 ## [0.0.9] — 2026-12-25 (Modules `import`, `pub` Visibility, Pure-AVON Core Stdlib, `av.toml` & `--release`)
 
@@ -54,7 +54,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
   - `import std.<mod>` and relative `import foo` / `import a.b` module loading into a 4 MiB multi-module source arena with per-module source excerpts in diagnostics.
   - `pub` visibility modifier on top-level `fn`, `struct`, and `enum` declarations (private by default); private helpers with the same name in different modules coexist cleanly.
   - DAG cycle detection (`E088`), missing-module error (`E087`), and private-access error (`E089`).
-- **Pure-AVON Core Standard Library (`D:\AVON\std\`):**
+- **Pure-AVON Core Standard Library (`std\`):**
   - [std/io/io.av](std/io/io.av) (`import std.io`): `println`, `print_i64`, `print_f64`, `print_bool`.
   - [std/math/math.av](std/math/math.av) (`import std.math`): `abs_i32`/`abs_i64`/`abs_f64`, `min_*`/`max_*`, `clamp_*`, `pow_i64`, `gcd`, Newton-Raphson `sqrt_f64`.
   - [std/strings/string.av](std/strings/string.av) (`import std.string`): `is_empty`, `concat`, `concat3`, `eq`, `count_byte`, `index_of_byte`.
@@ -157,7 +157,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
   - Direct Win64 `RBP`-framed codegen (`codegen_x64.asm`): `push rbp; mov rbp, rsp; sub rsp, frame_size`, `_start` stub storing `g_h_stdout` once in `.bss`, incoming/outgoing register args (`rcx`, `rdx`, `r8`, `r9`) and stack args (`>= 4` at `[rbp+0x30+...]` / `[rsp+0x20+...]`), internal `str` ABI passing `{ ptr, len }` pointer and returning `(rax, rdx)`, 16-byte `TY_STR` temp/param sizing, and `disp8`/`disp32` `[rbp - d]` addressing.
   - PE32+ emitter (`pe_writer.asm`): upgraded to 4 sections (`.text`, `.rdata`, `.idata`, `.bss` zero-initialized `g_h_stdout` with 0 raw bytes on disk, `SizeOfHeaders = 0x400`).
   - `optimizer.asm`: clears constant-folding knowledge across `IR_FN_BEGIN`, `IR_CALL`, and `IR_PARAM`.
-  - CLI (`main.asm`): implemented `av check <file.av>` (type/semantic check without emitting an exe) and `av run <file.av>` (compiles to `D:\AVON\build\binaries\av_run_tmp.exe`, executes via `CreateProcessA` inheriting stdio, propagates exit code including trap `101`, and deletes the temp exe).
+  - CLI (`main.asm`): implemented `av check <file.av>` (type/semantic check without emitting an exe) and `av run <file.av>` (compiles to `build\binaries\av_run_tmp.exe`, executes via `CreateProcessA` inheriting stdio, propagates exit code including trap `101`, and deletes the temp exe).
   - Updated `--emit-ast` (`parser.asm`) and `--emit-ir` (`ir.asm`) to print calls, returns, function names, and params.
 - Added [examples/basics/functions.av](examples/basics/functions.av) and expanded `tools/test/run_tests.py` from 92 to **112 passing tests** (including 16-arg function, `str` literal return & stack args 5/6, `disp32` large frame with 8 args, `av check` & `av run` including trap `101` cleanup, and `E050`–`E055` / `E011` / `E020` / `E021` / `E022` / `E026` negative tests).
 - Marks completion of the Stage 1 Intel x86-64 assembly seed compiler (`av1`), ready to pivot to Stage 2 self-hosting (`av2` written in AVON).
@@ -240,7 +240,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 ## [0.0.1] — 2026-12-24 (First Light)
 
 ### Added
-- Established single project root repository layout under `D:\AVON`.
+- Established single project root repository layout under `the repository root`.
 - Wrote formal specification suite under `docs/`:
   - `LANGUAGE_SPEC.md`, `SYNTAX.md`, `ARCHITECTURE.md`, `COMPILER_DESIGN.md`, `MEMORY_MODEL.md`, `BOOTSTRAP.md`, `CROSS_PLATFORM.md`, `VERSIONING.md`.
 - Added governance and open-source scaffolding (`README.md`, `LICENSE` evaluation/pending notice, `CONTRIBUTING.md`, `ROADMAP.md`, `SECURITY.md`, `.github/` templates, `.gitignore`).

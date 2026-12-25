@@ -30,7 +30,7 @@ fn main() {
     __mem_store_u8(mem, 128 + n, 10)
     __print_buf(0, mem + 128, n + 1)
 
-    let path = "D:\\AVON\\build\\binaries\\intr_tmp.txt"
+    let path = "build\\binaries\\intr_tmp.txt"
     let wres = __file_write(__str_ptr(path), __str_len(path), __str_ptr(s), __str_len(s))
     print(wres)
     let rlen = __file_read(__str_ptr(path), __str_len(path), mem + 256, 100)
@@ -40,7 +40,7 @@ fn main() {
     let dres = __file_delete(__str_ptr(path), __str_len(path))
     print(dres)
 
-    let h = "D:\\AVON\\build\\binaries\\hello.exe"
+    let h = "build\\binaries\\hello.exe"
     let rc = __run_exe(__str_ptr(h), __str_len(h))
     print(rc)
 

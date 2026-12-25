@@ -13,7 +13,7 @@ An audit of the bootstrap host (2026-12-24) confirmed:
 Rather than installing unrequested external dependencies or touching LLVM,
 `asm64.py` acts strictly as a mechanical stand-in for `nasm` + `link` so Stage 1
 (`bootstrap/assembly/*.asm`) can be written in genuine Intel x86-64 assembly and
-assembled into `D:\AVON\build\bootstrap\av.exe`.
+assembled into `build\bootstrap\av.exe`.
 
 ## Strict Boundary
 
@@ -26,8 +26,8 @@ assembled into `D:\AVON\build\bootstrap\av.exe`.
 ## Usage
 
 ```powershell
-python D:\AVON\bootstrap\stage0\asm64.py `
-  D:\AVON\bootstrap\assembly\av_stage1.asm `
-  -o D:\AVON\build\bootstrap\av.exe `
-  --lst D:\AVON\build\bootstrap\av_stage1.lst
+python bootstrap\stage0\asm64.py `
+  bootstrap\assembly\av_stage1.asm `
+  -o build\bootstrap\av.exe `
+  --lst build\bootstrap\av_stage1.lst
 ```

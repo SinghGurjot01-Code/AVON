@@ -2,6 +2,6 @@
 fn main() {
     print("Tabs:\tA\tB")
     print("Quotes: \"AVON\"")
-    print("Backslash: D:\\AVON")
+    print("Backslash: avon\\src")
     print("Two\nLines")
 }

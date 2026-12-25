@@ -1,8 +1,8 @@
 ﻿# AVON v0.2.0 Release Packager (Windows x86-64)
-# Produces portable ZIP archive + SHA256SUMS.txt + release notes under D:\AVON\dist\releases\
+# Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
-$Root = "D:\AVON"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Version = "0.2.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {

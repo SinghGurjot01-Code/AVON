@@ -561,7 +561,7 @@ section .rdata
     s_opt_tok:        db "--emit-tokens", 0
     s_opt_ast:        db "--emit-ast", 0
     s_opt_ir:         db "--emit-ir", 0
-    s_run_tmp_exe:    db "D:\\AVON\\build\\binaries\\av_run_tmp.exe", 0
+    s_run_tmp_exe:    db "av_run_tmp.exe", 0
 
     msg_bad_cmd:      db "unknown command (use 'av build', 'av run', 'av check', or 'av --help')", 0
     msg_bad_flag:     db "unknown flag passed to compiler command", 0

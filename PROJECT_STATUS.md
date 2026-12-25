@@ -1,10 +1,10 @@
 # Project AVON — Status Report (`v0.2.0` — Borrowing, RAII, `Vec<T>`, `std.fs`/`collections`, `av fmt` & Distribution!)
 
 **Date:** 2026-12-25
-**Current Version:** **`v0.2.0` (canonical self-hosted compiler `D:\AVON\build\compiler\av.exe`)**
+**Current Version:** **`v0.2.0` (canonical self-hosted compiler `build\compiler\av.exe`)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
 **Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **private**, branch `main`)
-**Project Root:** `D:\AVON` (zero files outside `D:\AVON`)
+**Project Root:** `the repository root` (zero files outside `the repository root`)
 
 ---
 
@@ -12,19 +12,19 @@
 
 | Artifact | Built By | Size | SHA-256 | Notes |
 | --- | --- | --- | --- | --- |
-| `D:\AVON\build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `7AEB1ECD893773FB8FF2E757ED93FEE3E1C24F0B13BDFCE0A72A5CDEC6F65E3B3` | Stage 1 Intel x86-64 asm seed (`v0.0.5`) + 27 intrinsics + 20 imports + `_chkstk` |
-| `D:\AVON\build\compiler\av2.exe` | `av1` | **849,920 B** | `076EEDE0387C16733DC3D4377D19D4491E5F05C4E8FEC940A043E58A25371EB1` | Pure AVON (`bootstrap/stage2/av2.av`, `v0.2.0`) |
-| `D:\AVON\build\compiler\av2_gen2.exe` | `av2.exe` | **849,920 B** | `91112F5B365D4507B6446CEC0A98A3FB477C6506E22899FFC4C8951128D96482` | **Self-hosted `v0.2.0`** (`kernel32.dll` only, zero LLVM, zero CRT) |
-| `D:\AVON\build\compiler\av2_gen3.exe` | `av2_gen2.exe` | **849,920 B** | `91112F5B365D4507B6446CEC0A98A3FB477C6506E22899FFC4C8951128D96482` | **Exact SHA-256 fixpoint with `av2_gen2.exe`!** |
-| `D:\AVON\build\compiler\av.exe` | `build_stage2.ps1` | **849,920 B** | `91112F5B365D4507B6446CEC0A98A3FB477C6506E22899FFC4C8951128D96482` | **Canonical `v0.2.0` self-hosted compiler** (verified copy of `av2_gen2.exe`) |
-| `D:\AVON\build\binaries\hello.exe` | `av1` / `av.exe` | **2,560 B** | `D6AC7C5A20B31D3F8FF54A2DF8FCFD6C84D656D7D9BFA118F1386536373142F7` | Compact 3-import PE32+ (`GetStdHandle`, `WriteFile`, `ExitProcess`) |
+| `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`) + 27 intrinsics + 20 imports + `_chkstk` |
+| `build\compiler\av2.exe` | `av1` | **849,920 B** | `5550A80E57943026ACC3A0C9748206C657C1B594231F971B37A9C2E606C493B1` | Pure AVON (`bootstrap/stage2/av2.av`, `v0.2.0`) |
+| `build\compiler\av2_gen2.exe` | `av2.exe` | **849,920 B** | `9572C77A3F815434A108BA2BC9C09C7E9B1855B0EA19C080C66126CDE63E90C7` | **Self-hosted `v0.2.0`** (`kernel32.dll` only, zero LLVM, zero CRT) |
+| `build\compiler\av2_gen3.exe` | `av2_gen2.exe` | **849,920 B** | `9572C77A3F815434A108BA2BC9C09C7E9B1855B0EA19C080C66126CDE63E90C7` | **Exact SHA-256 fixpoint with `av2_gen2.exe`!** |
+| `build\compiler\av.exe` | `build_stage2.ps1` | **849,920 B** | `9572C77A3F815434A108BA2BC9C09C7E9B1855B0EA19C080C66126CDE63E90C7` | **Canonical `v0.2.0` self-hosted compiler** (verified copy of `av2_gen2.exe`) |
+| `build\binaries\hello.exe` | `av1` / `av.exe` | **2,560 B** | `D6AC7C5A20B31D3F8FF54A2DF8FCFD6C84D656D7D9BFA118F1386536373142F7` | Compact 3-import PE32+ (`GetStdHandle`, `WriteFile`, `ExitProcess`) |
 
 ---
 
 ## 2. Test Totals
 
-- **Canonical self-hosted `v0.2.0` (`D:\AVON\build\compiler\av.exe`):** **`212/212 passed, 0 failed`** (`$env:AV_COMPILER="D:\AVON\build\compiler\av.exe"; python D:\AVON\tools\test\run_tests.py`)
-- **Stage 1 seed `v0.0.5` (`D:\AVON\build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`** (`python D:\AVON\tools\test\run_tests.py`)
+- **Canonical self-hosted `v0.2.0` (`build\compiler\av.exe`):** **`212/212 passed, 0 failed`** (`$env:AV_COMPILER="build\compiler\av.exe"; python tools\test\run_tests.py`)
+- **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`** (`python tools\test\run_tests.py`)
 - Covers: PE32+ headers, self-host SHA-256 fixpoint, CLI (`build`/`run`/`check`/`test`/`fmt`/`new`/`clean`/`--release`/`--version`/`--help`), `av.toml`, `v0.0.1`–`v0.2.0` features, borrowing & lifetimes (`E090`–`E095`), `Box<T>` RAII/`try_new`/`into_inner`/`as_ref`/`as_mut`, generic `Vec<T>` (`Vector<T>`), `std.fs`, `std.path`, `std.collections`, `std.io`/`math`/`string`/`array`, portable ZIP `std` discovery, and all bootstrap intrinsics.
 
 ---

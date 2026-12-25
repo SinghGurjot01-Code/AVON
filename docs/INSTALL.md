@@ -59,15 +59,15 @@ winget install LaRoft.AVON
 
 ---
 
-## 4. Building from Source (`D:\AVON`)
+## 4. Building from Source (`the repository root`)
 
 ```powershell
-# 1. Assemble Stage 1 x86-64 seed compiler (D:\AVON\build\bootstrap\av.exe)
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_bootstrap.ps1
+# 1. Assemble Stage 1 x86-64 seed compiler (build\bootstrap\av.exe)
+powershell -ExecutionPolicy Bypass -File tools\build\build_bootstrap.ps1
 
-# 2. Build & verify Stage 2 self-hosted fixpoint (D:\AVON\build\compiler\av.exe)
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\build_stage2.ps1
+# 2. Build & verify Stage 2 self-hosted fixpoint (build\compiler\av.exe)
+powershell -ExecutionPolicy Bypass -File tools\build\build_stage2.ps1
 
 # 3. Package portable release ZIP + SHA256SUMS.txt
-powershell -ExecutionPolicy Bypass -File D:\AVON\tools\build\package_release.ps1
+powershell -ExecutionPolicy Bypass -File tools\build\package_release.ps1
 ```

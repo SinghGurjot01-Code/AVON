@@ -1,6 +1,6 @@
 # AVON Standard Library Specification
 
-**Status:** `v0.2.0` implements `std.io`, `std.math`, `std.string`, `std.array`, `std.fs`, `std.path`, and `std.collections` (`IntMap`, `StrMap`, `IntSet`, `StrSet`) in pure AVON under `D:\AVON\std\` (plus built-in generic `Vec<T>`); `std.time`, `std.net`, `std.http`, `std.thread`, `std.sync`, `std.crypto`, `std.process` remain planned for `v0.3.0+`.
+**Status:** `v0.2.0` implements `std.io`, `std.math`, `std.string`, `std.array`, `std.fs`, `std.path`, and `std.collections` (`IntMap`, `StrMap`, `IntSet`, `StrSet`) in pure AVON under `std\` (plus built-in generic `Vec<T>`); `std.time`, `std.net`, `std.http`, `std.thread`, `std.sync`, `std.crypto`, `std.process` remain planned for `v0.3.0+`.
 
 ---
 

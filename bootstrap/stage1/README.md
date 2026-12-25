@@ -1,6 +1,6 @@
 # Bootstrap Stage 1 Notes
 
-Stage 1 is the **working `v0.0.1` AVON compiler**, written in modular Intel x86-64 assembly inside [../assembly/](../assembly/) and assembled into `D:\AVON\build\bootstrap\av.exe` by Stage 0 ([../stage0/asm64.py](../stage0/asm64.py)).
+Stage 1 is the **working `v0.0.1` AVON compiler**, written in modular Intel x86-64 assembly inside [../assembly/](../assembly/) and assembled into `build\bootstrap\av.exe` by Stage 0 ([../stage0/asm64.py](../stage0/asm64.py)).
 
 ## Verified Pipeline in Stage 1 (`av.exe`)
 
