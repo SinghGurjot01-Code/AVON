@@ -162,12 +162,17 @@ def main() -> int:
         assert h1 == h2, f"Mismatch: {h1} != {h2}"
         return f"SHA256={h1[:16]}..."
 
+    # Detect compiler version so av1 (v0.0.5) and av2 (v0.0.6+) both run accurately
+    _ver_out = run([AV_EXE, "--version"]).stdout
+    IS_V006 = "avon 0.0.6" in _ver_out
+
     # 3. CLI version / help / errors
     def t_cli_ver_help():
+        exp_ver = "avon 0.0.6" if IS_V006 else "avon 0.0.5"
         r = run([AV_EXE, "--version"])
-        assert r.returncode == 0 and "avon 0.0.5" in r.stdout, r.stdout
+        assert r.returncode == 0 and exp_ver in r.stdout, r.stdout
         r = run([AV_EXE, "version"])
-        assert r.returncode == 0 and "avon 0.0.5" in r.stdout, r.stdout
+        assert r.returncode == 0 and exp_ver in r.stdout, r.stdout
         r = run([AV_EXE, "--help"])
         assert r.returncode == 0 and "av build" in r.stdout and "av run" in r.stdout and "av check" in r.stdout
         r = run([AV_EXE])
@@ -571,10 +576,13 @@ def main() -> int:
         ("u8_neg_E024", "fn main() {\n    let x: u8 = -1\n}\n", "E024", ""),
         ("default_i32_ovf_E024", "fn main() {\n    let x = 2147483648\n}\n", "E024", ""),
         ("u64_lit_ovf_E024", "fn main() {\n    let x: u64 = 18446744073709551616\n}\n", "E024", ""),
-        ("float_lit_unimpl_E025", "fn main() {\n    let x = 3.14\n}\n", "E025", ""),
-        ("float_type_unimpl_E025", "fn main() {\n    let x: f64 = 3\n}\n", "E025", ""),
         ("void_var_E026", "fn main() {\n    let x: void = 0\n}\n", "E026", ""),
     ]
+    if not IS_V006:
+        inline_negs.extend([
+            ("float_lit_unimpl_E025", "fn main() {\n    let x = 3.14\n}\n", "E025", ""),
+            ("float_type_unimpl_E025", "fn main() {\n    let x: f64 = 3\n}\n", "E025", ""),
+        ])
     for n, src, code, sub in inline_negs:
         test(f"v002/err_{n}", make_inline_neg(n, src, code, sub))
 
@@ -711,7 +719,7 @@ def main() -> int:
         ("add_bool_E027", "fn main() {\n    let x = true + false\n}\n", "E027", ""),
         ("lt_bool_E027", "fn main() {\n    let x = true < false\n}\n", "E027", ""),
         ("neg_unsigned_E027", "fn main() {\n    let u: u8 = 5\n    print(-u)\n}\n", "E027", ""),
-        ("cmp_str_E027", 'fn main() {\n    let x = "a" == "b"\n}\n', "E027", ""),
+        ("cmp_str_E027", 'fn main() {\n    let x = "a" < "b"\n}\n' if IS_V006 else 'fn main() {\n    let x = "a" == "b"\n}\n', "E027", ""),
         ("add_i32_u32_E021", "fn main() {\n    let a: i32 = 1\n    let b: u32 = 2\n    print(a + b)\n}\n", "E021", ""),
         ("cast_to_void_E028", "fn main() {\n    let x = 1 as void\n}\n", "E028", ""),
         ("cast_to_str_E028", "fn main() {\n    let x = 1 as str\n}\n", "E028", ""),
@@ -1051,6 +1059,234 @@ fn inner_x(x: i32) -> i32 {
         return "22/22 intrinsics, 13 kernel32 imports, exit=42"
 
     test("stage2/intrinsics_smoke_all_22", t_intrinsics_smoke)
+
+    # 17. v0.0.6 Bitwise, Floats (f32/f64 SSE2), String Ops, Arrays & Slices, OOB Traps
+    if IS_V006:
+        def t_v006_example():
+            src = os.path.join(ROOT, "examples", "basics", "floats_strings_arrays.av")
+            _, e, out_exe = compile_and_run(src, "v006_example")
+            assert e.returncode == 0, e.stderr
+            expected = (
+                "15\n3\n0\n256\n128\n-1\n3.14159\n50.0\n"
+                "12\n72\nAVON\ntrue\ntrue\ntrue\ntrue\nWrite simple. Run native.\n"
+                "99\n5\n219\n159\n4\n0\n"
+            )
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            pe = parse_pe32plus(out_exe)
+            assert [d for d, _ in pe["imports"]] == ["kernel32.dll"]
+            assert len(pe["imports"][0][1]) == 13  # str_concat pulls in VirtualAlloc
+            return f"22 lines ok, {pe['size']}B PE32+, 13 imports (str_concat)"
+
+        def t_v006_bitwise():
+            src = os.path.join(OUT_DIR, "v006_bitwise.av")
+            code = """fn main() {
+    let a: i32 = -16
+    print(a >> 2)
+    let u: u8 = 240
+    print(u >> 4)
+    let big: u64 = 18446744073709551615
+    print(big >> 60)
+    print(1 | 2 & 3)
+    print((1 | 2) ^ 3)
+    print(1 + 2 << 3)
+    print(1 << 2 + 1)
+    let z8: u8 = 0
+    print(~z8)
+    let s8: i8 = 0
+    print(~s8)
+    print((0xFF & 0x0F) | 0x30)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, out_exe = compile_and_run(src, "v006_bitwise")
+            assert e.returncode == 0, e.stderr
+            expected = "-4\n15\n15\n3\n0\n24\n8\n255\n-1\n63\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            pe = parse_pe32plus(out_exe)
+            assert len(pe["imports"][0][1]) == 3  # stays compact 3-import PE32+
+            return "sar/shr, precedence, narrow ~, 3 imports ok"
+
+        def t_v006_floats_abi_and_nan():
+            src = os.path.join(OUT_DIR, "v006_floats.av")
+            code = """fn mix(a: i32, b: f64, c: i32, d: f64, e: f32, f: i64) -> f64 {
+    return (a as f64) + b + (c as f64) + d + e + (f as f64)
+}
+fn add_f32(x: f32, y: f32) -> f32 {
+    return x + y
+}
+fn main() {
+    let x: f64 = 3.14
+    let y: f64 = -2.5
+    print(x)
+    print(y)
+    print(0.0)
+    print(1.5e2)
+    print(1.25e-2)
+    let f: f32 = 1.5
+    print(add_f32(f, 2.25))
+    print(mix(1, 2.5, 3, 4.5, 5.0, 6))
+    let q = -3.9
+    print(q as i32)
+    let nan: f64 = 0.0 / 0.0
+    print(nan)
+    print(1.0 / 0.0)
+    print(-1.0 / 0.0)
+    print(nan == nan)
+    print(nan != nan)
+    print(nan < 1.0)
+    print(nan <= 1.0)
+    print(nan > 1.0)
+    print(nan >= 1.0)
+    print(x > y)
+    print(-y)
+    let ubig: u64 = 9223372036854775808
+    let fbig: f64 = ubig as f64
+    print(fbig > 9.0e18)
+    print(fbig < 9.5e18)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v006_floats")
+            assert e.returncode == 0, e.stderr
+            expected = (
+                "3.14\n-2.5\n0.0\n150.0\n0.0125\n3.75\n22.0\n-3\n"
+                "NaN\ninf\n-inf\nfalse\ntrue\nfalse\nfalse\nfalse\nfalse\ntrue\n2.5\n"
+                "true\ntrue\n"
+            )
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "f32/f64, xmm+stack ABI, u64>INT64_MAX cast, NaN/inf ok"
+
+        def t_v006_strings():
+            src = os.path.join(OUT_DIR, "v006_strings.av")
+            code = """fn check_eq(a: str, b: str) -> bool {
+    return a == b
+}
+fn main() {
+    let s = "Hello, World!"
+    let e = ""
+    print(s == "Hello, World!")
+    print(s != "hello, world!")
+    print(check_eq(s, "Hello, World!"))
+    print(e == "")
+    print(e.len())
+    print(s.slice(0, 5))
+    print(s.slice(7, 7).len())
+    print(s.slice(7, 12).slice(1, 4))
+    print(s.starts_with(""))
+    print(s.ends_with(""))
+    print(s.contains(""))
+    print(s.starts_with("Hello, World! Extra"))
+    print(s.ends_with("Hello, World! Extra"))
+    print(s.contains("World"))
+    print(s.contains("xyz"))
+    print(str_concat(e, "abc"))
+    print(str_concat("abc", e))
+    print(str_concat(e, e).len())
+    let c = str_concat(str_concat("A", "B"), str_concat("C", "D"))
+    print(c)
+    print(c == "ABCD")
+    print(c.len())
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v006_strings")
+            assert e.returncode == 0, e.stderr
+            expected = (
+                "true\ntrue\ntrue\ntrue\n0\nHello\n0\norl\n"
+                "true\ntrue\ntrue\nfalse\nfalse\ntrue\nfalse\n"
+                "abc\nabc\n0\nABCD\ntrue\n4\n"
+            )
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "eq/neq/slice/starts/ends/contains/str_concat ok"
+
+        def t_v006_arrays_and_slices():
+            src = os.path.join(OUT_DIR, "v006_arrays.av")
+            code = """fn sum_arr(a: [i32; 3]) -> i32 {
+    return a[0] + a[1] + a[2]
+}
+fn print_strs(xs: [str]) {
+    for x in xs {
+        print(x)
+    }
+}
+fn main() {
+    mut a = [1, 2, 3]
+    let b = a
+    a[0] = 99
+    print(a[0])
+    print(b[0])
+    print(sum_arr(b))
+    mut sl: [i32] = a.slice(1, 3)
+    sl[0] = 777
+    print(a[1])
+    print([10, 20, 30][2])
+    let names = ["Alpha", "Beta", "Gamma"]
+    print_strs(names.slice(1, 3))
+    let fs = [1.5, 2.5, 3.5]
+    mut fsum: f64 = 0.0
+    for v in fs {
+        fsum = fsum + v
+    }
+    print(fsum)
+    let items = [10, 20, 30, 40, 50]
+    mut acc = 0
+    for x in items {
+        if x == 20 { continue }
+        if x == 40 { break }
+        acc = acc + x
+    }
+    print(acc)
+}
+"""
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            _, e, _ = compile_and_run(src, "v006_arrays")
+            assert e.returncode == 0, e.stderr
+            expected = "99\n1\n6\n777\n30\nBeta\nGamma\n7.5\n40\n"
+            assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+            return "copy isolation, slice mut, str/f64 arrays, break/continue ok"
+
+        test("v006/example_floats_strings_arrays", t_v006_example)
+        test("v006/bitwise_ops_and_precedence", t_v006_bitwise)
+        test("v006/floats_abi_and_nan", t_v006_floats_abi_and_nan)
+        test("v006/strings_all_ops", t_v006_strings)
+        test("v006/arrays_slices_and_loops", t_v006_arrays_and_slices)
+
+        oob_cases = [
+            ("arr_neg", "fn main() {\n    let a = [1, 2, 3]\n    let i = -1\n    print(a[i])\n}\n"),
+            ("arr_len", "fn main() {\n    let a = [1, 2, 3]\n    let i = 3\n    print(a[i])\n}\n"),
+            ("arr_write_oob", "fn main() {\n    mut a = [1, 2]\n    let i = 5\n    a[i] = 9\n}\n"),
+            ("str_byte_neg", 'fn main() {\n    let s = "abc"\n    let i = -1\n    print(s.byte_at(i))\n}\n'),
+            ("str_byte_len", 'fn main() {\n    let s = "abc"\n    let i = 3\n    print(s.byte_at(i))\n}\n'),
+            ("str_slice_rev", 'fn main() {\n    let s = "abc"\n    print(s.slice(2, 1))\n}\n'),
+            ("str_slice_oob", 'fn main() {\n    let s = "abc"\n    print(s.slice(0, 99))\n}\n'),
+            ("arr_slice_rev", "fn main() {\n    let a = [1, 2, 3]\n    let s = a.slice(2, 1)\n    print(s.len())\n}\n"),
+            ("arr_slice_oob", "fn main() {\n    let a = [1, 2, 3]\n    let s = a.slice(0, 4)\n    print(s.len())\n}\n"),
+        ]
+        for tn, tsrc in oob_cases:
+            test(f"v006/trap_{tn}", make_trap_test(f"v006_{tn}", tsrc, "index out of bounds"))
+
+        v006_negs = [
+            ("str_add_E027", 'fn main() {\n    let x = "a" + "b"\n}\n', "E027", ""),
+            ("float_mod_E027", "fn main() {\n    let x = 1.5 % 0.5\n}\n", "E027", ""),
+            ("float_bitand_E027", "fn main() {\n    let x = 1.5 & 2.5\n}\n", "E027", ""),
+            ("float_bitnot_E027", "fn main() {\n    let x = ~1.5\n}\n", "E027", ""),
+            ("bool_bitand_E027", "fn main() {\n    let x = true & false\n}\n", "E027", ""),
+            ("cast_bool_f64_E028", "fn main() {\n    let x = true as f64\n}\n", "E028", ""),
+            ("cast_char_f64_E028", "fn main() {\n    let x = 'a' as f64\n}\n", "E028", ""),
+            ("cast_f64_bool_E028", "fn main() {\n    let x = 1.5 as bool\n}\n", "E028", ""),
+            ("zero_arr_len_E060", "fn main() {\n    let a = [0; 0]\n}\n", "E060", ""),
+            ("empty_arr_E061", "fn main() {\n    let a = []\n}\n", "E061", ""),
+            ("idx_non_arr_E062", "fn main() {\n    let x = 42\n    print(x[0])\n}\n", "E062", ""),
+            ("idx_bool_E062", "fn main() {\n    let a = [1, 2]\n    print(a[true])\n}\n", "E062", ""),
+            ("bad_method_E063", 'fn main() {\n    let s = "hi"\n    print(s.nope())\n}\n', "E063", ""),
+            ("immut_idx_assign_E064", "fn main() {\n    let a = [1, 2]\n    a[0] = 9\n}\n", "E064", ""),
+        ]
+        for n, src, code, sub in v006_negs:
+            test(f"v006/err_{n}", make_inline_neg(f"v006_{n}", src, code, sub))
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

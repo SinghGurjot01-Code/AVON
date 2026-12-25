@@ -17,8 +17,9 @@
 </p>
 
 <p align="center">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.0.6-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-2%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-113%2F113%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-139%2F139%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
   <img alt="Target" src="https://img.shields.io/badge/target-Windows%20x86--64-0D0E12">
@@ -28,7 +29,7 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.0.5` + Stage 2 Self-Hosted (`av2.av`)** — verified byte-for-byte fixpoint (`113/113` tests passing on both `av1` and `av2_gen2.exe`)
+- **Current milestone:** **`v0.0.6` (self-hosted Stage 2 `av2.av`)** — verified byte-for-byte fixpoint (`139/139` tests passing on `av2_gen2.exe`, `113/113` on `av1`)
 - **Project root:** `D:\AVON`
 
 ## Quick Start (Self-Hosted `av2`)
@@ -54,7 +55,7 @@ Output:
 Hello, World!
 ```
 
-See [examples/basics/functions.av](examples/basics/functions.av) for forward calls, recursion, mutual recursion, stack arguments, and `str` parameters/returns.
+See [examples/basics/floats_strings_arrays.av](examples/basics/floats_strings_arrays.av) for bitwise operators, IEEE-754 floats, string methods + `str_concat`, fixed arrays, slices, and iteration (and [examples/basics/functions.av](examples/basics/functions.av) for recursion & Win64 ABI).
 
 ## Architectural Commitments
 
@@ -63,19 +64,21 @@ See [examples/basics/functions.av](examples/basics/functions.av) for forward cal
 3. **True native executables** — Generated `.exe` binaries import only `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`). There is no interpreter, VM, CRT dependency, or hidden transpilation.
 4. **Honest incrementalism** — Only implemented and tested features are reported as working.
 
-## Implemented vs. Planned (`v0.0.5`)
+## Implemented vs. Planned (`v0.0.6`)
 
 | Feature | Status |
 | --- | --- |
-| `.av` source recognition, `VirtualAlloc` arenas, multi-line diagnostics (`E001`–`E055`) | Implemented (`v0.0.1`–`v0.0.5`) |
-| Variables (`let`/`mut`), primitives (`i8..i64`, `isize`, `u8..u64`, `usize`, `bool`, `char`, `str`, `void`), widening | Implemented (`v0.0.2`) |
-| Expressions, precedence, casts (`as`), short-circuit `&&`/`||`, constant folding, checked overflow traps (`101`) | Implemented (`v0.0.3`) |
-| Control flow (`if`/`else if`/`else`, `while`, `loop`, `for ..` / `..=`, `break`, `continue`, inner shadowing) | Implemented (`v0.0.4`) |
-| Functions (params, `-> RetTy`, recursion, mutual recursion, Win64 `RBP` ABI, `str` pass/return, definite return check) | Implemented (`v0.0.5`) |
-| A-IR lowering, string-pool dedup, constant folding, custom x86-64 codegen, 4-section PE32+ writer (`.bss`) | Implemented (`v0.0.1`–`v0.0.5`) |
-| CLI: `av build`, `-o`, `--emit-tokens`, `--emit-ast`, `--emit-ir`, `av run`, `av check`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.0.5`) |
-| Early self-hosting (`av2`), `f32`/`f64`, UTF-8 string ops, arrays/slices, structs/enums, `Option`/`Result`, `import` | Planned (Stage 2 / `v0.0.6`–`v0.1.0`) |
-| Hybrid memory management, full stdlib, Linux/macOS/Android targets, fixpoint self-hosting | Planned (`v0.2.0`–`v1.0.0`) |
+| `.av` source recognition, `VirtualAlloc` arenas, multi-line diagnostics (`E001`–`E064`) | Implemented (`v0.0.1`–`v0.0.6`) |
+| Variables (`let`/`mut`), primitives (`i8..i64`, `isize`, `u8..u64`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`), widening | Implemented (`v0.0.2`, `v0.0.6`) |
+| Expressions, precedence, bitwise (`& \| ^ << >> ~`), casts (`as`), short-circuit `&&`/`||`, checked traps (`101`) | Implemented (`v0.0.3`, `v0.0.6`) |
+| Control flow (`if`/`else if`/`else`, `while`, `loop`, `for ..` / `..=` / `for x in arr`, `break`, `continue`, shadowing) | Implemented (`v0.0.4`, `v0.0.6`) |
+| Functions (params, `-> RetTy`, recursion, Win64 `rcx..r9` + `xmm0..3` + stack ABI, `str`/slice/array args, definite return) | Implemented (`v0.0.5`, `v0.0.6`) |
+| String ops (`==`, `!=`, `.len`, `.byte_at`, `.slice`, `.starts_with`, `.ends_with`, `.contains`, explicit `str_concat`) | Implemented (`v0.0.6`) |
+| Fixed arrays `[T; N]`, repeat `[v; N]`, slices `[T]`, `[T; N] -> [T]` coercion, mutation (`E064`), OOB traps (`101`) | Implemented (`v0.0.6`) |
+| Self-hosted Stage 2 compiler (`av2.av`), custom x86-64 codegen, 4-section PE32+ writer (`.bss`) | Implemented (fixpoint verified) |
+| CLI: `av build`, `-o`, `--emit-tokens`, `--emit-ast`, `--emit-ir`, `av run`, `av check`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.0.6`) |
+| `struct`, `enum`, tuples, pattern matching, `Option`/`Result`, `import` modules, stdlib | Planned (`v0.0.7`–`v0.1.0`) |
+| Hybrid memory management, full stdlib, Linux/macOS/Android targets, full foreign-tool independence | Planned (`v0.2.0`–`v1.0.0`) |
 
 ## Build & Test
 

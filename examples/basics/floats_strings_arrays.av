@@ -1,0 +1,55 @@
+// AVON v0.0.6 Showcase: Bitwise Operators, Floats, Strings, Arrays & Slices
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    return a + (b - a) * t
+}
+
+fn sum_slice(xs: [i32]) -> i32 {
+    mut total = 0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+fn main() {
+    // 1. Bitwise operators
+    let flags: i32 = 0b1010 | 0b0101
+    print(flags)
+    print(flags & 0b0011)
+    print(flags ^ 0b1111)
+    print(1 << 8)
+    print(1024 >> 3)
+    print(~0)
+
+    // 2. IEEE-754 floating-point (f32 / f64)
+    let pi: f64 = 3.14159
+    let half: f32 = 0.5
+    print(pi)
+    print(lerp(0.0, 100.0, half))
+
+    // 3. String operations (zero-alloc views + explicit str_concat)
+    let greeting = "Hello, AVON!"
+    print(greeting.len())
+    print(greeting.byte_at(0))
+    print(greeting.slice(7, 11))
+    print(greeting.starts_with("Hello"))
+    print(greeting.ends_with("AVON!"))
+    print(greeting.contains("AV"))
+    print(greeting == "Hello, AVON!")
+    let joined = str_concat("Write simple. ", "Run native.")
+    print(joined)
+
+    // 4. Fixed-size arrays, repeat literals, mutation & slices
+    mut nums = [10, 20, 30, 40, 50]
+    nums[2] = 99
+    print(nums[2])
+    print(nums.len())
+    print(sum_slice(nums))
+    let mid = nums.slice(1, 4)
+    print(sum_slice(mid))
+
+    let zeros = [0; 4]
+    print(zeros.len())
+    print(zeros[3])
+}

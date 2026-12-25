@@ -3,6 +3,29 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.0.6] — 2026-12-25 (Bitwise Operators, `f32`/`f64` SSE2, String Ops, Arrays & Slices — Built in Pure AVON)
+
+### Added
+- **First release implemented directly inside self-hosted AVON (`bootstrap/stage2/av2.av`):** Kept strictly in `v0.0.5` + the 22 bootstrap intrinsics so both `av1` and `av2` bootstrap cleanly to the exact same byte-for-byte fixpoint.
+- **Bitwise operators:** First-class `&`, `|`, `^`, `<<`, `>>` (signed `sar` / unsigned `shr`), and unary `~` with full operator precedence (`||` < `&&` < `== !=` < `< <= > >=` < `|` < `^` < `&` < `<< >>` < `+ -` < `* / %`) and exact narrow sign/zero extension.
+- **IEEE-754 floating-point (`f32` & `f64`):**
+  - Pure-integer decimal→IEEE-754 `f64` parser (`parse_f64_bits`, verified `ulp_diff = 0`).
+  - SSE2 arithmetic (`+`, `-`, `*`, `/`), unary `-` (sign-bit flip), IEEE-754 NaN-safe comparisons (`ucomisd`/`ucomiss`), implicit `f32 -> f64` widening, explicit `int <-> float` & `f32 <-> f64` casts (including high-bit `u64` > `INT64_MAX` → float).
+  - Full Win64 float ABI (`xmm0..xmm3` for params 0..3, stack slots for `>= 4`, `xmm0` return) and zero-CRT `rt_print_f64` (`NaN`, `inf`, `-inf`, decimal trimming).
+- **String operations (zero-alloc views + explicit allocation):**
+  - Zero-alloc `==`, `!=`, `.len()`, bounds-checked `.byte_at(i)`, bounds-checked `.slice(start, end)`, `.starts_with()`, `.ends_with()`, and `.contains()`.
+  - Explicit allocating `str_concat(a, b) -> str` (pulls in `VirtualAlloc` on demand; `str + str` remains forbidden via `E027` so there are no hidden allocations).
+- **Fixed-size arrays `[T; N]` and slices `[T]`:**
+  - Array literals `[a, b, c]`, repeat literals `[v; N]`, explicit `[T; N]` / `[T]` type annotations, value-copy semantics on `let`/`=` and array params, bounds-checked indexing `a[i]` and mutation `a[i] = v` (`mut` enforced via `E064`), `.len()`, bounds-checked `.slice(start, end)`, implicit `[T; N] -> [T]` coercion, and `for x in arr` / `for x in sl` (with `break`/`continue`).
+  - Supports scalar, float, and 16-byte `{ ptr, len }` (`str` / slice) element types with contiguous upward stack layout (`[rbp - off + k * stride]`).
+  - Live unsigned hardware bounds checks jumping to `rt_trap_oob` (`"runtime panic: index out of bounds\n"`, exit `101`).
+- **Diagnostics:** Added `E060` (invalid array length/repeat count), `E061` (empty array literal), `E062` (invalid index/slice/`for ... in`), `E063` (unknown method), `E064` (mutating immutable array element), and `E028` rejecting `bool`/`char <-> float` casts.
+- Added [examples/basics/floats_strings_arrays.av](examples/basics/floats_strings_arrays.av) and expanded `tools/test/run_tests.py` to **139 tests** on `v0.0.6` (`av2_gen2.exe`) while keeping `113/113` passing on `av1` (`v0.0.5`).
+- **Verified `v0.0.6` byte-for-byte self-hosting fixpoint (`tools/build/build_stage2.ps1`):**
+  - `av2.exe` (built by `av1`): `438,784 B`, SHA-256 `3EA7D08007759981D7EB941B74E771E8F7225EC06036D8E8795374ECFBDA04BF`
+  - `av2_gen2.exe` (built by `av2.exe`): `438,784 B`, SHA-256 `F4CAAC5A556DC12EEC65CE8F0E1306EB9904405DD7E30F6E9A3494B7B1C3008C`
+  - `av2_gen3.exe` (built by `av2_gen2.exe`): `438,784 B`, SHA-256 `F4CAAC5A556DC12EEC65CE8F0E1306EB9904405DD7E30F6E9A3494B7B1C3008C`
+
 ## [0.0.5-stage2] — 2026-12-24 (Early Self-Hosting Fixpoint Achieved: `av2.av`)
 
 ### Added
