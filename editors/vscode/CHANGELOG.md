@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.1
+- Fixed top-right **Run File (`▶`)** and **Build Release Executable** buttons by moving them from `editor/title/run` to `editor/title` (`navigation`) so they are always directly visible on `.av` tabs across all VS Code layouts.
+
 ## 1.1.0
 - Added one-click **Run File** (`▶`, `Ctrl+Alt+R` / `Cmd+Alt+R`) and **Build Release Executable** (`Ctrl+Alt+B` / `Cmd+Alt+B`) buttons in the editor title bar, Editor context menu, and Explorer context menu.
 - Added **Check File**, **Format File**, **Run Project (`av.toml`)**, **Run Tests**, **Package App**, **Enable AVON File Icons**, and **Restart Language Server** commands.
