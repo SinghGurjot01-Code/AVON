@@ -43,15 +43,21 @@ pub fn pe_build(s: i64) -> bool {
     mut plen = gget(s, 288)
     if plen == 0 { plen = 1 }
     let r_raw = align_up(plen, 512)
+    let is_fs = gget(s, 1920) != 0
     let idata_rva = align_up(rdata_rva + plen, 4096)
-    let bss_rva = idata_rva + 4096
+    mut bss_rva = idata_rva + 4096
+    if is_fs { bss_rva = idata_rva }
 
     let is_sys = gget(s, 584) != 0
     let is_ext = gget(s, 1768) != 0
     mut iat_off: i64 = 72
     mut iat_sz: i64 = 32
     mut id_raw: i64 = 512
-    if is_sys {
+    if is_fs {
+        iat_off = 0
+        iat_sz = 0
+        id_raw = 0
+    } else if is_sys {
         if is_ext {
             iat_off = 264
             iat_sz = 224
@@ -96,7 +102,7 @@ pub fn pe_build(s: i64) -> bool {
     // COFF header
     u32_set(pe, 128, 17744)
     u16_set(pe, 132, 34404)
-    u16_set(pe, 134, 4)
+    if is_fs { u16_set(pe, 134, 3) } else { u16_set(pe, 134, 4) }
     u16_set(pe, 148, 240)
     u16_set(pe, 150, 34)
 
@@ -124,10 +130,12 @@ pub fn pe_build(s: i64) -> bool {
     u32_set(pe, opt + 88, 1048576)
     u32_set(pe, opt + 96, 4096)
     u32_set(pe, opt + 108, 16)
-    u32_set(pe, opt + 120, idata_rva)
-    u32_set(pe, opt + 124, 40)
-    u32_set(pe, opt + 208, idata_rva + iat_off)
-    u32_set(pe, opt + 212, iat_sz)
+    if !is_fs {
+        u32_set(pe, opt + 120, idata_rva)
+        u32_set(pe, opt + 124, 40)
+        u32_set(pe, opt + 208, idata_rva + iat_off)
+        u32_set(pe, opt + 212, iat_sz)
+    }
 
     // .text
     let s0 = 392
@@ -147,65 +155,74 @@ pub fn pe_build(s: i64) -> bool {
     u32_set(pe, s1 + 20, 1024 + t_raw)
     u32_set(pe, s1 + 36, 1073741888)
 
-    // .idata
-    let id_file = 1024 + t_raw + r_raw
-    let idp = pe + id_file
-    u32_set(idp, 0, idata_rva + 40)
-    u32_set(idp, 16, idata_rva + iat_off)
-    mut cur: i64 = 104
-    if is_sys {
-        if is_ext { cur = 488 } else { cur = 440 }
-    }
-    cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
-    cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
-    cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
-    if is_sys {
-        cur = idata_add_imp(idp, idata_rva, iat_off, 3, cur, "VirtualAlloc")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 4, cur, "GetCommandLineA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 5, cur, "CreateFileA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 6, cur, "ReadFile")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 7, cur, "CloseHandle")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 8, cur, "DeleteFileA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 9, cur, "CreateProcessA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 10, cur, "WaitForSingleObject")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 11, cur, "GetExitCodeProcess")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 12, cur, "GetFileSize")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 13, cur, "VirtualFree")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 14, cur, "CreateDirectoryA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 15, cur, "RemoveDirectoryA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 16, cur, "GetFileAttributesA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 17, cur, "FindFirstFileA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 18, cur, "FindNextFileA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 19, cur, "FindClose")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 20, cur, "GetEnvironmentVariableA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 21, cur, "GetCurrentDirectoryA")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 22, cur, "GetTickCount64")
-        cur = idata_add_imp(idp, idata_rva, iat_off, 23, cur, "Sleep")
-        if is_ext {
-            cur = idata_add_imp(idp, idata_rva, iat_off, 24, cur, "CreateThread")
-            cur = idata_add_imp(idp, idata_rva, iat_off, 25, cur, "LoadLibraryA")
-            cur = idata_add_imp(idp, idata_rva, iat_off, 26, cur, "GetProcAddress")
+    // .idata (hosted only) & .bss
+    if !is_fs {
+        let id_file = 1024 + t_raw + r_raw
+        let idp = pe + id_file
+        u32_set(idp, 0, idata_rva + 40)
+        u32_set(idp, 16, idata_rva + iat_off)
+        mut cur: i64 = 104
+        if is_sys {
+            if is_ext { cur = 488 } else { cur = 440 }
         }
+        cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
+        cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
+        if is_sys {
+            cur = idata_add_imp(idp, idata_rva, iat_off, 3, cur, "VirtualAlloc")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 4, cur, "GetCommandLineA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 5, cur, "CreateFileA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 6, cur, "ReadFile")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 7, cur, "CloseHandle")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 8, cur, "DeleteFileA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 9, cur, "CreateProcessA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 10, cur, "WaitForSingleObject")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 11, cur, "GetExitCodeProcess")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 12, cur, "GetFileSize")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 13, cur, "VirtualFree")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 14, cur, "CreateDirectoryA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 15, cur, "RemoveDirectoryA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 16, cur, "GetFileAttributesA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 17, cur, "FindFirstFileA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 18, cur, "FindNextFileA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 19, cur, "FindClose")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 20, cur, "GetEnvironmentVariableA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 21, cur, "GetCurrentDirectoryA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 22, cur, "GetTickCount64")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 23, cur, "Sleep")
+            if is_ext {
+                cur = idata_add_imp(idp, idata_rva, iat_off, 24, cur, "CreateThread")
+                cur = idata_add_imp(idp, idata_rva, iat_off, 25, cur, "LoadLibraryA")
+                cur = idata_add_imp(idp, idata_rva, iat_off, 26, cur, "GetProcAddress")
+            }
+        }
+        u32_set(idp, 12, idata_rva + cur)
+        let dll = "kernel32.dll"
+        __mem_copy(idp + cur, __str_ptr(dll), __str_len(dll))
+        cur = cur + __str_len(dll) + 1
+
+        let s2 = 472
+        __mem_copy(pe + s2, __str_ptr(".idata"), 6)
+        u32_set(pe, s2 + 8, cur)
+        u32_set(pe, s2 + 12, idata_rva)
+        u32_set(pe, s2 + 16, id_raw)
+        u32_set(pe, s2 + 20, id_file)
+        u32_set(pe, s2 + 36, 3221225536)
+
+        // .bss
+        let s3 = 512
+        __mem_copy(pe + s3, __str_ptr(".bss"), 4)
+        u32_set(pe, s3 + 8, bss_vs)
+        u32_set(pe, s3 + 12, bss_rva)
+        u32_set(pe, s3 + 36, 3221225600)
+    } else {
+        // Freestanding 3-section PE32+: .bss at section index 2 (zero .idata / zero DLL imports)
+        let s2 = 472
+        __mem_copy(pe + s2, __str_ptr(".bss"), 4)
+        u32_set(pe, s2 + 8, bss_vs)
+        u32_set(pe, s2 + 12, bss_rva)
+        u32_set(pe, s2 + 36, 3221225600)
     }
-    u32_set(idp, 12, idata_rva + cur)
-    let dll = "kernel32.dll"
-    __mem_copy(idp + cur, __str_ptr(dll), __str_len(dll))
-    cur = cur + __str_len(dll) + 1
-
-    let s2 = 472
-    __mem_copy(pe + s2, __str_ptr(".idata"), 6)
-    u32_set(pe, s2 + 8, cur)
-    u32_set(pe, s2 + 12, idata_rva)
-    u32_set(pe, s2 + 16, id_raw)
-    u32_set(pe, s2 + 20, id_file)
-    u32_set(pe, s2 + 36, 3221225536)
-
-    // .bss
-    let s3 = 512
-    __mem_copy(pe + s3, __str_ptr(".bss"), 4)
-    u32_set(pe, s3 + 8, bss_vs)
-    u32_set(pe, s3 + 12, bss_rva)
-    u32_set(pe, s3 + 36, 3221225600)
 
     if gget(s, 400) > 0 { __mem_copy(pe + 1024, gget(s, 392), gget(s, 400)) }
     if gget(s, 288) > 0 { __mem_copy(pe + 1024 + t_raw, gget(s, 280), gget(s, 288)) }

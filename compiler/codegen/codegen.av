@@ -780,6 +780,11 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
 }
 
 pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
+    if gget(s, 1920) != 0 {
+        // Freestanding trap: ud2; jmp $ (zero OS imports / zero syscalls)
+        ehex(s, "0F0BEBFE")
+        return
+    }
     ehex(s, "4883EC30B9F4FFFFFFFF15")
     erip(s, 1, 0)
     ehex(s, "4889C1488D15")
@@ -1215,23 +1220,29 @@ pub fn codegen_x64(s: i64) -> bool {
     }
 
     // _start stub at PE_TEXT_RVA + 0
-    if gget(s, 1536) == 1 {
-        ehex(s, "488D05")
-        erip(s, 17, 0)
-        ehex(s, "488960084883EC20")
-    } else {
+    if gget(s, 1920) != 0 {
         ehex(s, "4883EC28")
+        ecall(s, 14, gget(s, 504))
+        ehex(s, "4883C428C3")
+    } else {
+        if gget(s, 1536) == 1 {
+            ehex(s, "488D05")
+            erip(s, 17, 0)
+            ehex(s, "488960084883EC20")
+        } else {
+            ehex(s, "4883EC28")
+        }
+        if has_print {
+            ehex(s, "B9F5FFFFFFFF15")
+            erip(s, 1, 0)
+            ehex(s, "488905")
+            erip(s, 15, 0)
+        }
+        ecall(s, 14, gget(s, 504))
+        ehex(s, "31C9FF15")
+        erip(s, 3, 0)
+        eb(s, 204)
     }
-    if has_print {
-        ehex(s, "B9F5FFFFFFFF15")
-        erip(s, 1, 0)
-        ehex(s, "488905")
-        erip(s, 15, 0)
-    }
-    ecall(s, 14, gget(s, 504))
-    ehex(s, "31C9FF15")
-    erip(s, 3, 0)
-    eb(s, 204)
 
     // Emit each function
     let ir_args = gget(s, 248)
@@ -2113,18 +2124,19 @@ pub fn codegen_x64(s: i64) -> bool {
         gset(s, 1704, b)
         add_fix(s, b + 28, b + 32, 18, 0)
     }
+    let is_fs_cg = gget(s, 1920) != 0
     if gget(s, 568) != 0 {
-        gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow"))
+        if !is_fs_cg { gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow")) }
         gset(s, 632, gget(s, 400))
         emit_trap_stub(s, 12, 32)
     }
     if gget(s, 576) != 0 {
-        gset(s, 664, append_pool_raw(s, "runtime panic: division by zero"))
+        if !is_fs_cg { gset(s, 664, append_pool_raw(s, "runtime panic: division by zero")) }
         gset(s, 640, gget(s, 400))
         emit_trap_stub(s, 13, 32)
     }
     if gget(s, 824) != 0 {
-        gset(s, 840, append_pool_raw(s, "runtime panic: index out of bounds"))
+        if !is_fs_cg { gset(s, 840, append_pool_raw(s, "runtime panic: index out of bounds")) }
         gset(s, 832, gget(s, 400))
         emit_trap_stub(s, 30, 35)
     }
@@ -2151,20 +2163,25 @@ pub fn codegen_x64(s: i64) -> bool {
         add_fix(s, b + 141, b + 145, 36, 0)
     }
     if gget(s, 1128) != 0 {
-        gset(s, 1144, append_pool_raw(s, "runtime panic: called unwrap on None/Error"))
+        if !is_fs_cg { gset(s, 1144, append_pool_raw(s, "runtime panic: called unwrap on None/Error")) }
         gset(s, 1136, gget(s, 400))
         emit_trap_stub(s, 40, 43)
     }
     if gget(s, 1152) != 0 {
-        gset(s, 1168, append_pool_raw(s, "runtime panic: "))
-        let b = ehex(s, "5356574883EC30488B19488B7108B9F4FFFFFFFF15000000004889C74889F9488D150000000041B80F0000004C8D4C242848C744242000000000FF15000000004889F94889DA4989F04C8D4C242848C744242000000000FF1500000000C644242F0A4889F9488D54242F41B8010000004C8D4C242848C744242000000000FF1500000000B965000000FF1500000000CC")
-        gset(s, 1160, b)
-        add_fix(s, b + 21, b + 25, 1, 0)
-        add_fix(s, b + 34, b + 38, 42, 0)
-        add_fix(s, b + 60, b + 64, 2, 0)
-        add_fix(s, b + 89, b + 93, 2, 0)
-        add_fix(s, b + 128, b + 132, 2, 0)
-        add_fix(s, b + 139, b + 143, 3, 0)
+        if is_fs_cg {
+            gset(s, 1160, gget(s, 400))
+            ehex(s, "0F0BEBFE")
+        } else {
+            gset(s, 1168, append_pool_raw(s, "runtime panic: "))
+            let b = ehex(s, "5356574883EC30488B19488B7108B9F4FFFFFFFF15000000004889C74889F9488D150000000041B80F0000004C8D4C242848C744242000000000FF15000000004889F94889DA4989F04C8D4C242848C744242000000000FF1500000000C644242F0A4889F9488D54242F41B8010000004C8D4C242848C744242000000000FF1500000000B965000000FF1500000000CC")
+            gset(s, 1160, b)
+            add_fix(s, b + 21, b + 25, 1, 0)
+            add_fix(s, b + 34, b + 38, 42, 0)
+            add_fix(s, b + 60, b + 64, 2, 0)
+            add_fix(s, b + 89, b + 93, 2, 0)
+            add_fix(s, b + 128, b + 132, 2, 0)
+            add_fix(s, b + 139, b + 143, 3, 0)
+        }
     }
     emit_intr_stubs(s)
     if gget(s, 1912) != 0 && gget(s, 1536) == 0 {
@@ -2196,7 +2213,7 @@ pub fn codegen_x64(s: i64) -> bool {
             ef = ef + 1
         }
     }
-    if gget(s, 1536) == 1 {
+    if gget(s, 1536) == 1 && !is_fs_cg {
         emit_linux_trampolines(s)
     }
     return gget(s, 464) == 0

@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V140 = "avon 1.4." in _ver_out
+    IS_V150 = "avon 1.5." in _ver_out
+    IS_V140 = IS_V150 or ("avon 1.4." in _ver_out)
     IS_V130 = IS_V140 or ("avon 1.3." in _ver_out)
     IS_V120 = IS_V130 or ("avon 1.2." in _ver_out)
     IS_V110 = IS_V120 or ("avon 1.1." in _ver_out)
@@ -196,7 +197,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V140:
+        if IS_V150:
+            exp_ver = "avon 1.5."
+        elif IS_V140:
             exp_ver = "avon 1.4."
         elif IS_V130:
             exp_ver = "avon 1.3."
@@ -4106,7 +4109,7 @@ fn main() {
 
                                                 def t_v100_toolchain_and_installer_gate():
                                                     rv = run([AV_EXE, "--version"])
-                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout or "avon 1.2." in rv.stdout or "avon 1.3." in rv.stdout or "avon 1.4." in rv.stdout), rv.stdout
+                                                    assert rv.returncode == 0 and rv.stdout.startswith("avon 1."), rv.stdout
                                                     rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
                                                     assert rd.returncode == 0, rd.stderr
                                                     rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
@@ -4815,6 +4818,169 @@ deny_warnings = true
                                                         test("v140/multitarget_av_toml_profiles", t_v140_multitarget_av_toml_profiles)
                                                         test("v140/av_package_macos_app_and_linux_deb", t_v140_av_package_macos_app_and_linux_deb)
                                                         test("v140/arm64_stdlib_parity_build", t_v140_arm64_stdlib_parity_build)
+
+                                                    # ---- v1.5.0: AVON Core & Freestanding ----
+                                                    def t_v150_freestanding_zero_os_pe_elf_arm64():
+                                                        src = os.path.join(ROOT, "examples", "basics", "freestanding_alloc_demo.av")
+                                                        # 1. Windows PE32+ --freestanding: 3 sections, zero .idata, zero kernel32.dll, valid CheckSum
+                                                        o_pe = os.path.join(OUT_DIR, "v150_fs_win.exe")
+                                                        r_pe = run([AV_EXE, "build", "--freestanding", src, "-o", o_pe])
+                                                        assert r_pe.returncode == 0, (r_pe.stdout, r_pe.stderr)
+                                                        pe_b = open(o_pe, "rb").read()
+                                                        assert pe_b[:2] == b"MZ"
+                                                        n_sec = struct.unpack_from("<H", pe_b, 134)[0]
+                                                        assert n_sec == 3, f"expected 3 sections in freestanding PE, got {n_sec}"
+                                                        imp_rva, imp_sz = struct.unpack_from("<II", pe_b, 152 + 120)
+                                                        assert imp_rva == 0 and imp_sz == 0, f"expected zero Import Directory, got ({imp_rva}, {imp_sz})"
+                                                        assert b"kernel32.dll" not in pe_b.lower(), "freestanding PE must not reference kernel32.dll"
+                                                        hdr_cs = struct.unpack_from("<I", pe_b, 216)[0]
+                                                        assert hdr_cs != 0
+                                                        import ctypes
+                                                        ih = ctypes.windll.imagehlp
+                                                        h_sum = ctypes.c_uint32(0)
+                                                        c_sum = ctypes.c_uint32(0)
+                                                        ih.CheckSumMappedFile(pe_b, len(pe_b), ctypes.byref(h_sum), ctypes.byref(c_sum))
+                                                        assert hdr_cs == c_sum.value, f"PE CheckSum mismatch: {hdr_cs:#x} != {c_sum.value:#x}"
+                                                        # 2. Linux x64 ELF64 --freestanding: zero syscall (0F 05) in .text
+                                                        o_lx = os.path.join(OUT_DIR, "v150_fs_lx64")
+                                                        r_lx = run([AV_EXE, "build", "--freestanding", "--target", "linux-x64", src, "-o", o_lx])
+                                                        assert r_lx.returncode == 0, (r_lx.stdout, r_lx.stderr)
+                                                        lx_b = open(o_lx, "rb").read()
+                                                        assert lx_b[:4] == b"\x7fELF"
+                                                        # .text is at file offset 0x1000, size in PT_LOAD0 filesz - 0x1000
+                                                        lx_fsz = struct.unpack_from("<Q", lx_b, 64 + 32)[0]
+                                                        lx_text = lx_b[4096:lx_fsz]
+                                                        assert b"\x0f\x05" not in lx_text, "freestanding linux-x64 .text contains syscall (0F 05)!"
+                                                        # 3. Linux ARM64 ELF64 --freestanding: zero svc #0 (0xD4000001) in .text
+                                                        o_la = os.path.join(OUT_DIR, "v150_fs_la64")
+                                                        r_la = run([AV_EXE, "build", "--freestanding", "--target", "linux-arm64", src, "-o", o_la])
+                                                        assert r_la.returncode == 0, (r_la.stdout, r_la.stderr)
+                                                        la_b = open(o_la, "rb").read()
+                                                        assert la_b[:4] == b"\x7fELF"
+                                                        la_fsz = struct.unpack_from("<Q", la_b, 64 + 32)[0]
+                                                        la_text = la_b[4096:la_fsz]
+                                                        assert struct.pack("<I", 0xD4000001) not in la_text, "freestanding linux-arm64 .text contains svc #0!"
+                                                        # 4. Android ARM64 .so --freestanding
+                                                        o_so = os.path.join(OUT_DIR, "v150_fs_android.so")
+                                                        r_so = run([AV_EXE, "build", "--freestanding", "--target", "android-arm64", src, "-o", o_so])
+                                                        assert r_so.returncode == 0, (r_so.stdout, r_so.stderr)
+                                                        so_b = open(o_so, "rb").read()
+                                                        assert so_b[:4] == b"\x7fELF" and b"compute_with_bump" in so_b and b"compute_with_pool" in so_b
+                                                        return f"freestanding PE({len(pe_b)}B, 0 imports) + ELF64(0 syscalls) + ARM64(0 svc) + .so ok"
+
+                                                    def t_v150_freestanding_capability_diagnostics_E115():
+                                                        cases = [
+                                                            ("print", 'fn main() { print("hi") }\n'),
+                                                            ("box", 'fn main() { let b = Box::new(1) }\n'),
+                                                            ("vec", 'fn main() { let v: Vec<i64> = Vec::new() }\n'),
+                                                            ("str_concat", 'fn main() { let s = str_concat("a", "b") }\n'),
+                                                            ("fstring", 'fn main() { let x = 1; let s = f"v={x}" }\n'),
+                                                            ("std_fs", 'import std.fs\nfn main() { let _ = exists("a") }\n'),
+                                                            ("extern_c", 'extern "C" "kernel32.dll" { fn GetTickCount64() -> i64 }\nfn main() {}\n'),
+                                                        ]
+                                                        for cname, code in cases:
+                                                            p = os.path.join(OUT_DIR, f"v150_e115_{cname}.av")
+                                                            with open(p, "w", encoding="utf-8") as f:
+                                                                f.write(code)
+                                                            r = run([AV_EXE, "check", "--freestanding", p])
+                                                            assert r.returncode != 0 and "E115" in r.stderr, f"{cname}: expected E115, got rc={r.returncode} stderr={r.stderr!r}"
+                                                        return f"{len(cases)} freestanding E115 capability guards verified"
+
+                                                    def t_v150_std_alloc_bump_and_fixed_pool_runtime():
+                                                        code = (
+                                                            'import std.alloc\n'
+                                                            'fn alloc_via_trait<A: Allocator>(a: &mut A) -> i64 {\n'
+                                                            '    let p = a.alloc_bytes(16)\n'
+                                                            '    if p.is_null() { return -1 }\n'
+                                                            '    return a.used()\n'
+                                                            '}\n'
+                                                            'fn main() {\n'
+                                                            '    mut mem: [i64; 8] = [0; 8]\n'
+                                                            '    mut b = BumpBuffer::from_raw(((&mut mem[0]) as *mut i64) as *mut u8, 64)\n'
+                                                            '    print(alloc_via_trait(&mut b))\n'
+                                                            '    let p1 = b.alloc_i64(777)\n'
+                                                            '    assert(!p1.is_null())\n'
+                                                            '    unsafe { print(*p1) }\n'
+                                                            '    let big = b.alloc_bytes(1024)\n'
+                                                            '    print(big.is_null())\n'
+                                                            '    b.reset()\n'
+                                                            '    print(b.used())\n'
+                                                            '    mut pmem: [i64; 6] = [0; 6]\n'
+                                                            '    mut pool = FixedPool::from_raw(((&mut pmem[0]) as *mut i64) as *mut u8, 16, 3)\n'
+                                                            '    let b1 = pool.alloc_block() as *mut i64\n'
+                                                            '    let b2 = pool.alloc_block() as *mut i64\n'
+                                                            '    let b3 = pool.alloc_block() as *mut i64\n'
+                                                            '    let b4 = pool.alloc_block()\n'
+                                                            '    print(b4.is_null())\n'
+                                                            '    unsafe { *b1 = 11; *b2 = 22; *b3 = 33 }\n'
+                                                            '    print(pool.free_block(0 as *mut u8))\n'
+                                                            '    print(pool.free_block(b2 as *mut u8))\n'
+                                                            '    print(pool.used_blocks())\n'
+                                                            '    let b5 = pool.alloc_block() as *mut i64\n'
+                                                            '    unsafe { *b5 = 99; print(*b1 + *b5 + *b3) }\n'
+                                                            '}\n'
+                                                        )
+                                                        src = os.path.join(OUT_DIR, "v150_std_alloc_rt.av")
+                                                        exe = os.path.join(OUT_DIR, "v150_std_alloc_rt.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0
+                                                        lines = [ln.strip() for ln in rr.stdout.strip().splitlines()]
+                                                        assert lines == ["16", "777", "true", "0", "true", "false", "true", "2", "143"], lines
+                                                        return "BumpBuffer (Allocator trait) + FixedPool O(1) alloc/free/bounds ok"
+
+                                                    def t_v150_target_compile_time_constants():
+                                                        code = (
+                                                            'const OS_NAME: str = TARGET_OS\n'
+                                                            'const ARCH_NAME: str = TARGET_ARCH\n'
+                                                            'const PTR_BYTES: i64 = TARGET_PTR_BITS / 8\n'
+                                                            'const IS_FREE: bool = TARGET_FREESTANDING\n'
+                                                            'fn main() {\n'
+                                                            '    print(OS_NAME)\n'
+                                                            '    print(ARCH_NAME)\n'
+                                                            '    print(PTR_BYTES)\n'
+                                                            '    print(IS_FREE)\n'
+                                                            '    print(TARGET_OS_ID)\n'
+                                                            '}\n'
+                                                        )
+                                                        src = os.path.join(OUT_DIR, "v150_target_consts.av")
+                                                        exe = os.path.join(OUT_DIR, "v150_target_consts.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0
+                                                        lines = [ln.strip() for ln in rr.stdout.strip().splitlines()]
+                                                        assert lines == ["windows", "x86_64", "8", "false", "0"], lines
+                                                        return "TARGET_OS/ARCH/PTR_BITS/FREESTANDING/OS_ID ok"
+
+                                                    def t_v150_av_toml_freestanding_profile():
+                                                        pdir = os.path.join(OUT_DIR, "v150_fs_proj")
+                                                        os.makedirs(os.path.join(pdir, "src"), exist_ok=True)
+                                                        with open(os.path.join(pdir, "av.toml"), "w", encoding="utf-8") as f:
+                                                            f.write('[package]\nname = "bareapp"\nversion = "0.1.0"\nentry = "src/main.av"\n\n[profile.bare]\ntarget = "linux-x64"\nfreestanding = true\nrelease = true\noutput = "bare_lx64"\n')
+                                                        with open(os.path.join(pdir, "src", "main.av"), "w", encoding="utf-8") as f:
+                                                            f.write('fn main() {\n    assert(TARGET_FREESTANDING)\n    assert(TARGET_OS_ID == 1)\n}\n')
+                                                        r = subprocess.run([AV_EXE, "build", "--profile", "bare"], cwd=pdir, capture_output=True, text=True)
+                                                        assert r.returncode == 0, (r.stdout, r.stderr)
+                                                        out_f = os.path.join(pdir, "bare_lx64")
+                                                        assert os.path.exists(out_f)
+                                                        b = open(out_f, "rb").read()
+                                                        assert b[:4] == b"\x7fELF"
+                                                        fsz = struct.unpack_from("<Q", b, 64 + 32)[0]
+                                                        assert b"\x0f\x05" not in b[4096:fsz], "profile freestanding ELF contains syscall!"
+                                                        return f"av.toml [profile.bare] freestanding=true -> {len(b)}B ELF64 (0 syscalls) ok"
+
+                                                    if IS_V150:
+                                                        test("v150/freestanding_zero_os_pe_elf_arm64", t_v150_freestanding_zero_os_pe_elf_arm64)
+                                                        test("v150/freestanding_capability_diagnostics_E115", t_v150_freestanding_capability_diagnostics_E115)
+                                                        test("v150/std_alloc_bump_and_fixed_pool_runtime", t_v150_std_alloc_bump_and_fixed_pool_runtime)
+                                                        test("v150/target_compile_time_constants", t_v150_target_compile_time_constants)
+                                                        test("v150/av_toml_freestanding_profile", t_v150_av_toml_freestanding_profile)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

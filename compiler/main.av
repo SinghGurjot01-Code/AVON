@@ -193,13 +193,15 @@ pub fn parse_av_toml_prof(s: i64, has_out: bool, set_entry: bool, has_cli_tgt: b
             mut ve_raw = le
             while ve_raw > vs_raw && (u8_get(tbuf, ve_raw - 1) == 32 || u8_get(tbuf, ve_raw - 1) == 9) { ve_raw = ve_raw - 1 }
 
-            // Unquoted boolean values (release = true, deny_warnings = true)
+            // Unquoted boolean values (release = true, deny_warnings = true, freestanding = true)
             if sec != 2 && vs_raw < ve_raw && u8_get(tbuf, vs_raw) != 34 {
                 if (pass == 0 && (sec == 1 || sec == 4)) || (pass == 1 && sec == 3) {
                     if str_eq_buf(tbuf + ks, klen, "release") && str_eq_buf(tbuf + vs_raw, ve_raw - vs_raw, "true") {
                         gset(s, 1240, 1)
                     } else if str_eq_buf(tbuf + ks, klen, "deny_warnings") && str_eq_buf(tbuf + vs_raw, ve_raw - vs_raw, "true") {
                         gset(s, 1880, 1)
+                    } else if str_eq_buf(tbuf + ks, klen, "freestanding") && str_eq_buf(tbuf + vs_raw, ve_raw - vs_raw, "true") {
+                        gset(s, 1920, 1)
                     }
                 }
                 continue
@@ -525,21 +527,21 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v1.4.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v1.5.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
         if gget(s, 1536) == 1 {
-            put_str(0, "avon 1.4.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.5.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 1.4.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.5.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v1.4.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name>\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v1.5.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name>\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "lsp") {
@@ -654,6 +656,15 @@ fn main() {
     while i < argc {
         let alen = __arg_copy(i, tmp, 1020)
         if str_eq_buf(tmp, alen, "--deny-warnings") { gset(s, 1880, 1); i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--freestanding") {
+            if gget(s, 736) != 0 {
+                diag_err(s, "E001", "'--freestanding' binaries have no OS runtime and cannot be launched with 'av run'; use 'av build --freestanding'")
+                __exit(1)
+            }
+            gset(s, 1920, 1)
+            i = i + 1
+            continue
+        }
         if str_eq_buf(tmp, alen, "--profile") {
             i = i + 1
             if i >= argc {

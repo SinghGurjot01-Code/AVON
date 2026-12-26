@@ -278,6 +278,12 @@ pub fn a64_emit_syscall_exit(s: i64) {
 }
 
 pub fn a64_emit_trap_stub(s: i64, msg_fix_kind: i64, msg_len: i64) {
+    if gget(s, 1920) != 0 {
+        // Freestanding ARM64 trap: brk #1; b . (zero svc #0 syscalls)
+        a64_w(s, 3558866976)
+        a64_w(s, 335544320)
+        return
+    }
     a64_movz(s, 0, 2, 0) // stderr fd = 2
     a64_adrp_add(s, 1, msg_fix_kind, 0)
     a64_mov_imm(s, 2, msg_len)
@@ -885,6 +891,11 @@ pub fn a64_emit_rt_vec_grow(s: i64) {
 }
 
 pub fn a64_emit_rt_panic(s: i64) {
+    if gget(s, 1920) != 0 {
+        a64_w(s, 3558866976)
+        a64_w(s, 335544320)
+        return
+    }
     // x0 = &msg ({ptr, len})
     a64_w(s, 2847898621)
     a64_w(s, 2432697341)
@@ -1283,13 +1294,22 @@ pub fn codegen_arm64(s: i64) -> bool {
         a64_movz(s, 0, 0, 0)
         a64_epilogue(s)
     } else if gget(s, 1536) == 2 {
-        // Linux ARM64 _start: save sp into [bss+8], call main, exit_group(0)
-        a64_adrp_add(s, 9, 17, 0)
-        a64_add_imm(s, 10, 31, 0)
-        a64_str_uoff(s, 10, 9, 8)
-        a64_bl(s, 14, gget(s, 504))
-        a64_movz(s, 0, 0, 0)
-        a64_emit_syscall_exit(s)
+        if gget(s, 1920) != 0 {
+            // Freestanding ARM64 _start: call main and return cleanly (zero svc #0)
+            a64_w(s, 2847898621) // stp x29, x30, [sp, #-16]!
+            a64_w(s, 2432697341) // mov x29, sp
+            a64_bl(s, 14, gget(s, 504))
+            a64_movz(s, 0, 0, 0)
+            a64_epilogue(s)
+        } else {
+            // Linux ARM64 _start: save sp into [bss+8], call main, exit_group(0)
+            a64_adrp_add(s, 9, 17, 0)
+            a64_add_imm(s, 10, 31, 0)
+            a64_str_uoff(s, 10, 9, 8)
+            a64_bl(s, 14, gget(s, 504))
+            a64_movz(s, 0, 0, 0)
+            a64_emit_syscall_exit(s)
+        }
     } else {
         // Android ARM64 .so: tiny stub at offset 0
         a64_movz(s, 0, 0, 0)
@@ -1999,36 +2019,37 @@ pub fn codegen_arm64(s: i64) -> bool {
     if gget(s, 880) != 0 { gset(s, 888, gget(s, 400)); a64_emit_rt_str_ends(s) }
     if gget(s, 896) != 0 { gset(s, 904, gget(s, 400)); a64_emit_rt_str_contains(s) }
     if gget(s, 912) != 0 { gset(s, 920, gget(s, 400)); a64_emit_rt_str_concat(s) }
+    let is_fs_a64 = gget(s, 1920) != 0
     if gget(s, 568) != 0 {
-        gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow"))
+        if !is_fs_a64 { gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow")) }
         gset(s, 632, gget(s, 400))
         a64_emit_trap_stub(s, 12, 32)
     }
     if gget(s, 576) != 0 {
-        gset(s, 664, append_pool_raw(s, "runtime panic: division by zero"))
+        if !is_fs_a64 { gset(s, 664, append_pool_raw(s, "runtime panic: division by zero")) }
         gset(s, 640, gget(s, 400))
         a64_emit_trap_stub(s, 13, 32)
     }
     if gget(s, 824) != 0 {
-        gset(s, 840, append_pool_raw(s, "runtime panic: index out of bounds"))
+        if !is_fs_a64 { gset(s, 840, append_pool_raw(s, "runtime panic: index out of bounds")) }
         gset(s, 832, gget(s, 400))
         a64_emit_trap_stub(s, 30, 35)
     }
     if gget(s, 1096) != 0 { gset(s, 1104, gget(s, 400)); a64_emit_rt_alloc(s) }
     if gget(s, 1112) != 0 { gset(s, 1120, gget(s, 400)); a64_emit_rt_free(s) }
     if gget(s, 1312) != 0 {
-        gset(s, 1328, append_pool_raw(s, "runtime panic: out of memory"))
+        if !is_fs_a64 { gset(s, 1328, append_pool_raw(s, "runtime panic: out of memory")) }
         gset(s, 1320, gget(s, 400))
         a64_emit_trap_stub(s, 50, 29)
     }
     if gget(s, 1336) != 0 { gset(s, 1344, gget(s, 400)); a64_emit_rt_vec_grow(s) }
     if gget(s, 1128) != 0 {
-        gset(s, 1144, append_pool_raw(s, "runtime panic: called unwrap on None/Error"))
+        if !is_fs_a64 { gset(s, 1144, append_pool_raw(s, "runtime panic: called unwrap on None/Error")) }
         gset(s, 1136, gget(s, 400))
         a64_emit_trap_stub(s, 40, 43)
     }
     if gget(s, 1152) != 0 {
-        gset(s, 1168, append_pool_raw(s, "runtime panic: "))
+        if !is_fs_a64 { gset(s, 1168, append_pool_raw(s, "runtime panic: ")) }
         gset(s, 1160, gget(s, 400))
         a64_emit_rt_panic(s)
     }

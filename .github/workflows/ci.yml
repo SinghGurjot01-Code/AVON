@@ -193,9 +193,11 @@ jobs:
 
           .\build\compiler\av.exe build --target android-arm64 examples\basics\android_lib.av -o "$OutArm\libandroid_lib.so"
           if ($LASTEXITCODE -ne 0) { throw "android-arm64 .so build failed" }
+          .\build\compiler\av.exe build --freestanding --target android-arm64 examples\basics\freestanding_alloc_demo.av -o "$OutArm\libfreestanding_alloc.so"
+          if ($LASTEXITCODE -ne 0) { throw "freestanding android-arm64 .so build failed" }
           .\build\compiler\av.exe build --target linux-arm64 examples\basics\arm64_stdlib_smoke.av -o "$OutArm\arm64_stdlib_smoke"
           if ($LASTEXITCODE -ne 0) { throw "linux-arm64 arm64_stdlib_smoke build failed" }
-          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + arm64_stdlib_smoke + 8 macos-arm64 + libandroid_lib.so"
+          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + arm64_stdlib_smoke + 8 macos-arm64 + libandroid_lib.so + libfreestanding_alloc.so"
 
       - name: Upload Linux/Android ARM64 binaries
         uses: actions/upload-artifact@v4
@@ -397,6 +399,14 @@ jobs:
           assert lib.avon_fib(10) == 55
           assert lib.avon_mul_sum(3, 4, 5) == 17
           print("[PASS] android-arm64 libandroid_lib.so live dlopen/dlsym: avon_add(20,22)=42, avon_fib(10)=55, avon_mul_sum(3,4,5)=17")
+          fs_lib = ctypes.CDLL(os.path.abspath("arm64_ci/libfreestanding_alloc.so"))
+          fs_lib.compute_with_bump.argtypes = [ctypes.c_int64]
+          fs_lib.compute_with_bump.restype = ctypes.c_int64
+          fs_lib.compute_with_pool.argtypes = []
+          fs_lib.compute_with_pool.restype = ctypes.c_int64
+          assert fs_lib.compute_with_bump(10) == 80
+          assert fs_lib.compute_with_pool() == 123
+          print("[PASS] freestanding android-arm64 libfreestanding_alloc.so (std.alloc BumpBuffer + FixedPool, 0 syscalls): bump=80, pool=123")
           PY
 
   macos-arm64-exec:

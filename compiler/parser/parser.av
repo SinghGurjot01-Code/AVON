@@ -2785,6 +2785,9 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 } else if str_eq_buf(src + s1_off, s1_len, "ffi") {
                     let sub = "ffi/ffi.av"
                     __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+                } else if str_eq_buf(src + s1_off, s1_len, "alloc") {
+                    let sub = "alloc/alloc.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 14); slen = 14
                 } else {
                     __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
                     u8_set(sbuf, slen, 47); slen = slen + 1

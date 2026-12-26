@@ -1,6 +1,6 @@
-# AVON Standard Library (`v1.0.0` — 16 Pure-AVON Modules)
+# AVON Standard Library (`v1.5.0` — 18 Pure-AVON Modules)
 
-All 16 standard-library modules are implemented in pure AVON under `std/` with zero CRT/libc dependencies, cross-platform Windows & Linux syscall parity, and verified zero-symbol-collision interoperability (`v100/all_16_stdlib_modules`).
+All 18 standard-library modules are implemented in pure AVON under `std/` with zero CRT/libc dependencies, cross-platform Windows & Linux syscall parity, and verified zero-symbol-collision interoperability. Core freestanding modules (`std.alloc`, `std.math`, `std.array`) work in `--freestanding` mode with zero OS dependencies.
 
 | Module | Source | Key APIs |
 | --- | --- | --- |
@@ -20,5 +20,7 @@ All 16 standard-library modules are implemented in pure AVON under `std/` with z
 | `std.thread` | `std/concurrency/thread.av` | `spawn`, `spawn_arg`, `JoinHandle` (RAII `Drop` auto-join; Win32 threads / Linux `clone`+`futex`) |
 | `std.sync` | `std/sync/sync.av` | `AtomicI64` (`load`/`store`/`fetch_add`/`compare_exchange`), `Mutex<T>` & `MutexGuard<T>` (RAII unlock), MPSC `Channel<T>` |
 | `std.crypto` | `std/crypto/crypto.av` | Audited OS-backed `random_bytes`, `sha256`, `sha256_hex`, `hmac_sha256_hex` (Windows CNG `bcrypt.dll` / Linux `getrandom` + `AF_ALG`) |
+| `std.ffi` | `std/ffi/ffi.av` | C string FFI helpers: `cstr_len`, `cstr_to_str`, `str_to_cstr` |
+| `std.alloc` | `std/alloc/alloc.av` | **Freestanding** zero-OS allocators: `Allocator` trait, `BumpBuffer`, `FixedPool` |
 
 > Plus built-in compiler-supported core types: `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>` (`Vector<T>`), `Drop` trait, and `str` methods (`.len()`, `.byte_at()`, `.slice()`, `.starts_with()`, `.ends_with()`, `.contains()`).

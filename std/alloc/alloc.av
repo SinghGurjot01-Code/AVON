@@ -1,0 +1,128 @@
+// AVON Standard Library — std.alloc (v1.5.0)
+// 100% freestanding, zero-OS, zero-heap allocator abstractions:
+//   - Allocator trait
+//   - BumpBuffer: 8-byte aligned linear bump allocator over caller-supplied memory
+//   - FixedPool:  O(1) intrusive-freelist fixed-block pool allocator over caller-supplied memory
+
+pub trait Allocator {
+    fn alloc_bytes(&mut self, n: i64) -> *mut u8
+    fn used(&self) -> i64
+    fn capacity(&self) -> i64
+    fn reset(&mut self)
+}
+
+pub struct BumpBuffer {
+    base: i64,
+    cap: i64,
+    offset: i64,
+}
+
+impl BumpBuffer {
+    pub fn from_raw(base: *mut u8, capacity: i64) -> BumpBuffer {
+        mut c = capacity
+        if c < 0 { c = 0 }
+        return BumpBuffer {
+            base: base as i64,
+            cap: c,
+            offset: 0,
+        }
+    }
+
+    pub fn alloc_i64(&mut self, val: i64) -> *mut i64 {
+        let p = self.alloc_bytes(8) as *mut i64
+        if !p.is_null() {
+            unsafe { *p = val }
+        }
+        return p
+    }
+
+    pub fn remaining(&self) -> i64 { return self.cap - self.offset }
+}
+
+impl Allocator for BumpBuffer {
+    fn alloc_bytes(&mut self, n: i64) -> *mut u8 {
+        if self.base == 0 || n <= 0 { return 0 as *mut u8 }
+        mut aligned = n
+        let rem = aligned % 8
+        if rem != 0 { aligned = aligned + (8 - rem) }
+        if aligned > self.cap - self.offset { return 0 as *mut u8 }
+        let addr = self.base + self.offset
+        self.offset = self.offset + aligned
+        return addr as *mut u8
+    }
+    fn used(&self) -> i64 { return self.offset }
+    fn capacity(&self) -> i64 { return self.cap }
+    fn reset(&mut self) { self.offset = 0 }
+}
+
+pub struct FixedPool {
+    base: i64,
+    blk_size: i64,
+    blk_count: i64,
+    free_head: i64,
+    used_count: i64,
+}
+
+impl FixedPool {
+    pub fn from_raw(base: *mut u8, block_size: i64, block_count: i64) -> FixedPool {
+        mut bs = block_size
+        if bs < 8 { bs = 8 }
+        let rem = bs % 8
+        if rem != 0 { bs = bs + (8 - rem) }
+        mut bc = block_count
+        if bc < 0 || (base as i64) == 0 { bc = 0 }
+        mut pool = FixedPool {
+            base: base as i64,
+            blk_size: bs,
+            blk_count: bc,
+            free_head: 0,
+            used_count: 0,
+        }
+        pool.reset()
+        return pool
+    }
+
+    pub fn reset(&mut self) {
+        self.used_count = 0
+        if self.base == 0 || self.blk_count <= 0 {
+            self.free_head = 0
+            return
+        }
+        mut i: i64 = 0
+        while i < self.blk_count {
+            let cur = self.base + i * self.blk_size
+            mut nxt: i64 = 0
+            if i + 1 < self.blk_count {
+                nxt = self.base + (i + 1) * self.blk_size
+            }
+            __mem_store_i64(cur, 0, nxt)
+            i = i + 1
+        }
+        self.free_head = self.base
+    }
+
+    pub fn alloc_block(&mut self) -> *mut u8 {
+        if self.free_head == 0 { return 0 as *mut u8 }
+        let blk = self.free_head
+        self.free_head = __mem_load_i64(blk, 0)
+        self.used_count = self.used_count + 1
+        return blk as *mut u8
+    }
+
+    pub fn free_block(&mut self, ptr: *mut u8) -> bool {
+        let addr = ptr as i64
+        if self.base == 0 || self.blk_count <= 0 || addr < self.base { return false }
+        let total = self.blk_size * self.blk_count
+        let rel = addr - self.base
+        if rel >= total || (rel % self.blk_size) != 0 { return false }
+        __mem_store_i64(addr, 0, self.free_head)
+        self.free_head = addr
+        if self.used_count > 0 { self.used_count = self.used_count - 1 }
+        return true
+    }
+
+    pub fn used_blocks(&self) -> i64 { return self.used_count }
+    pub fn free_blocks(&self) -> i64 { return self.blk_count - self.used_count }
+    pub fn block_size(&self) -> i64 { return self.blk_size }
+    pub fn capacity_blocks(&self) -> i64 { return self.blk_count }
+}

@@ -3,6 +3,27 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.5.0] — 2026-12-27 (AVON Core & Freestanding — Zero-OS `--freestanding` Mode, `E115` Capability Diagnostics, Compile-Time Target Constants & `std.alloc`)
+
+### Added
+- **Zero-OS `--freestanding` Compilation Mode ([compiler/main.av](compiler/main.av), [compiler/codegen/codegen.av](compiler/codegen/codegen.av), [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av), [compiler/linker/pe_writer.av](compiler/linker/pe_writer.av), [compiler/linker/elf_writer.av](compiler/linker/elf_writer.av)):**
+  - Added `--freestanding` CLI flag on `av build` and `av check`, plus `freestanding = true` in `av.toml` (`[package]`, `[profile.<name>]`, `[target.<triple>]`).
+  - `windows-x64 --freestanding`: emits a 3-section PE32+ image (`.text`, `.rdata`, `.bss`) with **no `.idata` section**, `DataDirectory[IMPORT] == (0, 0)`, zero `kernel32.dll` references, valid `imagehlp` `CheckSum`, and bare-metal `ud2; jmp $` traps.
+  - `linux-x64 --freestanding`: emits static `ET_EXEC EM_X86_64` with **no syscall dispatch table** and **zero `syscall` (`0F 05`) instructions**.
+  - `linux-arm64` / `android-arm64` `--freestanding`: emits `EM_AARCH64` code with **zero `svc #0` instructions** and bare-metal `brk #1; b .` traps, verified live via `dlopen`/`dlsym` on `ubuntu-24.04-arm`.
+- **Compile-Time Target Capability Diagnostics (`E115`, [compiler/semantic/semantic.av](compiler/semantic/semantic.av)):**
+  - Enforces a strict compile-time boundary between AVON Core and Hosted OS/heap features under `--freestanding`, emitting `error[E115]` for `print(...)`, `Box::new`/`Box::try_new`/`Vec::new`, `str_concat`, `f"..."`, `extern "C" "<lib>"`, and OS/heap intrinsics while keeping checked arithmetic, bounds traps, `assert`, `panic`, raw pointers, and hardware atomics active.
+- **Compile-Time Target Constants ([compiler/semantic/semantic.av](compiler/semantic/semantic.av)):**
+  - Added constant-folded built-in constants `TARGET_OS`, `TARGET_ARCH`, `TARGET_FREESTANDING`, `TARGET_PTR_BITS`, and `TARGET_OS_ID` usable in both `const` declarations and runtime expressions.
+- **Freestanding Allocator Module `std.alloc` ([std/alloc/alloc.av](std/alloc/alloc.av), 18th stdlib module, [docs/CORE_AND_FREESTANDING.md](docs/CORE_AND_FREESTANDING.md), [examples/basics/freestanding_alloc_demo.av](examples/basics/freestanding_alloc_demo.av)):**
+  - Added `trait Allocator`, `BumpBuffer` (8-byte aligned linear bump allocator over caller-supplied memory), and `FixedPool` (O(1) intrusive-freelist fixed-block pool allocator with pointer-bounds/alignment validation) — 100% pure-AVON with zero OS/heap dependencies, wired into `av lsp` `std.` completions.
+- **ARM64 Linux `newfstatat` Parity ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):**
+  - Added Linux ARM64 `newfstatat` syscall stubs for `__file_attrs` (`#25`) and `__file_size` (`#27`), completing `std.fs` parity verified live on `ubuntu-24.04-arm`.
+- **Tests & Verified `v1.5.0` Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **401/401 passed** (`288/288` Stage 3 + `113/113` Stage 1), adding `v150/freestanding_zero_os_pe_elf_arm64`, `v150/freestanding_capability_diagnostics_E115`, `v150/std_alloc_bump_and_fixed_pool_runtime`, `v150/target_compile_time_constants`, and `v150/av_toml_freestanding_profile`.
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,234,432 B`, SHA-256 `3ADC023B387CDCDD516CDD2A9B85C26E63030C019FEA0416C39E92BAEA1F6D2C` (`0` warnings under `--deny-warnings`).
+  - Native Linux x64 host binary `av`: `1,238,240 B`, SHA-256 `357DFC1E42792C3C3F32EFA8ED53100C6107575A606DE5B4109976F606FF2B4E`.
+
 ## [1.4.0] — 2026-12-27 (Cross-Platform Foundation — `extern "C"` FFI, `std.ffi`, Multi-Target `av.toml` Profiles, macOS `.app` / Linux `.deb` Packaging & ARM64 Stdlib Parity)
 
 ### Added

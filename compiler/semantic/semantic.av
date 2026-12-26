@@ -5,6 +5,54 @@ import lexer.lexer
 import ast.ast
 import parser.parser
 
+pub fn builtin_const_str_raw(s: i64, lit: str, out_v: i64, out_aux: i64) {
+    let raw = gget(s, 40)
+    let rlen = gget(s, 48)
+    let n = __str_len(lit)
+    __mem_copy(raw + rlen, __str_ptr(lit), n)
+    gset(s, 48, rlen + n)
+    i64_set(out_v, 0, rlen)
+    i64_set(out_aux, 0, n)
+}
+
+pub fn builtin_const_lookup(s: i64, noff: i64, nlen: i64, out_ty: i64, out_v: i64, out_aux: i64) -> bool {
+    let p = gget(s, 0) + noff
+    if str_eq_buf(p, nlen, "TARGET_FREESTANDING") {
+        i64_set(out_ty, 0, 12)
+        if gget(s, 1920) != 0 { i64_set(out_v, 0, 1) } else { i64_set(out_v, 0, 0) }
+        i64_set(out_aux, 0, 0)
+        return true
+    }
+    if str_eq_buf(p, nlen, "TARGET_PTR_BITS") {
+        i64_set(out_ty, 0, 5)
+        i64_set(out_v, 0, 64)
+        i64_set(out_aux, 0, 0)
+        return true
+    }
+    if str_eq_buf(p, nlen, "TARGET_OS_ID") {
+        i64_set(out_ty, 0, 5)
+        i64_set(out_v, 0, gget(s, 1536))
+        i64_set(out_aux, 0, 0)
+        return true
+    }
+    if str_eq_buf(p, nlen, "TARGET_OS") {
+        i64_set(out_ty, 0, 14)
+        let tos = gget(s, 1536)
+        if tos == 0 { builtin_const_str_raw(s, "windows", out_v, out_aux) }
+        else if tos == 1 || tos == 2 { builtin_const_str_raw(s, "linux", out_v, out_aux) }
+        else if tos == 3 { builtin_const_str_raw(s, "macos", out_v, out_aux) }
+        else { builtin_const_str_raw(s, "android", out_v, out_aux) }
+        return true
+    }
+    if str_eq_buf(p, nlen, "TARGET_ARCH") {
+        i64_set(out_ty, 0, 14)
+        if gget(s, 1536) >= 2 { builtin_const_str_raw(s, "aarch64", out_v, out_aux) }
+        else { builtin_const_str_raw(s, "x86_64", out_v, out_aux) }
+        return true
+    }
+    return false
+}
+
 pub fn fn_at(s: i64, fid: i64) -> i64 { return gget(s, 104) + __bit_shl(fid, 7) }
 
 pub fn param_at(s: i64, pidx: i64) -> i64 { return gget(s, 120) + __bit_shl(pidx, 6) }
@@ -447,6 +495,10 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
     let cl = i64_get(p, 16)
     // Built-in explicit allocating string concat: str_concat(a: str, b: str) -> str
     if str_eq_buf(gget(s, 0) + coff, clen, "str_concat") {
+        if gget(s, 1920) != 0 {
+            diag_at(s, "E115", "allocating 'str_concat' is not available in '--freestanding' mode", ln, cl)
+            return 0
+        }
         if argc != 2 {
             diag_at(s, "E051", "wrong number of arguments in 'str_concat'", ln, cl)
             return 0
@@ -613,6 +665,10 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
         let iid = intr_lookup(gget(s, 0) + coff, clen)
         if iid == 0 {
             diag_at(s, "E012", "unknown function call", ln, cl)
+            return 0
+        }
+        if gget(s, 1920) != 0 && intr_is_sys(iid) {
+            diag_at(s, "E115", "OS/heap intrinsic is not available in '--freestanding' mode", ln, cl)
             return 0
         }
         if argc != intr_argc(iid) {
@@ -1685,6 +1741,10 @@ pub fn eval_const_expr(s: i64, idx: i64, exp: i64, out_v: i64, out_aux: i64) -> 
             return 0
         }
         if cid < 0 {
+            let bty_p = __mem_alloc(8)
+            if builtin_const_lookup(s, i64_get(p, 32), i64_get(p, 24), bty_p, out_v, out_aux) {
+                return i64_get(bty_p, 0)
+            }
             diag_at(s, "E104", "constant initializer must be a compile-time constant expression", ln, cl)
             return 0
         }
@@ -2950,6 +3010,10 @@ pub fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
         ty = exp
         i64_set(p, 40, ty)
     } else if k == 40 {
+        if gget(s, 1920) != 0 {
+            diag_at(s, "E115", "OS heap allocation ('Box'/'Vec') is not available in '--freestanding' mode; use stack arrays or 'std.alloc' ('BumpBuffer'/'FixedPool')", ln, cl)
+            return 0
+        }
         let aex = i64_get(p, 24)
         mut e_in: i64 = 0
         if ty_is_box(s, exp) { e_in = ty_elem(s, exp) }
@@ -3022,6 +3086,10 @@ pub fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
         ty = ty_elem(s, ity)
         i64_set(p, 40, ty)
     } else if k == 47 {
+        if gget(s, 1920) != 0 {
+            diag_at(s, "E115", "OS heap allocation ('Box'/'Vec') is not available in '--freestanding' mode; use stack arrays or 'std.alloc' ('BumpBuffer'/'FixedPool')", ln, cl)
+            return 0
+        }
         let aex = i64_get(p, 24)
         mut hint: i64 = 0
         if ty_is_result(s, exp) && ty_is_box(s, ty_elem(s, exp)) { hint = ty_elem(s, ty_elem(s, exp)) }
@@ -3032,6 +3100,10 @@ pub fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
         ty = ty_intern_result(s, bty, 14)
         i64_set(p, 40, ty)
     } else if k == 48 {
+        if gget(s, 1920) != 0 {
+            diag_at(s, "E115", "OS heap allocation ('Box'/'Vec') is not available in '--freestanding' mode; use stack arrays or 'std.alloc' ('BumpBuffer'/'FixedPool')", ln, cl)
+            return 0
+        }
         let aex = i64_get(p, 24)
         if aex >= 0 {
             let ct = check_expr(s, aex, 0)
@@ -3115,12 +3187,35 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
                     i64_set(p, 32, -1)
                     i64_set(p, 40, ty)
                 } else {
-                    if i64_get(gget(s, 1760), __bit_shl(gget(s, 472), 3)) != 0 {
-                        diag_at(s, "E112", "lambdas cannot capture outer variables (undeclared variable in lambda)", ln, cl)
+                    let bty_p = __mem_alloc(8)
+                    let bv_p = __mem_alloc(8)
+                    let baux_p = __mem_alloc(8)
+                    if builtin_const_lookup(s, i64_get(p, 32), i64_get(p, 24), bty_p, bv_p, baux_p) {
+                        ty = i64_get(bty_p, 0)
+                        let cv = i64_get(bv_p, 0)
+                        let caux = i64_get(baux_p, 0)
+                        if ty == 14 {
+                            i64_set(p, 0, 5)
+                            i64_set(p, 24, caux)
+                            i64_set(p, 32, cv)
+                        } else if ty == 12 {
+                            i64_set(p, 0, 7)
+                            i64_set(p, 24, cv)
+                            i64_set(p, 40, 12)
+                        } else {
+                            i64_set(p, 0, 6)
+                            i64_set(p, 24, 0)
+                            i64_set(p, 32, cv)
+                            i64_set(p, 40, ty)
+                        }
                     } else {
-                        diag_at(s, "E023", "undeclared variable", ln, cl)
+                        if i64_get(gget(s, 1760), __bit_shl(gget(s, 472), 3)) != 0 {
+                            diag_at(s, "E112", "lambdas cannot capture outer variables (undeclared variable in lambda)", ln, cl)
+                        } else {
+                            diag_at(s, "E023", "undeclared variable", ln, cl)
+                        }
+                        return 0
                     }
-                    return 0
                 }
             } else {
                 if !eval_const_decl(s, cid) { return 0 }
@@ -3370,6 +3465,10 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
         ty = check_gcall_expr(s, idx, false)
         if ty == 0 { return 0 }
     } else if k == 50 {
+        if gget(s, 1920) != 0 {
+            diag_at(s, "E115", "allocating f-string formatting is not available in '--freestanding' mode", ln, cl)
+            return 0
+        }
         let astart = i64_get(p, 24)
         let pcnt = i64_get(p, 32)
         let ca = gget(s, 136)
@@ -3719,8 +3818,13 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
                 }
             }
         } else if k == 2 {
-            let ty = check_expr(s, i64_get(p, 40), 0)
-            if ty == 0 { ok = false } else { i64_set(p, 48, ty) }
+            if gget(s, 1920) != 0 {
+                diag_at(s, "E115", "'print' requires a hosted OS runtime and is not available in '--freestanding' mode", i64_get(p, 8), i64_get(p, 16))
+                ok = false
+            } else {
+                let ty = check_expr(s, i64_get(p, 40), 0)
+                if ty == 0 { ok = false } else { i64_set(p, 48, ty) }
+            }
         } else if k == 23 {
             let ex = i64_get(p, 24)
             let ek = i64_get(ast_at(s, ex), 0)
@@ -4089,9 +4193,15 @@ pub fn sem_check(s: i64) -> bool {
         tii = tii + 1
     }
 
-    if gget(s, 1912) != 0 && gget(s, 1536) != 0 {
-        diag_err(s, "E114", "extern \"C\" dynamic library imports are currently supported on windows-x64 (use 'pub extern \"C\" fn' for C-exported functions on other targets)")
-        return false
+    if gget(s, 1912) != 0 {
+        if gget(s, 1920) != 0 {
+            diag_err(s, "E115", "dynamic library 'extern \"C\"' imports are not available in '--freestanding' mode")
+            return false
+        }
+        if gget(s, 1536) != 0 {
+            diag_err(s, "E114", "extern \"C\" dynamic library imports are currently supported on windows-x64 (use 'pub extern \"C\" fn' for C-exported functions on other targets)")
+            return false
+        }
     }
 
     i = 0

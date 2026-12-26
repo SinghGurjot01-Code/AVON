@@ -35,10 +35,15 @@ pub fn elf_build(s: i64) -> bool {
     if clen == 0 { clen = 1 }
     let rdata_rva = align_up(4096 + clen, 4096)
 
+    let is_fs = gget(s, 1920) != 0
     let plen = gget(s, 288)
     let disp_off_in_rdata = align_up(plen, 8)
     let dispatch_rva = rdata_rva + disp_off_in_rdata
-    let rdata_total = disp_off_in_rdata + 192 // 24 * 8B Linux Syscall Dispatch Table
+    mut rdata_total = disp_off_in_rdata + 192 // 24 * 8B Linux Syscall Dispatch Table
+    if is_fs {
+        rdata_total = plen
+        if rdata_total == 0 { rdata_total = 1 }
+    }
     let bss_rva = align_up(rdata_rva + rdata_total, 4096)
 
     mut bss_vs: i64 = 32
@@ -104,13 +109,15 @@ pub fn elf_build(s: i64) -> bool {
         __mem_copy(buf + rdata_rva, gget(s, 280), plen)
     }
 
-    // ---- 24-qword Linux Syscall Dispatch Table at dispatch_rva ----
-    let lin_offs = gget(s, 1544)
-    mut di: i64 = 0
-    while di < 24 {
-        let stub_off = i64_get(lin_offs, __bit_shl(di, 3))
-        i64_set(buf, dispatch_rva + __bit_shl(di, 3), base + 4096 + stub_off)
-        di = di + 1
+    // ---- 24-qword Linux Syscall Dispatch Table at dispatch_rva (hosted only) ----
+    if !is_fs {
+        let lin_offs = gget(s, 1544)
+        mut di: i64 = 0
+        while di < 24 {
+            let stub_off = i64_get(lin_offs, __bit_shl(di, 3))
+            i64_set(buf, dispatch_rva + __bit_shl(di, 3), base + 4096 + stub_off)
+            di = di + 1
+        }
     }
 
     // ---- .shstrtab ----

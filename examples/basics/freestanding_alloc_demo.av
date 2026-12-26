@@ -1,0 +1,43 @@
+// AVON v1.5.0 — Freestanding Allocator & Compile-Time Target Constants Demo
+// Builds with zero OS imports/syscalls: av build examples/basics/freestanding_alloc_demo.av --freestanding
+import std.alloc
+import std.math
+
+pub fn compute_with_bump(seed: i64) -> i64 {
+    mut buf: [i64; 16] = [0; 16]
+    let raw = ((&mut buf[0]) as *mut i64) as *mut u8
+    mut bump = BumpBuffer::from_raw(raw, 128)
+    let p1 = bump.alloc_i64(seed)
+    let p2 = bump.alloc_i64(gcd(48, 18))
+    if p1.is_null() || p2.is_null() { return -1 }
+    let sum = unsafe { *p1 + *p2 }
+    bump.reset()
+    return sum + TARGET_PTR_BITS
+}
+
+pub fn compute_with_pool() -> i64 {
+    mut backing: [i64; 8] = [0; 8]
+    let raw = ((&mut backing[0]) as *mut i64) as *mut u8
+    mut pool = FixedPool::from_raw(raw, 16, 4)
+    let a = pool.alloc_block() as *mut i64
+    let b = pool.alloc_block() as *mut i64
+    if a.is_null() || b.is_null() { return -1 }
+    unsafe {
+        *a = 100
+        *b = 23
+    }
+    let res = unsafe { *a + *b }
+    let freed = pool.free_block(a as *mut u8)
+    assert(freed)
+    assert(pool.used_blocks() == 1)
+    assert(pool.free_blocks() == 3)
+    return res
+}
+
+fn main() {
+    let r1 = compute_with_bump(10)
+    let r2 = compute_with_pool()
+    assert(r1 == 80)
+    assert(r2 == 123)
+    assert(TARGET_PTR_BITS == 64)
+}
