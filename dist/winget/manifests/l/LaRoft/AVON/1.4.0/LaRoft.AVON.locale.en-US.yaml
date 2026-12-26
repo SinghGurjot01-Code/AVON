@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 1.4.0
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://avon.laroft.site/
+PackageName: AVON
+PackageUrl: https://avon.laroft.site/
+License: MIT OR Apache-2.0
+ShortDescription: Self-hosted v1.4.0 native compiled programming language by LaRoft with extern "C" FFI, std.ffi, multi-target av.toml profiles, macOS .app/Linux .deb packaging, and ARM64 stdlib parity.
+Description: AVON v1.4.0 is an open-source, statically typed, ahead-of-time native compiled programming language featuring an 18-module pure-AVON self-hosted compiler (compiler/*.av), custom zero-LLVM x86-64 and ARM64 (aarch64) backends targeting windows-x64, linux-x64, linux-arm64, macos-arm64, and android-arm64 (.so), extern "C" Win64 dynamic FFI + exports and pure-AVON std.ffi, multi-target av.toml [target.*]/[profile.*]/--profile support, av package --target macOS .app and Linux .deb generation, and ARM64 hardware atomics + Linux ARM64 std.fs/std.time parity.
+ReleaseNotesUrl: https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.4.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

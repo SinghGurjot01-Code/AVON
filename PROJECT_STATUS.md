@@ -17,7 +17,17 @@
 | `build\compiler\av3_gen1.exe` | `av2.exe` | **1,947,648 B** | `9A756F48A462E68C7BE5E12B4F40752B1ABE30260FB203E55225E586F72D3D02` | Stage 3 modular compiler (unoptimized `av2` build, 18 modules) |
 | `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,222,144 B** | `63802B8CF281C92ED5DBE4417A0A406D38D38082AD00746C696990EB36EF12C7` | **-37.3% smaller vs `gen1` (`gen2 == gen3`)** |
 | `build\compiler\av.exe` | `build_stage3.ps1` | **1,222,144 B** | `63802B8CF281C92ED5DBE4417A0A406D38D38082AD00746C696990EB36EF12C7` | **Canonical `v1.4.0` Windows self-hosted compiler** (PE32+ `CheckSum` verified via `imagehlp`) |
-| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,225,088 B** | `45DC19005ADF6C393C5A1B8533311E6B3A0113FF544428B820CC6A1C77058219` | **Native Linux x86-64 host compiler** |
+| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,225,088 B** | `45DC19005ADF6C393C5A1B8533311E6B3A0113FF544428B820CC6A1C77058219` | **Native Linux x86-64 host compiler (bit-for-bit identical to GitHub Release `bin/av`)** |
+
+### Published `v1.4.0` Release Assets (Release Workflow [`52012152175`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/52012152175) & 4-Platform CI [`52012146415`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/52012146415))
+
+| Asset | SHA-256 |
+| --- | --- |
+| `avon-v1.4.0-windows-x86_64-setup.exe` | `5FD15006D7C5EF0F7F18136DBCF2A6529106E1F73E049A3DE7250468D9E7CA53` |
+| `avon-v1.4.0-windows-x86_64.zip` | `8FB681980FA2A46CB0D9919D628AF2C4CAFD848DCF5F2BB7E3BAB9A80559B86C` |
+| `avon-v1.4.0-linux-x86_64.tar.gz` | `6FB4BF22A75F865E751543316FA489AAAD2CD7C6182844B6ECA04C573EA49795` |
+| `bin/av.exe` *(bit-for-bit local == CI)* | `63802B8CF281C92ED5DBE4417A0A406D38D38082AD00746C696990EB36EF12C7` |
+| `bin/av` *(bit-for-bit local == CI)* | `45DC19005ADF6C393C5A1B8533311E6B3A0113FF544428B820CC6A1C77058219` |
 
 ---
 
