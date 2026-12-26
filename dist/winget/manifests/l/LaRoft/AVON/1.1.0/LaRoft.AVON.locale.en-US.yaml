@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 1.1.0
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://github.com/SinghGurjot01-Code/AVON
+PackageName: AVON
+PackageUrl: https://github.com/SinghGurjot01-Code/AVON
+License: MIT OR Apache-2.0
+ShortDescription: Self-hosted v1.1.0 native compiled programming language by LaRoft with r12-r15 register allocation and av package app bundler.
+Description: AVON v1.1.0 is an open-source, statically typed, ahead-of-time native compiled programming language featuring a 17-module pure-AVON self-hosted compiler (compiler/*.av), custom zero-LLVM x86-64 and ARM64 (aarch64) backends targeting windows-x64, linux-x64, linux-arm64, macos-arm64 (built-in SHA-256 ad-hoc LC_CODE_SIGNATURE), and android-arm64 (.so), loop-weighted r12-r15 callee-saved register allocation and immediate ALU/shift/mul/cmp fusion (up to 3.07x faster arith while preserving 100% checked integer overflow traps), built-in av package [--installer] developer app & Inno Setup GUI wizard bundler, 16 pure-AVON standard library modules, verified reproducible Windows and Linux self-hosting fixpoints, av.toml path dependencies with av.lock, av doc Markdown generator, pure-AVON Language Server Protocol (av lsp) wired into VS Code, networking, concurrency, OS-backed std.crypto, user-defined Drop RAII, function pointers and lambdas, unsafe and raw pointers, Arena and Rc<T>, generic Map<K, V> and Set<T>, traits, generics, lexical borrowing, and formatter.
+ReleaseNotesUrl: https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.1.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

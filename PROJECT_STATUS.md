@@ -3,7 +3,7 @@
 **Date:** 2026-12-26
 **Current Version:** **`v1.1.0` (canonical 17-module Stage 3 self-hosted compiler `build\compiler\av.exe` & Linux `av`)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`)
+**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`, release [`v1.1.0`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.1.0))
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
 
 ---
@@ -16,8 +16,19 @@
 | `build\compiler\av2.exe` | `av1` | **984,576 B** | `9A12B46A59E95BD9294B40CF7497B87DFA51C37D19B5903EE2E642F58F6AE9A2` | Stage 2 single-file seed (`bootstrap/stage2/av2.av`) |
 | `build\compiler\av3_gen1.exe` | `av2.exe` | **1,741,312 B** | `2135C68399A45D24720FDFA9B72B64BEDB769A745A71DA0C60B81B500D3A2062` | Stage 3 modular compiler (unoptimized `av2` build, 17 modules) |
 | `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,462,784 B** | `D2171380AF1CFB3659261DE782D5BD7455AFBF9C95656F0BC0743168DC1F8AA0` | **-16.0% smaller via optimizer + `r12`–`r15` regalloc + imm fusion (`gen2 == gen3`)** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,462,784 B** | `D2171380AF1CFB3659261DE782D5BD7455AFBF9C95656F0BC0743168DC1F8AA0` | **Canonical `v1.1.0` Windows self-hosted compiler** (5 targets) |
-| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,466,592 B** | `6193BC9B396333F1AA757CD77DC632D3F4246535FC7B6B087E192DDC7AFCC0D7` | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint verified in CI `51912105675`) |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,462,784 B** | `D2171380AF1CFB3659261DE782D5BD7455AFBF9C95656F0BC0743168DC1F8AA0` | **Canonical `v1.1.0` Windows self-hosted compiler** (bit-for-bit identical to GitHub Release `bin/av.exe`) |
+| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,466,592 B** | `6193BC9B396333F1AA757CD77DC632D3F4246535FC7B6B087E192DDC7AFCC0D7` | **Native Linux x86-64 host compiler** (bit-for-bit identical to GitHub Release `bin/av`) |
+
+### Published `v1.1.0` Release Assets (`51912898021`)
+
+| Asset | Size | SHA-256 |
+| --- | --- | --- |
+| `avon-v1.1.0-windows-x86_64-setup.exe` | **2,500,513 B** | `7539577279B35A572AC0CBBEFAA1156E5AA0ECC9991751DE02C98DA3F75BD6DA` |
+| `avon-v1.1.0-windows-x86_64.zip` | **666,354 B** | `C30BF4CE4A8B3C4FAE17ED8BF9197953DF24BE86C9E28E58D1B4E4D020C7772B` |
+| `avon-v1.1.0-linux-x86_64.tar.gz` | **594,199 B** | `18D20C843CDE81CBCA8EC896753EF3F1FA03B60F8380C4FD0CDFD50982B0C4D5` |
+| `bin/av.exe` (inside Windows ZIP) | **1,462,784 B** | `D2171380AF1CFB3659261DE782D5BD7455AFBF9C95656F0BC0743168DC1F8AA0` |
+| `bin/av` (inside Linux tar.gz) | **1,466,592 B** | `6193BC9B396333F1AA757CD77DC632D3F4246535FC7B6B087E192DDC7AFCC0D7` |
+| `SHA256SUMS.txt` | **451 B** | Published alongside release assets |
 
 ---
 
