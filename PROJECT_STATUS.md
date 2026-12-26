@@ -1,7 +1,7 @@
-# Project AVON — Status Report (`v0.9.0` — Optimizer, Packages `av.lock`, `av doc`, `av lsp` Completion & Pure-AVON Self-Hosting)
+# Project AVON — Status Report (`v0.9.5` — Cross-Platform ARM64 Native Backend: Linux ARM64, macOS Apple Silicon & Android `.so`)
 
 **Date:** 2026-12-26
-**Current Version:** **`v0.9.0` (canonical modular Stage 3 self-hosted compiler `build\compiler\av.exe` & Linux `av`)**
+**Current Version:** **`v0.9.5` (canonical modular Stage 3 self-hosted compiler `build\compiler\av.exe` & Linux `av`)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
 **Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`)
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
@@ -14,22 +14,21 @@
 | --- | --- | --- | --- | --- |
 | `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`, untouched) |
 | `build\compiler\av2.exe` | `av1` | **984,576 B** | `9A12B46A59E95BD9294B40CF7497B87DFA51C37D19B5903EE2E642F58F6AE9A2` | Stage 2 single-file seed (`bootstrap/stage2/av2.av`) |
-| `build\compiler\av3_gen1.exe` | `av2.exe` | **1,437,696 B** | `8EB4F7B81564F04768C1AE10369E4D4AB8D1D1E4CC9D36677C67B7E7A0A611AE` | Stage 3 modular compiler (unoptimized `av2` build, 13 modules) |
-| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,269,248 B** | `9710C6E12144214F72661B74007B06F1493AF40EC82BB984C92F9E50BEB08E08` | **-11.7% smaller via v0.9.0 optimizer; exact SHA-256 fixpoint (`gen2 == gen3`)!** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,269,248 B** | `9710C6E12144214F72661B74007B06F1493AF40EC82BB984C92F9E50BEB08E08` | **Canonical `v0.9.0` Windows self-hosted compiler** (zero LLVM, zero CRT) |
-| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,274,160 B** | `0739D977CEC4025EA00876547EF62F97A25642F10AED5FA61D2EE4111AE58B4A` | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint + pure-AVON `selfhost.av` verified in CI) |
+| `build\compiler\av3_gen1.exe` | `av2.exe` | **1,639,936 B** | `3DB3476C33A01E14D33DB34D67A91672EEB56E399D0AB39A9D7462416BF3D547` | Stage 3 modular compiler (unoptimized `av2` build, 16 modules) |
+| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,449,984 B** | `F40624BBAE459DE68BBCD3CCFE7E3316EACDA3F2EB4EEE35289D0500916A1FDB` | **Exact SHA-256 fixpoint (`gen2 == gen3`) with x86-64 + ARM64 backends!** |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,449,984 B** | `F40624BBAE459DE68BBCD3CCFE7E3316EACDA3F2EB4EEE35289D0500916A1FDB` | **Canonical `v0.9.5` Windows self-hosted compiler** (5 targets: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`) |
+| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,454,832 B** | Verified in CI | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint + pure-AVON `selfhost.av` verified in CI) |
 
 ---
 
 ## 2. Test Totals & Benchmarks
 
-- **Canonical modular Stage 3 `v0.9.0` (`build\compiler\av.exe`):** **`261/261 passed, 0 failed`**
+- **Canonical modular Stage 3 `v0.9.5` (`build\compiler\av.exe`):** **`264/264 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Pure-AVON `tools/build/selfhost.av`:** Verified 2-stage SHA-256 self-hosting fixpoint in **`1,468 ms`** (`1.47 s`, zero Python/PowerShell)
-- **Benchmark (`examples/benchmarks/fib_bench.av`):** `fib(30) = 832040`, 2M arithmetic loop = `254991808` in **`31 ms`** (`5,120 B` standalone native `.exe`)
+- **Targets Verified Live on Real Hardware CI:** Windows x86-64 (`windows-latest`), Linux x86-64 (`ubuntu-latest`), Linux ARM64 & Android ARM64 `.so` (`ubuntu-24.04-arm`), macOS Apple Silicon ARM64 Mach-O with built-in SHA-256 `LC_CODE_SIGNATURE` (`macos-14`)
 
 ---
 
 ## 3. Next Recommended Task
 
-Proceed to **`v0.9.5` — Cross-Platform Backends (ARM64 `aarch64`, macOS ARM64 Mach-O, Linux ARM64 ELF64, Android ARM64 `.so`)**, followed by **`v1.0.0` Stable Release**.
+Proceed to **`v1.0.0` — Stable Language Release** (frozen v1.0 spec, official Windows GUI Setup Wizard, audited stdlib/runtime, published npm + WinGet + VS Code Marketplace).

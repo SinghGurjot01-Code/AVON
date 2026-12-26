@@ -3,6 +3,21 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.9.5] — 2026-12-26 (Custom Zero-LLVM ARM64 Backend: Linux ARM64, macOS Apple Silicon Mach-O & Android ARM64 `.so`)
+
+### Added
+- **Custom Pure-AVON AArch64 Machine-Code Backend ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av), 14th Stage 3 module):**
+  - Full zero-LLVM, zero-external-assembler ARM64 (`aarch64`) instruction encoder & A-IR lowering (`op 1..54`), AAPCS64 calling convention (`x0..x7`, `d0..d7`, stack arguments, `x8` `sret`), checked integer overflow traps, IEEE-754 floating-point ops, closures/function pointers, runtime print/string/alloc/vec helpers, Linux (`svc #0`, `x8`) & macOS BSD (`svc #0x80`, `x16`) syscalls, and PC-relative `B26`/`BL26`/`B19`/`ADRP+ADD` relocation patching.
+- **Linux ARM64 Static ELF64 & Android ARM64 `.so` Shared Library Writer ([compiler/linker/elf_arm64_writer.av](compiler/linker/elf_arm64_writer.av), 15th Stage 3 module):**
+  - `--target linux-arm64`: Static zero-libc ELF64 (`ET_EXEC`, `EM_AARCH64 = 183`, 3 `PT_LOAD` segments), live-verified on `ubuntu-24.04-arm` hardware.
+  - `--target android-arm64`: Position-independent ELF64 shared library `.so` (`ET_DYN`, `EM_AARCH64 = 183`, `.dynsym`/`.dynstr`/SysV `.hash`/`.dynamic` exporting all `pub fn` symbols for `dlopen`/`dlsym`/JNI), with example [examples/basics/android_lib.av](examples/basics/android_lib.av) live-verified via `ctypes.CDLL` on `ubuntu-24.04-arm`.
+- **Apple Silicon macOS ARM64 Mach-O Writer & Pure-AVON FIPS 180-4 SHA-256 Ad-Hoc Code Signer ([compiler/linker/macho_writer.av](compiler/linker/macho_writer.av), 16th Stage 3 module):**
+  - `--target macos-arm64`: Native 16 KiB-aligned Mach-O 64-bit (`MH_EXECUTE`, `CPU_TYPE_ARM64`, `__PAGEZERO`, `__TEXT`, `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER /usr/lib/dyld`, `LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib`, `LC_BUILD_VERSION`, `LC_MAIN`) with built-in pure-AVON SHA-256 `LC_CODE_SIGNATURE` (`CS_SuperBlob` + `CS_CodeDirectory`), executing directly on Apple Silicon (`macos-14`) with zero external `codesign` or Xcode tools.
+- **4-Architecture Live Hardware CI & Verified `v0.9.5` Fixpoint:**
+  - Expanded `.github/workflows/ci.yml` to 4 live hardware jobs (`windows-latest`, `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-14`).
+  - Expanded `tools/test/run_tests.py` to **264/264 passed** (`113/113` on `av1`).
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,449,984 B`, SHA-256 `F40624BBAE459DE68BBCD3CCFE7E3316EACDA3F2EB4EEE35289D0500916A1FDB`.
+
 ## [0.9.0] — 2026-12-26 (Practical Optimizer, `av.toml` Dependencies & `av.lock`, `av doc`, `av lsp` Completion & Pure-AVON Self-Hosting)
 
 ### Added

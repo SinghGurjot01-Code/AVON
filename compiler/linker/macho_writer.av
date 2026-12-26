@@ -1,0 +1,303 @@
+// AVON Stage 3 Modular Compiler — Native Apple Silicon macOS ARM64 Mach-O Writer
+// Emits standalone 64-bit MH_EXECUTE CPU_TYPE_ARM64 binaries with built-in
+// pure-AVON FIPS 180-4 SHA-256 ad-hoc LC_CODE_SIGNATURE (zero Xcode, zero ld64, zero LLVM).
+
+import types.types
+import codegen.codegen
+import codegen.codegen_arm64
+
+pub fn u32_be_set(p: i64, off: i64, v: i64) {
+    u8_set(p, off + 0, __bit_and(__bit_shr(v, 24), 255))
+    u8_set(p, off + 1, __bit_and(__bit_shr(v, 16), 255))
+    u8_set(p, off + 2, __bit_and(__bit_shr(v, 8), 255))
+    u8_set(p, off + 3, __bit_and(v, 255))
+}
+
+pub fn u64_be_set(p: i64, off: i64, v: i64) {
+    u32_be_set(p, off, __bit_and(__bit_shr(v, 32), 4294967295))
+    u32_be_set(p, off + 4, __bit_and(v, 4294967295))
+}
+
+pub fn u32_be_get(p: i64, off: i64) -> i64 {
+    let b0 = u8_get(p, off)
+    let b1 = u8_get(p, off + 1)
+    let b2 = u8_get(p, off + 2)
+    let b3 = u8_get(p, off + 3)
+    return __bit_or(__bit_or(__bit_shl(b0, 24), __bit_shl(b1, 16)), __bit_or(__bit_shl(b2, 8), b3))
+}
+
+pub fn rotr32(x: i64, n: i64) -> i64 {
+    let m = __bit_and(x, 4294967295)
+    return __bit_and(__bit_or(__bit_shr(m, n), __bit_shl(m, 32 - n)), 4294967295)
+}
+
+pub fn sha256_init_k(k: i64) {
+    i64_set(k, 0, 1116352408);   i64_set(k, 8, 1899447441);   i64_set(k, 16, 3049323471);  i64_set(k, 24, 3921009573)
+    i64_set(k, 32, 961987163);   i64_set(k, 40, 1508970993);  i64_set(k, 48, 2453635748);  i64_set(k, 56, 2870763221)
+    i64_set(k, 64, 3624381080);  i64_set(k, 72, 310598401);   i64_set(k, 80, 607225278);   i64_set(k, 88, 1426881987)
+    i64_set(k, 96, 1925078388);  i64_set(k, 104, 2162078206); i64_set(k, 112, 2614888103); i64_set(k, 120, 3248222580)
+    i64_set(k, 128, 3835390401); i64_set(k, 136, 4022224774); i64_set(k, 144, 264347078);  i64_set(k, 152, 604807628)
+    i64_set(k, 160, 770255983);  i64_set(k, 168, 1249150122); i64_set(k, 176, 1555081692); i64_set(k, 184, 1996064986)
+    i64_set(k, 192, 2554220882); i64_set(k, 200, 2821834349); i64_set(k, 208, 2952996808); i64_set(k, 216, 3210313671)
+    i64_set(k, 224, 3336571891); i64_set(k, 232, 3584528711); i64_set(k, 240, 113926993);  i64_set(k, 248, 338241895)
+    i64_set(k, 256, 666307205);  i64_set(k, 264, 773529912);  i64_set(k, 272, 1294757372); i64_set(k, 280, 1396182291)
+    i64_set(k, 288, 1695183700); i64_set(k, 296, 1986661051); i64_set(k, 304, 2177026350); i64_set(k, 312, 2456956037)
+    i64_set(k, 320, 2730485921); i64_set(k, 328, 2820302411); i64_set(k, 336, 3259730800); i64_set(k, 344, 3345764771)
+    i64_set(k, 352, 3516065817); i64_set(k, 360, 3600352804); i64_set(k, 368, 4094571909); i64_set(k, 376, 275423344)
+    i64_set(k, 384, 430227734);  i64_set(k, 392, 506948616);  i64_set(k, 400, 659060556);  i64_set(k, 408, 883997877)
+    i64_set(k, 416, 958139571);  i64_set(k, 424, 1322822218); i64_set(k, 432, 1537002063); i64_set(k, 440, 1747873779)
+    i64_set(k, 448, 1955562222); i64_set(k, 456, 2024104815); i64_set(k, 464, 2227730452); i64_set(k, 472, 2361852424)
+    i64_set(k, 480, 2428436474); i64_set(k, 488, 2756734187); i64_set(k, 496, 3204031479); i64_set(k, 504, 3329325298)
+}
+
+pub fn macho_sha256(data: i64, n: i64, out32: i64, ktab: i64, wbuf: i64, blk: i64) {
+    mut h0: i64 = 1779033703
+    mut h1: i64 = 3144134277
+    mut h2: i64 = 1013904242
+    mut h3: i64 = 2773480762
+    mut h4: i64 = 1359893119
+    mut h5: i64 = 2600822924
+    mut h6: i64 = 528734635
+    mut h7: i64 = 1541459225
+
+    let total_padded = align_up(n + 9, 64)
+    mut off: i64 = 0
+    while off < total_padded {
+        mem_zero(blk, 64)
+        if off < n {
+            mut cpy = n - off
+            if cpy > 64 { cpy = 64 }
+            __mem_copy(blk, data + off, cpy)
+        }
+        if n >= off && n < off + 64 {
+            u8_set(blk, n - off, 128)
+        }
+        if off + 64 == total_padded {
+            u64_be_set(blk, 56, n * 8)
+        }
+        mut i: i64 = 0
+        while i < 16 {
+            i64_set(wbuf, __bit_shl(i, 3), u32_be_get(blk, __bit_shl(i, 2)))
+            i = i + 1
+        }
+        while i < 64 {
+            let w15 = i64_get(wbuf, __bit_shl(i - 15, 3))
+            let w2 = i64_get(wbuf, __bit_shl(i - 2, 3))
+            let s0 = __bit_xor(__bit_xor(rotr32(w15, 7), rotr32(w15, 18)), __bit_shr(w15, 3))
+            let s1 = __bit_xor(__bit_xor(rotr32(w2, 17), rotr32(w2, 19)), __bit_shr(w2, 10))
+            let sum = __bit_and(i64_get(wbuf, __bit_shl(i - 16, 3)) + s0 + i64_get(wbuf, __bit_shl(i - 7, 3)) + s1, 4294967295)
+            i64_set(wbuf, __bit_shl(i, 3), sum)
+            i = i + 1
+        }
+        mut a = h0; mut b = h1; mut c = h2; mut d = h3
+        mut e = h4; mut f = h5; mut g = h6; mut h = h7
+        i = 0
+        while i < 64 {
+            let S1 = __bit_xor(__bit_xor(rotr32(e, 6), rotr32(e, 11)), rotr32(e, 25))
+            let ch = __bit_xor(__bit_and(e, f), __bit_and(__bit_xor(e, 4294967295), g))
+            let t1 = __bit_and(h + S1 + ch + i64_get(ktab, __bit_shl(i, 3)) + i64_get(wbuf, __bit_shl(i, 3)), 4294967295)
+            let S0 = __bit_xor(__bit_xor(rotr32(a, 2), rotr32(a, 13)), rotr32(a, 22))
+            let maj = __bit_xor(__bit_xor(__bit_and(a, b), __bit_and(a, c)), __bit_and(b, c))
+            let t2 = __bit_and(S0 + maj, 4294967295)
+            h = g; g = f; f = e
+            e = __bit_and(d + t1, 4294967295)
+            d = c; c = b; b = a
+            a = __bit_and(t1 + t2, 4294967295)
+            i = i + 1
+        }
+        h0 = __bit_and(h0 + a, 4294967295)
+        h1 = __bit_and(h1 + b, 4294967295)
+        h2 = __bit_and(h2 + c, 4294967295)
+        h3 = __bit_and(h3 + d, 4294967295)
+        h4 = __bit_and(h4 + e, 4294967295)
+        h5 = __bit_and(h5 + f, 4294967295)
+        h6 = __bit_and(h6 + g, 4294967295)
+        h7 = __bit_and(h7 + h, 4294967295)
+        off = off + 64
+    }
+    u32_be_set(out32, 0, h0);  u32_be_set(out32, 4, h1)
+    u32_be_set(out32, 8, h2);  u32_be_set(out32, 12, h3)
+    u32_be_set(out32, 16, h4); u32_be_set(out32, 20, h5)
+    u32_be_set(out32, 24, h6); u32_be_set(out32, 28, h7)
+}
+
+pub fn macho_write_seg(buf: i64, off: i64, name: str, vmaddr: i64, vmsize: i64, fileoff: i64, filesize: i64, maxp: i64, initp: i64, nsects: i64) {
+    u32_set(buf, off + 0, 25) // LC_SEGMENT_64 (0x19)
+    u32_set(buf, off + 4, 72 + nsects * 80)
+    __mem_copy(buf + off + 8, __str_ptr(name), __str_len(name))
+    i64_set(buf, off + 24, vmaddr)
+    i64_set(buf, off + 32, vmsize)
+    i64_set(buf, off + 40, fileoff)
+    i64_set(buf, off + 48, filesize)
+    u32_set(buf, off + 56, maxp)
+    u32_set(buf, off + 60, initp)
+    u32_set(buf, off + 64, nsects)
+    u32_set(buf, off + 68, 0)
+}
+
+pub fn macho_write_sect(buf: i64, off: i64, sname: str, segname: str, addr: i64, sz: i64, foff: i64, alog2: i64, flags: i64) {
+    __mem_copy(buf + off + 0, __str_ptr(sname), __str_len(sname))
+    __mem_copy(buf + off + 16, __str_ptr(segname), __str_len(segname))
+    i64_set(buf, off + 32, addr)
+    i64_set(buf, off + 40, sz)
+    u32_set(buf, off + 48, foff)
+    u32_set(buf, off + 52, alog2)
+    u32_set(buf, off + 56, 0)
+    u32_set(buf, off + 60, 0)
+    u32_set(buf, off + 64, flags)
+}
+
+pub fn macho_arm64_build(s: i64) -> bool {
+    let base: i64 = 4294967296 // 0x100000000
+    let pg: i64 = 16384        // 0x4000 (Apple Silicon 16 KiB page)
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 4 }
+    let text_foff: i64 = 4096  // 0x1000 inside __TEXT page 0
+    let rdata_foff = align_up(text_foff + clen, 16)
+    mut plen = gget(s, 288)
+    if plen == 0 { plen = 1 }
+
+    let text_seg_sz = align_up(rdata_foff + plen, pg)
+    let data_va = base + text_seg_sz
+    let linkedit_va = data_va + pg
+    let sig_foff = text_seg_sz
+
+    // Code signature sizing (4 KiB code pages for CS_CodeDirectory)
+    let n_code_slots = (sig_foff + 4095) / 4096
+    let cd_hdr: i64 = 88
+    let ident_len: i64 = 5 // "avon\0"
+    let cd_len = cd_hdr + ident_len + n_code_slots * 32
+    let super_len = 20 + cd_len
+    let sig_sz = align_up(super_len, 16)
+    let total_sz = sig_foff + sig_sz
+
+    if total_sz > 4194304 {
+        diag_err(s, "E013", "macOS ARM64 Mach-O output buffer exceeded")
+        return false
+    }
+
+    a64_apply_fixups(s, base + text_foff, base + rdata_foff, data_va)
+    gset(s, 424, total_sz)
+
+    let buf = gget(s, 416)
+    mem_zero(buf, total_sz)
+
+    // Load commands start at offset 32 (after 32-byte mach_header_64)
+    mut lc: i64 = 32
+    // 1. __PAGEZERO (72B)
+    macho_write_seg(buf, lc, "__PAGEZERO", 0, base, 0, 0, 0, 0, 0)
+    lc = lc + 72
+    // 2. __TEXT (72 + 2*80 = 232B)
+    macho_write_seg(buf, lc, "__TEXT", base, text_seg_sz, 0, text_seg_sz, 5, 5, 2)
+    macho_write_sect(buf, lc + 72, "__text", "__TEXT", base + text_foff, clen, text_foff, 2, 2147484672) // 0x80000400
+    macho_write_sect(buf, lc + 152, "__const", "__TEXT", base + rdata_foff, plen, rdata_foff, 4, 0)
+    lc = lc + 232
+    // 3. __DATA (72 + 80 = 152B)
+    macho_write_seg(buf, lc, "__DATA", data_va, pg, 0, 0, 3, 3, 1)
+    macho_write_sect(buf, lc + 72, "__bss", "__DATA", data_va, 64, 0, 3, 1) // S_ZEROFILL = 1
+    lc = lc + 152
+    // 4. __LINKEDIT (72B)
+    macho_write_seg(buf, lc, "__LINKEDIT", linkedit_va, pg, sig_foff, sig_sz, 1, 1, 0)
+    lc = lc + 72
+    // 5. LC_DYLD_INFO_ONLY (0x80000022, 48B, all zeros)
+    u32_set(buf, lc, 2147483682); u32_set(buf, lc + 4, 48)
+    lc = lc + 48
+    // 6. LC_SYMTAB (0x2, 24B)
+    u32_set(buf, lc, 2); u32_set(buf, lc + 4, 24)
+    lc = lc + 24
+    // 7. LC_DYSYMTAB (0xB, 80B)
+    u32_set(buf, lc, 11); u32_set(buf, lc + 4, 80)
+    lc = lc + 80
+    // 8. LC_LOAD_DYLINKER (0xE, 32B): "/usr/lib/dyld"
+    u32_set(buf, lc, 14); u32_set(buf, lc + 4, 32); u32_set(buf, lc + 8, 12)
+    __mem_copy(buf + lc + 12, __str_ptr("/usr/lib/dyld"), 13)
+    lc = lc + 32
+    // 9. LC_BUILD_VERSION (0x32, 24B): PLATFORM_MACOS=1, minos=14.0.0, sdk=14.0.0
+    u32_set(buf, lc, 50); u32_set(buf, lc + 4, 24)
+    u32_set(buf, lc + 8, 1)
+    u32_set(buf, lc + 12, 917504) // 0x000E0000 (14.0.0)
+    u32_set(buf, lc + 16, 917504)
+    u32_set(buf, lc + 20, 0)
+    lc = lc + 24
+    // 10. LC_MAIN (0x80000028, 24B): entryoff = text_foff
+    u32_set(buf, lc, 2147483688); u32_set(buf, lc + 4, 24)
+    i64_set(buf, lc + 8, text_foff)
+    i64_set(buf, lc + 16, 0)
+    lc = lc + 24
+    // 11. LC_LOAD_DYLIB (0xC, 56B): "/usr/lib/libSystem.B.dylib"
+    u32_set(buf, lc, 12); u32_set(buf, lc + 4, 56)
+    u32_set(buf, lc + 8, 24)
+    u32_set(buf, lc + 12, 2)
+    u32_set(buf, lc + 16, 88539136) // 0x05470000 (1351.0.0)
+    u32_set(buf, lc + 20, 65536)    // 0x00010000 (1.0.0)
+    __mem_copy(buf + lc + 24, __str_ptr("/usr/lib/libSystem.B.dylib"), 26)
+    lc = lc + 56
+    // 12. LC_CODE_SIGNATURE (0x1D, 16B)
+    u32_set(buf, lc, 29); u32_set(buf, lc + 4, 16)
+    u32_set(buf, lc + 8, sig_foff)
+    u32_set(buf, lc + 12, sig_sz)
+    lc = lc + 16
+
+    // Mach-O 64-bit Header (32B at offset 0)
+    u32_set(buf, 0, 4277009103) // MH_MAGIC_64 (0xFEEDFACF)
+    u32_set(buf, 4, 16777228)   // CPU_TYPE_ARM64 (0x0100000C)
+    u32_set(buf, 8, 0)          // CPU_SUBTYPE_ARM64_ALL
+    u32_set(buf, 12, 2)         // MH_EXECUTE
+    u32_set(buf, 16, 12)        // ncmds = 12
+    u32_set(buf, 20, lc - 32)   // sizeofcmds
+    u32_set(buf, 24, 2097285)   // MH_NOUNDEFS|MH_DYLDLINK|MH_TWOLEVEL|MH_PIE (0x00200085)
+    u32_set(buf, 28, 0)
+
+    // Copy .text and .rdata
+    if gget(s, 400) > 0 { __mem_copy(buf + text_foff, gget(s, 392), gget(s, 400)) }
+    if gget(s, 288) > 0 { __mem_copy(buf + rdata_foff, gget(s, 280), gget(s, 288)) }
+
+    // Emit Big-Endian Ad-Hoc Linker-Signed LC_CODE_SIGNATURE (CS_SuperBlob + CS_CodeDirectory)
+    // CS_SuperBlob at sig_foff
+    u32_be_set(buf, sig_foff + 0, 4208856256) // 0xFADE0CC0 (CSMAGIC_EMBEDDED_SIGNATURE)
+    u32_be_set(buf, sig_foff + 4, super_len)
+    u32_be_set(buf, sig_foff + 8, 1)          // count = 1
+    u32_be_set(buf, sig_foff + 12, 0)         // type = CSSLOT_CODEDIRECTORY (0)
+    u32_be_set(buf, sig_foff + 16, 20)        // offset = 20
+
+    let cd = sig_foff + 20
+    u32_be_set(buf, cd + 0, 4208856066)       // 0xFADE0C02 (CSMAGIC_CODEDIRECTORY)
+    u32_be_set(buf, cd + 4, cd_len)
+    u32_be_set(buf, cd + 8, 132096)           // version = 0x00020400
+    u32_be_set(buf, cd + 12, 131074)          // flags = CS_ADHOC | CS_LINKER_SIGNED (0x00020002)
+    u32_be_set(buf, cd + 16, cd_hdr + ident_len)
+    u32_be_set(buf, cd + 20, cd_hdr)
+    u32_be_set(buf, cd + 24, 0)               // nSpecialSlots
+    u32_be_set(buf, cd + 28, n_code_slots)
+    u32_be_set(buf, cd + 32, sig_foff)        // codeLimit
+    u8_set(buf, cd + 36, 32)                  // hashSize = 32 (SHA-256)
+    u8_set(buf, cd + 37, 2)                   // hashType = 2 (SHA-256)
+    u8_set(buf, cd + 38, 0)                   // platform
+    u8_set(buf, cd + 39, 12)                  // pageSize = 12 (4096B)
+    u32_be_set(buf, cd + 40, 0)
+    u32_be_set(buf, cd + 44, 0)
+    u32_be_set(buf, cd + 48, 0)
+    u32_be_set(buf, cd + 52, 0)
+    u64_be_set(buf, cd + 56, 0)               // codeLimit64
+    u64_be_set(buf, cd + 64, 0)               // execSegBase
+    u64_be_set(buf, cd + 72, text_seg_sz)     // execSegLimit
+    u64_be_set(buf, cd + 80, 1)               // execSegFlags = CS_EXECSEG_MAIN_BINARY
+
+    __mem_copy(buf + cd + cd_hdr, __str_ptr("avon"), 4)
+    u8_set(buf, cd + cd_hdr + 4, 0)
+
+    let ktab = __mem_alloc(512)
+    let wbuf = __mem_alloc(512)
+    let blk = __mem_alloc(64)
+    sha256_init_k(ktab)
+
+    mut slot: i64 = 0
+    while slot < n_code_slots {
+        let p_off = slot * 4096
+        mut p_len = sig_foff - p_off
+        if p_len > 4096 { p_len = 4096 }
+        macho_sha256(buf + p_off, p_len, buf + cd + cd_hdr + ident_len + slot * 32, ktab, wbuf, blk)
+        slot = slot + 1
+    }
+    return true
+}

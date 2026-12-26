@@ -1,0 +1,17 @@
+// AVON Android ARM64 Shared Library Example (--target android-arm64 -> .so)
+// Exported `pub fn` symbols follow AAPCS64 C ABI and can be loaded via dlopen/dlsym or JNI.
+
+pub fn avon_add(a: i64, b: i64) -> i64 {
+    return a + b
+}
+
+pub fn avon_fib(n: i64) -> i64 {
+    if n <= 1 { return n }
+    return avon_fib(n - 1) + avon_fib(n - 2)
+}
+
+pub fn avon_mul_sum(a: i64, b: i64, c: i64) -> i64 {
+    return a * b + c
+}
+
+fn main() {}

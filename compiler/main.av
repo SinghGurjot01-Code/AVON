@@ -8,8 +8,11 @@ import semantic.semantic
 import ir.ir
 import optimizer.optimizer
 import codegen.codegen
+import codegen.codegen_arm64
 import linker.pe_writer
 import linker.elf_writer
+import linker.elf_arm64_writer
+import linker.macho_writer
 import lsp.lsp
 import doc.doc
 
@@ -37,11 +40,15 @@ pub fn make_default_out(s: i64) {
     let stem = inl - start - 3
     let outp = gget(s, 448)
     __mem_copy(outp, inp + start, stem)
-    if gget(s, 1536) == 1 {
-        gset(s, 456, stem)
-    } else {
+    let tos = gget(s, 1536)
+    if tos == 0 {
         __mem_copy(outp + stem, __str_ptr(".exe"), 4)
         gset(s, 456, stem + 4)
+    } else if tos == 4 {
+        __mem_copy(outp + stem, __str_ptr(".so"), 3)
+        gset(s, 456, stem + 3)
+    } else {
+        gset(s, 456, stem)
     }
 }
 
@@ -189,11 +196,15 @@ pub fn parse_av_toml_inner(s: i64, has_out: bool, set_entry: bool) -> bool {
     if got_name && !has_out && gget(s, 728) == 0 && gget(s, 736) == 0 {
         let outp = gget(s, 448)
         __mem_copy(outp, nbuf, nlen)
-        if gget(s, 1536) == 1 {
-            gset(s, 456, nlen)
-        } else {
+        let tos = gget(s, 1536)
+        if tos == 0 {
             __mem_copy(outp + nlen, __str_ptr(".exe"), 4)
             gset(s, 456, nlen + 4)
+        } else if tos == 4 {
+            __mem_copy(outp + nlen, __str_ptr(".so"), 3)
+            gset(s, 456, nlen + 3)
+        } else {
+            gset(s, 456, nlen)
         }
     }
     return true
@@ -631,21 +642,21 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v0.9.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v0.9.5 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
         if gget(s, 1536) == 1 {
-            put_str(0, "avon 0.9.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 0.9.5 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 0.9.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 0.9.5 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.9.0 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [--release] [<file.av | dir> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av doc   [<file.av | dir>] [-o <out.md>]\n  av new   <project-name>\n  av lsp   (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v0.9.5 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [--release] [<file.av | dir> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av doc   [<file.av | dir>] [-o <out.md>]\n  av new   <project-name>\n  av lsp   (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "lsp") {
@@ -768,7 +779,7 @@ fn main() {
             if str_eq_buf(tmp, alen, "--target") {
                 i = i + 1
                 if i >= argc {
-                    diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64)")
+                    diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64)")
                     __exit(1)
                 }
                 let tlen = __arg_copy(i, tmp, 1020)
@@ -776,8 +787,14 @@ fn main() {
                     gset(s, 1536, 0)
                 } else if str_eq_buf(tmp, tlen, "linux-x64") {
                     gset(s, 1536, 1)
+                } else if str_eq_buf(tmp, tlen, "linux-arm64") {
+                    gset(s, 1536, 2)
+                } else if str_eq_buf(tmp, tlen, "macos-arm64") {
+                    gset(s, 1536, 3)
+                } else if str_eq_buf(tmp, tlen, "android-arm64") {
+                    gset(s, 1536, 4)
                 } else {
-                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64)")
+                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64)")
                     __exit(1)
                 }
                 i = i + 1
@@ -845,11 +862,23 @@ fn main() {
         if !opt_run(s) { __exit(1) }
     }
     if gget(s, 720) != 0 { emit_ir(s) }
-    if !codegen_x64(s) { __exit(1) }
-    if gget(s, 1536) == 1 {
-        if !elf_build(s) { __exit(1) }
+    let tos = gget(s, 1536)
+    if tos >= 2 {
+        if !codegen_arm64(s) { __exit(1) }
+        if tos == 2 {
+            if !elf_arm64_build(s) { __exit(1) }
+        } else if tos == 3 {
+            if !macho_arm64_build(s) { __exit(1) }
+        } else {
+            if !elf_arm64_so_build(s) { __exit(1) }
+        }
     } else {
-        if !pe_build(s) { __exit(1) }
+        if !codegen_x64(s) { __exit(1) }
+        if tos == 1 {
+            if !elf_build(s) { __exit(1) }
+        } else {
+            if !pe_build(s) { __exit(1) }
+        }
     }
 
     if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {

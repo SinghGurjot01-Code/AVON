@@ -17,21 +17,21 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.9.0-0D0E12">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.9.5-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-3%20modular%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-261%2F261%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-264%2F264%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
-  <img alt="Targets" src="https://img.shields.io/badge/targets-Windows%20x64%20%7C%20Linux%20x64-0D0E12">
+  <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so-0D0E12">
 </p>
 
 AVON is an independent, open-source, statically typed, ahead-of-time (AOT) native compiled programming language designed for clean syntax, minimal boilerplate, native performance, and eventual complete self-hosting with **zero LLVM** and **zero permanent dependency on any other programming language**.
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.9.0` — 4-Pass A-IR & x86-64 Optimizer, `av.toml` Path Dependencies & `av.lock`, `av doc`, `av lsp` Completion (VS Code), Pure-AVON Self-Hosting Tooling & Dual Windows/Linux Host Compilers** (`261/261` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.9.5` — Custom Zero-LLVM ARM64 (`aarch64`) Backend: Linux ARM64 ELF64, Apple Silicon macOS Mach-O (Built-in SHA-256 CodeSig) & Android ARM64 `.so` Shared Libraries** (`264/264` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`, live 4-platform hardware CI)
 
-## Quick Start (`v0.9.0` Modular Self-Hosted `av`)
+## Quick Start (`v0.9.5` Modular Self-Hosted `av`)
 
 ```avon
 fn main() {

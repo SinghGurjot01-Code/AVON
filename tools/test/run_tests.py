@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V090 = "avon 0.9." in _ver_out
+    IS_V095 = "avon 0.9.5" in _ver_out
+    IS_V090 = IS_V095 or ("avon 0.9." in _ver_out)
     IS_V080 = IS_V090 or ("avon 0.8." in _ver_out)
     IS_V070 = IS_V080 or ("avon 0.7." in _ver_out)
     IS_V065 = IS_V070 or ("avon 0.6.5" in _ver_out)
@@ -3896,6 +3897,118 @@ fn main() {
                                         test("v090/av_doc_markdown_generation", t_v090_av_doc_markdown_generation)
                                         test("v090/lsp_completion_dot_std_and_keywords", t_v090_lsp_completion_dot_std_and_keywords)
                                         test("v090/pure_avon_selfhost_and_dir_test", t_v090_pure_avon_selfhost_and_dir_test)
+
+                                        if IS_V095:
+                                            def t_v095_linux_arm64_elf64_headers():
+                                                hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+                                                fn_av = os.path.join(ROOT, "examples", "basics", "functions.av")
+                                                out1 = os.path.join(OUT_DIR, "v095_hello_arm64_1")
+                                                out2 = os.path.join(OUT_DIR, "v095_hello_arm64_2")
+                                                out_fn = os.path.join(OUT_DIR, "v095_fn_arm64")
+                                                for src_f, dst_f in [(hello_av, out1), (hello_av, out2), (fn_av, out_fn)]:
+                                                    c = run([AV_EXE, "build", "--target", "linux-arm64", src_f, "-o", dst_f])
+                                                    assert c.returncode == 0, c.stderr
+                                                assert sha256_file(out1) == sha256_file(out2), "non-deterministic linux-arm64 build"
+                                                data = open(out1, "rb").read()
+                                                assert data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1
+                                                e_type, e_machine, _, e_entry, e_phoff = struct.unpack_from("<HHIQQ", data, 16)
+                                                e_phnum = struct.unpack_from("<H", data, 56)[0]
+                                                assert e_type == 2, f"expected ET_EXEC(2), got {e_type}"
+                                                assert e_machine == 183, f"expected EM_AARCH64(183), got {e_machine}"
+                                                assert e_entry == 0x401000, f"bad entry 0x{e_entry:x}"
+                                                assert e_phnum == 3 and e_phoff == 64
+                                                p1_type, p1_flags, p1_off, p1_va = struct.unpack_from("<IIQQ", data, 64)
+                                                p2_type, p2_flags, p2_off, p2_va = struct.unpack_from("<IIQQ", data, 64 + 56)
+                                                p3_type, p3_flags, p3_off, p3_va = struct.unpack_from("<IIQQ", data, 64 + 112)
+                                                assert p1_type == 1 and p1_flags == 5 and p1_va == 0x400000
+                                                assert p2_type == 1 and p2_flags == 4 and p2_va >= 0x402000
+                                                assert p3_type == 1 and p3_flags == 6 and p3_va > p2_va
+                                                return f"linux-arm64 ELF64 EM_AARCH64(183) deterministic ({len(data)}B, functions={os.path.getsize(out_fn)}B) ok"
+
+                                            def t_v095_macos_arm64_macho_and_codesig():
+                                                hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+                                                fn_av = os.path.join(ROOT, "examples", "basics", "functions.av")
+                                                out1 = os.path.join(OUT_DIR, "v095_hello_macos_arm64")
+                                                out_fn = os.path.join(OUT_DIR, "v095_fn_macos_arm64")
+                                                for src_f, dst_f in [(hello_av, out1), (fn_av, out_fn)]:
+                                                    c = run([AV_EXE, "build", "--target", "macos-arm64", src_f, "-o", dst_f])
+                                                    assert c.returncode == 0, c.stderr
+                                                data = open(out1, "rb").read()
+                                                magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, _ = struct.unpack_from("<IIIIIIII", data, 0)
+                                                assert magic == 0xFEEDFACF, f"bad Mach-O magic 0x{magic:x}"
+                                                assert cputype == 0x0100000C, f"expected CPU_TYPE_ARM64, got 0x{cputype:x}"
+                                                assert filetype == 2, f"expected MH_EXECUTE(2), got {filetype}"
+                                                off = 32
+                                                cmds = []
+                                                cs_off = cs_sz = 0
+                                                for _ in range(ncmds):
+                                                    cmd, cmdsize = struct.unpack_from("<II", data, off)
+                                                    cmds.append(cmd)
+                                                    if cmd == 0x1D:  # LC_CODE_SIGNATURE
+                                                        cs_off, cs_sz = struct.unpack_from("<II", data, off + 8)
+                                                    off += cmdsize
+                                                assert 0x19 in cmds and 0x0E in cmds and 0x0C in cmds and 0x80000028 in cmds and 0x1D in cmds, [hex(x) for x in cmds]
+                                                assert cs_off > 0 and cs_off + cs_sz <= len(data)
+                                                # Verify big-endian CS_SuperBlob + CS_CodeDirectory + every 4096B page SHA-256 hash!
+                                                sb_magic, sb_len, sb_cnt = struct.unpack_from(">III", data, cs_off)
+                                                assert sb_magic == 0xFADE0CC0 and sb_cnt == 1
+                                                _, cd_rel = struct.unpack_from(">II", data, cs_off + 12)
+                                                cd_off = cs_off + cd_rel
+                                                cd_magic, cd_len, cd_ver, cd_flags, hash_off, ident_off, n_special, n_code, code_limit = struct.unpack_from(">IIIIIIIII", data, cd_off)
+                                                assert cd_magic == 0xFADE0C02 and code_limit == cs_off and n_code >= 1
+                                                hash_sz, hash_type, _, page_shift = struct.unpack_from(">BBBB", data, cd_off + 36)
+                                                assert hash_sz == 32 and hash_type == 2 and page_shift == 12
+                                                for pg in range(n_code):
+                                                    pg_start = pg * 4096
+                                                    pg_end = min(pg_start + 4096, code_limit)
+                                                    expected_h = hashlib.sha256(data[pg_start:pg_end]).digest()
+                                                    actual_h = data[cd_off + hash_off + pg * 32 : cd_off + hash_off + (pg + 1) * 32]
+                                                    assert actual_h == expected_h, f"SHA-256 mismatch on page {pg}: got {actual_h.hex()} want {expected_h.hex()}"
+                                                return f"macos-arm64 Mach-O + {n_code} SHA-256 ad-hoc CodeDirectory page hashes verified ({len(data)}B) ok"
+
+                                            def t_v095_android_arm64_so_dynsym_exports():
+                                                lib_av = os.path.join(ROOT, "examples", "basics", "android_lib.av")
+                                                out_so = os.path.join(OUT_DIR, "libandroid_lib.so")
+                                                c = run([AV_EXE, "build", "--target", "android-arm64", lib_av, "-o", out_so])
+                                                assert c.returncode == 0, c.stderr
+                                                data = open(out_so, "rb").read()
+                                                assert data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1
+                                                e_type, e_machine, _, e_entry, e_phoff = struct.unpack_from("<HHIQQ", data, 16)
+                                                e_phnum = struct.unpack_from("<H", data, 56)[0]
+                                                assert e_type == 3, f"expected ET_DYN(3), got {e_type}"
+                                                assert e_machine == 183, f"expected EM_AARCH64(183), got {e_machine}"
+                                                dyn_off = dyn_sz = 0
+                                                for idx in range(e_phnum):
+                                                    pt, pf, po, pva, ppa, pfsz, pmsz, pal = struct.unpack_from("<IIQQQQQQ", data, e_phoff + idx * 56)
+                                                    if pt == 2:  # PT_DYNAMIC
+                                                        dyn_off, dyn_sz = po, pfsz
+                                                assert dyn_off > 0 and dyn_sz >= 16
+                                                dt = {}
+                                                for pos in range(dyn_off, dyn_off + dyn_sz, 16):
+                                                    tag, val = struct.unpack_from("<qQ", data, pos)
+                                                    if tag == 0:
+                                                        break
+                                                    dt[tag] = val
+                                                assert 4 in dt and 5 in dt and 6 in dt and 10 in dt and 11 in dt, dt
+                                                sym_va = dt[6]
+                                                str_va = dt[5]
+                                                str_sz = dt[10]
+                                                hash_va = dt[4]
+                                                nbucket, nchain = struct.unpack_from("<II", data, hash_va)
+                                                exported = {}
+                                                for si in range(1, nchain):
+                                                    st_name, st_info, st_other, st_shndx, st_val, st_size = struct.unpack_from("<IBBHQQ", data, sym_va + si * 24)
+                                                    end = data.index(b"\x00", str_va + st_name)
+                                                    sname = data[str_va + st_name : end].decode("ascii")
+                                                    assert st_info == 0x12 and st_val > 0 and (st_val % 4 == 0), (sname, hex(st_info), hex(st_val))
+                                                    exported[sname] = st_val
+                                                for req in ("avon_add", "avon_fib", "avon_mul_sum"):
+                                                    assert req in exported, f"missing export {req} in {list(exported.keys())}"
+                                                return f"android-arm64 ET_DYN .so ({len(data)}B) exports {sorted(exported.keys())} ok"
+
+                                            test("v095/linux_arm64_elf64_headers", t_v095_linux_arm64_elf64_headers)
+                                            test("v095/macos_arm64_macho_and_codesig", t_v095_macos_arm64_macho_and_codesig)
+                                            test("v095/android_arm64_so_dynsym_exports", t_v095_android_arm64_so_dynsym_exports)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

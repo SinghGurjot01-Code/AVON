@@ -1,0 +1,1821 @@
+// AVON Stage 3 Modular Compiler — Custom Native ARM64 (AArch64) Machine-Code Generator
+// Zero LLVM, zero external assembler: emits 32-bit AArch64 instructions directly for:
+//   target_os == 2: linux-arm64   (static zero-libc ELF64)
+//   target_os == 3: macos-arm64   (Apple Silicon Mach-O with ad-hoc SHA-256 LC_CODE_SIGNATURE)
+//   target_os == 4: android-arm64 (PIC ELF64 shared library .so)
+
+import types.types
+import ast.ast
+import semantic.semantic
+import ir.ir
+import codegen.codegen
+
+// ---- Core 32-bit AArch64 instruction word emitter ----
+
+pub fn a64_w(s: i64, w: i64) { ed(s, w) }
+
+pub fn a64_nop(s: i64) { a64_w(s, 3573751839) } // 0xD503201F
+
+pub fn a64_ret(s: i64) { a64_w(s, 3596551104) } // 0xD65F03C0
+
+pub fn a64_blr(s: i64, rn: i64) { a64_w(s, __bit_or(3594452992, __bit_shl(rn, 5))) } // 0xD63F0000
+
+pub fn a64_mov_reg(s: i64, rd: i64, rm: i64) {
+    // orr x<rd>, xzr, x<rm> = 0xAA0003E0 | (rm<<16) | rd
+    a64_w(s, __bit_or(__bit_or(2852127712, __bit_shl(rm, 16)), rd))
+}
+
+pub fn a64_movz(s: i64, rd: i64, imm16: i64, hw: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(3531603968, __bit_shl(hw, 21)), __bit_shl(__bit_and(imm16, 65535), 5)), rd))
+}
+
+pub fn a64_movn(s: i64, rd: i64, imm16: i64, hw: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(2457862144, __bit_shl(hw, 21)), __bit_shl(__bit_and(imm16, 65535), 5)), rd))
+}
+
+pub fn a64_movk(s: i64, rd: i64, imm16: i64, hw: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(4068474880, __bit_shl(hw, 21)), __bit_shl(__bit_and(imm16, 65535), 5)), rd))
+}
+
+pub fn a64_mov_imm(s: i64, rd: i64, val: i64) {
+    if val >= 0 && val <= 65535 {
+        a64_movz(s, rd, val, 0)
+        return
+    }
+    if val < 0 && val >= -65536 {
+        a64_movn(s, rd, __bit_and(__bit_xor(val, -1), 65535), 0)
+        return
+    }
+    let w0 = __bit_and(val, 65535)
+    let w1 = __bit_and(__bit_shr(val, 16), 65535)
+    let w2 = __bit_and(__bit_shr(val, 32), 65535)
+    let w3 = __bit_and(__bit_shr(val, 48), 65535)
+    a64_movz(s, rd, w0, 0)
+    if w1 != 0 { a64_movk(s, rd, w1, 1) }
+    if w2 != 0 { a64_movk(s, rd, w2, 2) }
+    if w3 != 0 { a64_movk(s, rd, w3, 3) }
+}
+
+pub fn a64_add_imm(s: i64, rd: i64, rn: i64, imm12: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(2432696320, __bit_shl(__bit_and(imm12, 4095), 10)), __bit_shl(rn, 5)), rd))
+}
+
+pub fn a64_sub_imm(s: i64, rd: i64, rn: i64, imm12: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(3506438144, __bit_shl(__bit_and(imm12, 4095), 10)), __bit_shl(rn, 5)), rd))
+}
+
+pub fn a64_add_reg(s: i64, rd: i64, rn: i64, rm: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(2332033024, __bit_shl(rm, 16)), __bit_shl(rn, 5)), rd))
+}
+
+pub fn a64_sub_reg(s: i64, rd: i64, rn: i64, rm: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(3405774848, __bit_shl(rm, 16)), __bit_shl(rn, 5)), rd))
+}
+
+pub fn a64_ldr_uoff(s: i64, rt: i64, rn: i64, bytes_off: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(4181721088, __bit_shl(__bit_shr(bytes_off, 3), 10)), __bit_shl(rn, 5)), rt))
+}
+
+pub fn a64_str_uoff(s: i64, rt: i64, rn: i64, bytes_off: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(4177526784, __bit_shl(__bit_shr(bytes_off, 3), 10)), __bit_shl(rn, 5)), rt))
+}
+
+pub fn a64_ldrb_uoff(s: i64, rt: i64, rn: i64, off: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(960495616, __bit_shl(__bit_and(off, 4095), 10)), __bit_shl(rn, 5)), rt))
+}
+
+pub fn a64_strb_uoff(s: i64, rt: i64, rn: i64, off: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(956301312, __bit_shl(__bit_and(off, 4095), 10)), __bit_shl(rn, 5)), rt))
+}
+
+pub fn a64_ldur(s: i64, rt: i64, rn: i64, simm9: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(4164943872, __bit_shl(__bit_and(simm9, 511), 12)), __bit_shl(rn, 5)), rt))
+}
+
+pub fn a64_stur(s: i64, rt: i64, rn: i64, simm9: i64) {
+    a64_w(s, __bit_or(__bit_or(__bit_or(4160749568, __bit_shl(__bit_and(simm9, 511), 12)), __bit_shl(rn, 5)), rt))
+}
+
+pub fn a64_lea_x(s: i64, rd: i64, d: i64) {
+    if d <= 4095 {
+        a64_sub_imm(s, rd, 29, d)
+    } else {
+        a64_mov_imm(s, 15, d)
+        a64_sub_reg(s, rd, 29, 15)
+    }
+}
+
+pub fn a64_load_x(s: i64, rt: i64, d: i64) {
+    if d <= 255 {
+        a64_ldur(s, rt, 29, -d)
+    } else {
+        a64_lea_x(s, 15, d)
+        a64_ldr_uoff(s, rt, 15, 0)
+    }
+}
+
+pub fn a64_store_x(s: i64, rt: i64, d: i64) {
+    if d <= 255 {
+        a64_stur(s, rt, 29, -d)
+    } else {
+        a64_lea_x(s, 15, d)
+        a64_str_uoff(s, rt, 15, 0)
+    }
+}
+
+pub fn a64_sub_sp(s: i64, n: i64) {
+    if n <= 4095 {
+        a64_sub_imm(s, 31, 31, n)
+    } else {
+        a64_mov_imm(s, 15, n)
+        // sub sp, sp, x15, uxtx = 0xCB2F63FF
+        a64_w(s, 3408880639)
+    }
+}
+
+pub fn a64_epilogue(s: i64) {
+    a64_w(s, 2432697279) // mov sp, x29
+    a64_w(s, 2831252477) // ldp x29, x30, [sp], #16
+    a64_ret(s)
+}
+
+pub fn a64_copy_mem(s: i64, dst_off: i64, src_off: i64, nbytes: i64) {
+    if nbytes <= 0 { return }
+    let qcnt = nbytes / 8
+    a64_lea_x(s, 13, src_off)
+    a64_lea_x(s, 14, dst_off)
+    a64_mov_imm(s, 12, qcnt)
+    // loop (4 words):
+    // ldr x15, [x13], #8   = 0xF84085AF (4164978095)
+    // str x15, [x14], #8   = 0xF80085CF (4160783823)
+    // subs x12, x12, #1    = 0xF100058C (4043310476)
+    // b.ne -12             = 0x54FFFFA1 (1426063265)
+    a64_w(s, 4164978095)
+    a64_w(s, 4160783823)
+    a64_w(s, 4043310476)
+    a64_w(s, 1426063265)
+}
+
+pub fn a64_copy_ptr_to_ptr(s: i64, qcnt: i64) {
+    // copies qcnt qwords from [x13] to [x14]
+    a64_mov_imm(s, 12, qcnt)
+    a64_w(s, 4164978095) // ldr x15, [x13], #8
+    a64_w(s, 4160783823) // str x15, [x14], #8
+    a64_w(s, 4043310476) // subs x12, x12, #1
+    a64_w(s, 1426063265) // b.ne -12
+}
+
+// ---- PC-relative ARM64 fixup emitters ----
+// nxt encodes: low byte = mode (1=B26, 2=BL26, 3=B19), high bits (>>8) = reg/cond
+
+pub fn a64_b(s: i64, kind: i64, idx: i64) {
+    let off = gget(s, 400)
+    a64_w(s, 335544320) // 0x14000000
+    add_fix(s, off, 1, kind, idx)
+}
+
+pub fn a64_bl(s: i64, kind: i64, idx: i64) {
+    let off = gget(s, 400)
+    a64_w(s, 2483027968) // 0x94000000
+    add_fix(s, off, 2, kind, idx)
+}
+
+pub fn a64_bcond(s: i64, cond: i64, kind: i64, idx: i64) {
+    let off = gget(s, 400)
+    a64_w(s, __bit_or(1409286144, __bit_and(cond, 15))) // 0x54000000 | cond
+    add_fix(s, off, __bit_or(3, __bit_shl(cond, 8)), kind, idx)
+}
+
+pub fn a64_adrp_add(s: i64, rd: i64, kind: i64, idx: i64) {
+    let off = gget(s, 400)
+    a64_w(s, __bit_or(2415919104, rd)) // adrp x<rd>, 0
+    a64_w(s, __bit_or(__bit_or(2432696320, __bit_shl(rd, 5)), rd)) // add x<rd>, x<rd>, #0
+    add_fix(s, off, __bit_or(4, __bit_shl(rd, 8)), kind, idx)
+}
+
+pub fn a64_ext_x9(s: i64, ty: i64) {
+    if ty == 2 { a64_w(s, 2470452361) }      // sxtb x9, w9 = 0x93401D29
+    else if ty == 3 { a64_w(s, 2470460553) } // sxth x9, w9 = 0x93403D29
+    else if ty == 4 { a64_w(s, 2470476937) } // sxtw x9, w9 = 0x93407D29
+    else if ty == 7 { a64_w(s, 1392516393) } // uxtb w9, w9 = 0x53001D29
+    else if ty == 8 { a64_w(s, 1392524585) } // uxth w9, w9 = 0x53003D29
+    else if ty == 9 { a64_w(s, 705233897) }  // mov w9, w9  = 0x2A0903E9
+    else if ty == 12 {
+        a64_w(s, 4043309343)                 // cmp x9, #0  = 0xF100013F
+        a64_w(s, 2594113513)                 // cset x9, ne = 0x9A9F07E9 (csinc x9, xzr, xzr, eq)
+    }
+}
+
+pub fn a64_scale_x10(s: i64, stride: i64) {
+    if stride == 1 { return }
+    if stride == 8 {
+        // lsl x10, x10, #3 = ubfm x10, x10, #61, #60 = 0xD37DF14A
+        a64_w(s, 3548246346)
+    } else if stride == 16 {
+        // lsl x10, x10, #4 = ubfm x10, x10, #60, #59 = 0xD37CED4A
+        a64_w(s, 3548179786)
+    } else {
+        a64_mov_imm(s, 11, stride)
+        a64_w(s, 2601221258) // mul x10, x10, x11 = 0x9B0B7D4A
+    }
+}
+
+pub fn a64_emit_syscall_write(s: i64) {
+    // x0=fd, x1=buf, x2=len
+    if gget(s, 1536) == 3 {
+        a64_movz(s, 16, 4, 0)
+        a64_w(s, 3556773889) // svc #0x80
+    } else {
+        a64_movz(s, 8, 64, 0)
+        a64_w(s, 3556769793) // svc #0
+    }
+}
+
+pub fn a64_emit_syscall_exit(s: i64) {
+    // x0=code
+    if gget(s, 1536) == 3 {
+        a64_movz(s, 16, 1, 0)
+        a64_w(s, 3556773889) // svc #0x80
+    } else {
+        a64_movz(s, 8, 94, 0)
+        a64_w(s, 3556769793) // svc #0
+    }
+}
+
+pub fn a64_emit_trap_stub(s: i64, msg_fix_kind: i64, msg_len: i64) {
+    a64_movz(s, 0, 2, 0) // stderr fd = 2
+    a64_adrp_add(s, 1, msg_fix_kind, 0)
+    a64_mov_imm(s, 2, msg_len)
+    a64_emit_syscall_write(s)
+    a64_movz(s, 0, 101, 0)
+    a64_emit_syscall_exit(s)
+}
+
+// ---- ARM64 Runtime Helpers ----
+
+pub fn a64_emit_rt_print_u64(s: i64) {
+    // x0 = value (unsigned), prints decimal + '\n' to stdout (fd=1)
+    a64_w(s, 2847898621) // stp x29, x30, [sp, #-16]!
+    a64_w(s, 2432697341) // mov x29, sp
+    a64_sub_imm(s, 31, 31, 48)
+    // x1 = sp + 46 (end of digits), store '\n' at sp + 47
+    a64_add_imm(s, 1, 31, 47)
+    a64_movz(s, 2, 10, 0)
+    a64_strb_uoff(s, 2, 1, 0) // [sp+47] = '\n'
+    a64_sub_imm(s, 1, 1, 1)   // x1 = cursor
+    a64_movz(s, 3, 10, 0)     // divisor = 10
+    // if x0 == 0: write '0', dec x1, jump write
+    a64_w(s, 3036676192) // cbnz x0, +16 (4 words -> loop)
+    a64_movz(s, 4, 48, 0)
+    a64_strb_uoff(s, 4, 1, 0)
+    a64_sub_imm(s, 1, 1, 1)
+    a64_w(s, 335544328)  // b +32 (8 words -> done)
+    // loop (7 words):
+    // udiv x4, x0, x3       = 0x9AC30804
+    // msub x5, x4, x3, x0   = 0x9B038085
+    // add x5, x5, #48
+    // strb w5, [x1]
+    // sub x1, x1, #1
+    // mov x0, x4
+    // cbnz x0, -24 (0xB5FFFF40)
+    a64_w(s, 2596472836)
+    a64_w(s, 2600698053)
+    a64_add_imm(s, 5, 5, 48)
+    a64_strb_uoff(s, 5, 1, 0)
+    a64_sub_imm(s, 1, 1, 1)
+    a64_mov_reg(s, 0, 4)
+    a64_w(s, 3053453120)
+    // done: x1 = x1 + 1; x2 = (sp + 48) - x1; x0 = 1; write
+    a64_add_imm(s, 1, 1, 1)
+    a64_add_imm(s, 2, 31, 48)
+    a64_sub_reg(s, 2, 2, 1)
+    a64_movz(s, 0, 1, 0)
+    a64_emit_syscall_write(s)
+    a64_epilogue(s)
+}
+
+pub fn a64_emit_rt_print_i64(s: i64) {
+    // x0 = value (signed), prints decimal + '\n' to stdout (fd=1)
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 48)
+    a64_add_imm(s, 1, 31, 47)
+    a64_movz(s, 2, 10, 0)
+    a64_strb_uoff(s, 2, 1, 0)
+    a64_sub_imm(s, 1, 1, 1)
+    a64_movz(s, 6, 0, 0)      // x6 = neg flag
+    a64_w(s, 4043309087)      // cmp x0, #0 = 0xF100001F
+    a64_w(s, 1409286250)      // b.ge +12 (3 words) = 0x5400006A
+    a64_movz(s, 6, 1, 0)
+    a64_w(s, 3405775840)      // neg x0, x0 (sub x0, xzr, x0) = 0xCB0003E0
+    a64_movz(s, 3, 10, 0)
+    a64_w(s, 3036676192)      // cbnz x0, +16
+    a64_movz(s, 4, 48, 0)
+    a64_strb_uoff(s, 4, 1, 0)
+    a64_sub_imm(s, 1, 1, 1)
+    a64_w(s, 335544328)       // b +32
+    // loop:
+    a64_w(s, 2596472836)      // udiv x4, x0, x3
+    a64_w(s, 2600698053)      // msub x5, x4, x3, x0
+    a64_add_imm(s, 5, 5, 48)
+    a64_strb_uoff(s, 5, 1, 0)
+    a64_sub_imm(s, 1, 1, 1)
+    a64_mov_reg(s, 0, 4)
+    a64_w(s, 3053453120)      // cbnz x0, -24
+    // if x6 != 0: store '-'
+    a64_w(s, 3019898982)      // cbz x6, +16 (4 words) = 0xB4000086
+    a64_movz(s, 4, 45, 0)
+    a64_strb_uoff(s, 4, 1, 0)
+    a64_sub_imm(s, 1, 1, 1)
+    // write:
+    a64_add_imm(s, 1, 1, 1)
+    a64_add_imm(s, 2, 31, 48)
+    a64_sub_reg(s, 2, 2, 1)
+    a64_movz(s, 0, 1, 0)
+    a64_emit_syscall_write(s)
+    a64_epilogue(s)
+}
+
+pub fn a64_emit_rt_print_bool(s: i64) {
+    // x0 = 0/1
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 16)
+    a64_w(s, 3019899040) // cbz x0, +28 (7 words -> false) = 0xB40000E0
+    // "true\n" (5 bytes): 0x65757274, 0x0A
+    a64_mov_imm(s, 4, 1702195828)
+    a64_str_uoff(s, 4, 31, 0)
+    a64_movz(s, 4, 10, 0)
+    a64_strb_uoff(s, 4, 31, 4)
+    a64_movz(s, 2, 5, 0)
+    a64_w(s, 335544329) // b +36 (9 words -> write)
+    // "false\n" (6 bytes): "fals" = 0x736C6166 (1936482662), "e\n" = 0x0A65 (2661)
+    a64_mov_imm(s, 4, 1936482662)
+    a64_str_uoff(s, 4, 31, 0)
+    a64_movz(s, 4, 101, 0)
+    a64_strb_uoff(s, 4, 31, 4)
+    a64_movz(s, 4, 10, 0)
+    a64_strb_uoff(s, 4, 31, 5)
+    a64_movz(s, 2, 6, 0)
+    // write:
+    a64_movz(s, 0, 1, 0)
+    a64_add_imm(s, 1, 31, 0)
+    a64_emit_syscall_write(s)
+    a64_epilogue(s)
+}
+
+pub fn a64_emit_rt_print_char(s: i64) {
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 16)
+    a64_strb_uoff(s, 0, 31, 0)
+    a64_movz(s, 4, 10, 0)
+    a64_strb_uoff(s, 4, 31, 1)
+    a64_movz(s, 0, 1, 0)
+    a64_add_imm(s, 1, 31, 0)
+    a64_movz(s, 2, 2, 0)
+    a64_emit_syscall_write(s)
+    a64_epilogue(s)
+}
+
+pub fn a64_emit_rt_print_f64(s: i64) {
+    // x0 = f64 bits. Formats with up to 6 fractional digits (stripping trailing zeros, keeping at least 1 digit after '.') + '\n'
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 96)
+    // x7 = out cursor = sp
+    a64_add_imm(s, 7, 31, 0)
+    // Check sign bit (bit 63 of x0)
+    a64_w(s, 4043309087) // cmp x0, #0
+    a64_w(s, 1409286250) // b.ge +16 (4 words: skip neg) -- wait: 3 words below -> +16 is 4 words!
+    // Actually emit 3 words: movz x4, #45; strb w4, [x7]; add x7, x7, #1; clear sign bit
+    // Wait: let's compute exact branch offset: 5 words -> +24 (6 words)!
+    // Let's rewind and use exact offsets by patching with a local offset!
+    gset(s, 400, gget(s, 400) - 4)
+    let j_pos = gget(s, 400)
+    a64_w(s, 1409286154) // b.ge placeholder
+    a64_movz(s, 4, 45, 0) // '-'
+    a64_strb_uoff(s, 4, 7, 0)
+    a64_add_imm(s, 7, 7, 1)
+    // Clear bit 63: and x0, x0, #0x7FFFFFFFFFFFFFFF
+    a64_mov_imm(s, 4, 9223372036854775807)
+    a64_w(s, 2315517952) // and x0, x0, x4 = 0x8A040000
+    let pos_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_pos, __bit_or(1409286154, __bit_shl(__bit_and(__bit_shr(pos_tgt - j_pos, 2), 524287), 5)))
+
+    // d0 = fmov(x0); x9 = fcvtzs(d0) (integer part); d1 = scvtf(x9); d2 = d0 - d1
+    a64_w(s, 2657550336) // fmov d0, x0 = 0x9E670000
+    a64_w(s, 2658664457) // fcvtzs x9, d0 = 0x9E780009
+    a64_w(s, 2657222945) // scvtf d1, x9 = 0x9E620121
+    a64_w(s, 509622274)  // fsub d2, d0, d1 = 0x1E613802
+    // d3 = 1000000.0 (0x412E848000000000), d4 = 0.5 (0x3FE0000000000000)
+    a64_mov_imm(s, 4, 4696837146684686336)
+    a64_w(s, 2657550467) // fmov d3, x4 = 0x9E670083
+    a64_w(s, 509806658)  // fmul d2, d2, d3 = 0x1E630842
+    a64_mov_imm(s, 4, 4602678819172646912)
+    a64_w(s, 2657550468) // fmov d4, x4 = 0x9E670084
+    a64_w(s, 509880386)  // fadd d2, d2, d4 = 0x1E642842
+    a64_w(s, 2658664522) // fcvtzs x10, d2 = 0x9E78004A (frac in 0..1000000)
+    // If x10 >= 1000000: x9 += 1; x10 -= 1000000
+    a64_mov_imm(s, 4, 1000000)
+    a64_w(s, 3942908255) // cmp x10, x4 = 0xEB04015F
+    let j_no_carry = gget(s, 400)
+    a64_w(s, 1409286155) // b.lt placeholder
+    a64_add_imm(s, 9, 9, 1)
+    a64_sub_reg(s, 10, 10, 4)
+    let no_carry_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_no_carry, __bit_or(1409286155, __bit_shl(__bit_and(__bit_shr(no_carry_tgt - j_no_carry, 2), 524287), 5)))
+
+    // Format integer part x9 into [sp+64..sp+95] backwards then copy to [x7]
+    a64_add_imm(s, 11, 31, 95)
+    a64_movz(s, 3, 10, 0)
+    let j_nz = gget(s, 400)
+    a64_w(s, 3036676105) // cbnz x9, placeholder
+    a64_movz(s, 4, 48, 0)
+    a64_strb_uoff(s, 4, 11, 0)
+    a64_sub_imm(s, 11, 11, 1)
+    let j_int_done = gget(s, 400)
+    a64_w(s, 335544320) // b placeholder
+    let lp_int = gget(s, 400)
+    u32_set(gget(s, 392), j_nz, __bit_or(3036676105, __bit_shl(__bit_and(__bit_shr(lp_int - j_nz, 2), 524287), 5)))
+    a64_w(s, 2596473124) // udiv x4, x9, x3 = 0x9AC30924
+    a64_w(s, 2600707173) // msub x5, x4, x3, x9 = 0x9B03A485
+    a64_add_imm(s, 5, 5, 48)
+    a64_strb_uoff(s, 5, 11, 0)
+    a64_sub_imm(s, 11, 11, 1)
+    a64_mov_reg(s, 9, 4)
+    let back_int = gget(s, 400)
+    a64_w(s, __bit_or(3036676105, __bit_shl(__bit_and(__bit_shr(lp_int - back_int, 2), 524287), 5)))
+    let int_done = gget(s, 400)
+    u32_set(gget(s, 392), j_int_done, __bit_or(335544320, __bit_and(__bit_shr(int_done - j_int_done, 2), 67108863)))
+
+    // Copy [x11+1 .. sp+95] to [x7]
+    a64_add_imm(s, 11, 11, 1)
+    a64_add_imm(s, 12, 31, 96)
+    let cp_lp = gget(s, 400)
+    a64_w(s, 3943432543) // cmp x11, x12 = 0xEB0C017F
+    let j_cp_end = gget(s, 400)
+    a64_w(s, 1409286154) // b.ge placeholder
+    a64_ldrb_uoff(s, 4, 11, 0)
+    a64_strb_uoff(s, 4, 7, 0)
+    a64_add_imm(s, 11, 11, 1)
+    a64_add_imm(s, 7, 7, 1)
+    let cp_back = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(cp_lp - cp_back, 2), 67108863)))
+    let cp_end = gget(s, 400)
+    u32_set(gget(s, 392), j_cp_end, __bit_or(1409286154, __bit_shl(__bit_and(__bit_shr(cp_end - j_cp_end, 2), 524287), 5)))
+
+    // Write '.'
+    a64_movz(s, 4, 46, 0)
+    a64_strb_uoff(s, 4, 7, 0)
+    a64_add_imm(s, 7, 7, 1)
+
+    // Write 6 fractional digits of x10 at x7..x7+5
+    a64_add_imm(s, 11, 7, 5)
+    a64_movz(s, 12, 6, 0)
+    let f_lp = gget(s, 400)
+    a64_w(s, 2596473156) // udiv x4, x10, x3 = 0x9AC30944
+    a64_w(s, 2600708197) // msub x5, x4, x3, x10 = 0x9B03A885
+    a64_add_imm(s, 5, 5, 48)
+    a64_strb_uoff(s, 5, 11, 0)
+    a64_sub_imm(s, 11, 11, 1)
+    a64_mov_reg(s, 10, 4)
+    a64_w(s, 4043310476) // subs x12, x12, #1
+    let f_back = gget(s, 400)
+    a64_w(s, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(f_lp - f_back, 2), 524287), 5)))
+
+    // Trim trailing '0's down to at least 1 digit (end at x11 = x7 + 5, min = x7)
+    a64_add_imm(s, 11, 7, 5)
+    let tr_lp = gget(s, 400)
+    a64_w(s, 3943104863) // cmp x11, x7 = 0xEB07017F
+    let j_tr_end = gget(s, 400)
+    a64_w(s, 1409286157) // b.le placeholder
+    a64_ldrb_uoff(s, 4, 11, 0)
+    a64_w(s, 4043358303) // cmp x4, #48 = 0xF100C09F
+    let j_tr_ne = gget(s, 400)
+    a64_w(s, 1409286145) // b.ne placeholder
+    a64_sub_imm(s, 11, 11, 1)
+    let tr_back = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(tr_lp - tr_back, 2), 67108863)))
+    let tr_end = gget(s, 400)
+    u32_set(gget(s, 392), j_tr_end, __bit_or(1409286157, __bit_shl(__bit_and(__bit_shr(tr_end - j_tr_end, 2), 524287), 5)))
+    u32_set(gget(s, 392), j_tr_ne, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(tr_end - j_tr_ne, 2), 524287), 5)))
+
+    // Append '\n' at x11 + 1, write [sp .. x11+2)
+    a64_add_imm(s, 11, 11, 1)
+    a64_movz(s, 4, 10, 0)
+    a64_strb_uoff(s, 4, 11, 0)
+    a64_add_imm(s, 11, 11, 1)
+    a64_add_imm(s, 1, 31, 0)
+    a64_sub_reg(s, 2, 11, 1)
+    a64_movz(s, 0, 1, 0)
+    a64_emit_syscall_write(s)
+    a64_epilogue(s)
+}
+
+pub fn a64_emit_rt_alloc(s: i64) {
+    // x0 = requested size -> returns x0 = aligned ptr + 16 (or 0 on failure)
+    // mmap(0, align4k(size + 16), PROT_RW=3, flags, -1, 0)
+    a64_add_imm(s, 1, 0, 16)
+    a64_add_imm(s, 1, 1, 4095)
+    a64_mov_imm(s, 2, -4096)
+    a64_w(s, 2315386913) // and x1, x1, x2 = 0x8A020021
+    a64_mov_reg(s, 9, 1) // save alloc_size in x9
+    a64_movz(s, 0, 0, 0)
+    a64_movz(s, 2, 3, 0)
+    if gget(s, 1536) == 3 {
+        a64_movz(s, 3, 4098, 0) // MAP_PRIVATE|MAP_ANON (macOS 0x1002)
+        a64_movn(s, 4, 0, 0)    // -1
+        a64_movz(s, 5, 0, 0)
+        a64_movz(s, 16, 197, 0) // SYS_mmap
+        a64_w(s, 3556773889)    // svc #0x80
+        // b.cs +16 (4 words -> err)
+        a64_w(s, 1409286274)
+        a64_str_uoff(s, 9, 0, 0)
+        a64_add_imm(s, 0, 0, 16)
+        a64_ret(s)
+        a64_movz(s, 0, 0, 0)
+        a64_ret(s)
+    } else {
+        a64_movz(s, 3, 34, 0)   // MAP_PRIVATE|MAP_ANON (Linux 0x22)
+        a64_movn(s, 4, 0, 0)    // -1
+        a64_movz(s, 5, 0, 0)
+        a64_movz(s, 8, 222, 0)  // SYS_mmap
+        a64_w(s, 3556769793)    // svc #0
+        a64_mov_imm(s, 2, -4095)
+        a64_w(s, 3942776863)    // cmp x0, x2 = 0xEB02001F
+        a64_w(s, 1409286274)    // b.hs +16 (err)
+        a64_str_uoff(s, 9, 0, 0)
+        a64_add_imm(s, 0, 0, 16)
+        a64_ret(s)
+        a64_movz(s, 0, 0, 0)
+        a64_ret(s)
+    }
+}
+
+pub fn a64_emit_rt_free(s: i64) {
+    // x0 = ptr (if 0, return)
+    a64_w(s, 3019898976) // cbz x0, +12? Let's patch cleanly!
+    gset(s, 400, gget(s, 400) - 4)
+    let j_nil = gget(s, 400)
+    a64_w(s, 3019898880) // cbz x0, placeholder
+    a64_sub_imm(s, 0, 0, 16)
+    a64_ldr_uoff(s, 1, 0, 0)
+    if gget(s, 1536) == 3 {
+        a64_movz(s, 16, 73, 0) // SYS_munmap
+        a64_w(s, 3556773889)
+    } else {
+        a64_movz(s, 8, 215, 0) // SYS_munmap
+        a64_w(s, 3556769793)
+    }
+    let nil_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_nil, __bit_or(3019898880, __bit_shl(__bit_and(__bit_shr(nil_tgt - j_nil, 2), 524287), 5)))
+    a64_ret(s)
+}
+
+pub fn a64_emit_rt_str_eq(s: i64) {
+    // x0 = &s1 ({ptr, len}), x1 = &s2 ({ptr, len}) -> x0 = 0/1
+    a64_ldr_uoff(s, 2, 0, 8) // len1
+    a64_ldr_uoff(s, 3, 1, 8) // len2
+    a64_w(s, 3942842463)     // cmp x2, x3 = 0xEB03005F
+    let j_ne = gget(s, 400)
+    a64_w(s, 1409286145)     // b.ne -> false
+    a64_ldr_uoff(s, 4, 0, 0) // ptr1
+    a64_ldr_uoff(s, 5, 1, 0) // ptr2
+    a64_movz(s, 6, 0, 0)     // i = 0
+    let lp = gget(s, 400)
+    a64_w(s, 3942777055)     // cmp x6, x2 = 0xEB0200DF
+    let j_eq = gget(s, 400)
+    a64_w(s, 1409286144)     // b.eq -> true
+    a64_w(s, 946235463)      // ldrb w7, [x4, x6] = 0x38666887
+    a64_w(s, 946235496)      // ldrb w8, [x5, x6] = 0x386668A8
+    a64_w(s, 3943170271)     // cmp x7, x8 = 0xEB0800FF
+    let j_ne2 = gget(s, 400)
+    a64_w(s, 1409286145)     // b.ne -> false
+    a64_add_imm(s, 6, 6, 1)
+    let back = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp - back, 2), 67108863)))
+    let t_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_eq, __bit_or(1409286144, __bit_shl(__bit_and(__bit_shr(t_tgt - j_eq, 2), 524287), 5)))
+    a64_movz(s, 0, 1, 0)
+    a64_ret(s)
+    let f_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_ne, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(f_tgt - j_ne, 2), 524287), 5)))
+    u32_set(gget(s, 392), j_ne2, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(f_tgt - j_ne2, 2), 524287), 5)))
+    a64_movz(s, 0, 0, 0)
+    a64_ret(s)
+}
+
+pub fn a64_emit_rt_str_starts(s: i64) {
+    a64_ldr_uoff(s, 2, 0, 8) // len1
+    a64_ldr_uoff(s, 3, 1, 8) // len2 (prefix)
+    a64_w(s, 3942776959)     // cmp x3, x2 = 0xEB02007F
+    let j_hi = gget(s, 400)
+    a64_w(s, 1409286152)     // b.hi -> false
+    a64_ldr_uoff(s, 4, 0, 0)
+    a64_ldr_uoff(s, 5, 1, 0)
+    a64_movz(s, 6, 0, 0)
+    let lp = gget(s, 400)
+    a64_w(s, 3942842591)     // cmp x6, x3 = 0xEB0300DF
+    let j_eq = gget(s, 400)
+    a64_w(s, 1409286144)
+    a64_w(s, 946235463)
+    a64_w(s, 946235496)
+    a64_w(s, 3943170271)
+    let j_ne = gget(s, 400)
+    a64_w(s, 1409286145)
+    a64_add_imm(s, 6, 6, 1)
+    let back = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp - back, 2), 67108863)))
+    let t_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_eq, __bit_or(1409286144, __bit_shl(__bit_and(__bit_shr(t_tgt - j_eq, 2), 524287), 5)))
+    a64_movz(s, 0, 1, 0)
+    a64_ret(s)
+    let f_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_hi, __bit_or(1409286152, __bit_shl(__bit_and(__bit_shr(f_tgt - j_hi, 2), 524287), 5)))
+    u32_set(gget(s, 392), j_ne, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(f_tgt - j_ne, 2), 524287), 5)))
+    a64_movz(s, 0, 0, 0)
+    a64_ret(s)
+}
+
+pub fn a64_emit_rt_str_ends(s: i64) {
+    a64_ldr_uoff(s, 2, 0, 8) // len1
+    a64_ldr_uoff(s, 3, 1, 8) // len2 (suffix)
+    a64_w(s, 3942776959)     // cmp x3, x2
+    let j_hi = gget(s, 400)
+    a64_w(s, 1409286152)     // b.hi -> false
+    a64_sub_reg(s, 2, 2, 3)  // off = len1 - len2
+    a64_ldr_uoff(s, 4, 0, 0)
+    a64_add_reg(s, 4, 4, 2)  // ptr1 + off
+    a64_ldr_uoff(s, 5, 1, 0)
+    a64_movz(s, 6, 0, 0)
+    let lp = gget(s, 400)
+    a64_w(s, 3942842591)     // cmp x6, x3
+    let j_eq = gget(s, 400)
+    a64_w(s, 1409286144)
+    a64_w(s, 946235463)
+    a64_w(s, 946235496)
+    a64_w(s, 3943170271)
+    let j_ne = gget(s, 400)
+    a64_w(s, 1409286145)
+    a64_add_imm(s, 6, 6, 1)
+    let back = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp - back, 2), 67108863)))
+    let t_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_eq, __bit_or(1409286144, __bit_shl(__bit_and(__bit_shr(t_tgt - j_eq, 2), 524287), 5)))
+    a64_movz(s, 0, 1, 0)
+    a64_ret(s)
+    let f_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_hi, __bit_or(1409286152, __bit_shl(__bit_and(__bit_shr(f_tgt - j_hi, 2), 524287), 5)))
+    u32_set(gget(s, 392), j_ne, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(f_tgt - j_ne, 2), 524287), 5)))
+    a64_movz(s, 0, 0, 0)
+    a64_ret(s)
+}
+
+pub fn a64_emit_rt_str_contains(s: i64) {
+    a64_ldr_uoff(s, 2, 0, 8) // len1
+    a64_ldr_uoff(s, 3, 1, 8) // len2 (needle)
+    let j_z = gget(s, 400)
+    a64_w(s, 3019898883)     // cbz x3, -> true
+    a64_w(s, 3942776959)     // cmp x3, x2
+    let j_hi = gget(s, 400)
+    a64_w(s, 1409286152)     // b.hi -> false
+    a64_sub_reg(s, 9, 2, 3)  // limit = len1 - len2
+    a64_ldr_uoff(s, 4, 0, 0) // hay
+    a64_ldr_uoff(s, 5, 1, 0) // needle
+    a64_movz(s, 10, 0, 0)    // pos = 0
+    let olp = gget(s, 400)
+    a64_w(s, 3943235935)     // cmp x10, x9 = 0xEB09015F
+    let j_out = gget(s, 400)
+    a64_w(s, 1409286152)     // b.hi -> false
+    a64_add_reg(s, 11, 4, 10)
+    a64_movz(s, 6, 0, 0)
+    let ilp = gget(s, 400)
+    a64_w(s, 3942842591)     // cmp x6, x3
+    let j_hit = gget(s, 400)
+    a64_w(s, 1409286144)     // b.eq -> true
+    a64_w(s, 946235687)      // ldrb w7, [x11, x6] = 0x38666967
+    a64_w(s, 946235496)      // ldrb w8, [x5, x6]
+    a64_w(s, 3943170271)
+    let j_miss = gget(s, 400)
+    a64_w(s, 1409286145)
+    a64_add_imm(s, 6, 6, 1)
+    let iback = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(ilp - iback, 2), 67108863)))
+    let miss_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_miss, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(miss_tgt - j_miss, 2), 524287), 5)))
+    a64_add_imm(s, 10, 10, 1)
+    let oback = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(olp - oback, 2), 67108863)))
+    let t_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_z, __bit_or(3019898883, __bit_shl(__bit_and(__bit_shr(t_tgt - j_z, 2), 524287), 5)))
+    u32_set(gget(s, 392), j_hit, __bit_or(1409286144, __bit_shl(__bit_and(__bit_shr(t_tgt - j_hit, 2), 524287), 5)))
+    a64_movz(s, 0, 1, 0)
+    a64_ret(s)
+    let f_tgt = gget(s, 400)
+    u32_set(gget(s, 392), j_hi, __bit_or(1409286152, __bit_shl(__bit_and(__bit_shr(f_tgt - j_hi, 2), 524287), 5)))
+    u32_set(gget(s, 392), j_out, __bit_or(1409286152, __bit_shl(__bit_and(__bit_shr(f_tgt - j_out, 2), 524287), 5)))
+    a64_movz(s, 0, 0, 0)
+    a64_ret(s)
+}
+
+pub fn a64_emit_rt_str_concat(s: i64) {
+    // x0 = &s1, x1 = &s2 -> returns (x0=new_ptr, x1=total_len)
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 48)
+    a64_ldr_uoff(s, 10, 0, 0) // p1
+    a64_ldr_uoff(s, 11, 0, 8) // l1
+    a64_ldr_uoff(s, 12, 1, 0) // p2
+    a64_ldr_uoff(s, 13, 1, 8) // l2
+    a64_str_uoff(s, 10, 31, 0)
+    a64_str_uoff(s, 11, 31, 8)
+    a64_str_uoff(s, 12, 31, 16)
+    a64_str_uoff(s, 13, 31, 24)
+    a64_add_reg(s, 0, 11, 13) // total
+    a64_str_uoff(s, 0, 31, 32)
+    a64_bl(s, 37, 0)          // call rt_alloc
+    a64_mov_reg(s, 14, 0)     // dst base
+    a64_mov_reg(s, 15, 0)     // dst cur
+    a64_ldr_uoff(s, 10, 31, 0)
+    a64_ldr_uoff(s, 11, 31, 8)
+    let lp1 = gget(s, 400)
+    let j1 = gget(s, 400)
+    a64_w(s, 3019898891)      // cbz x11, -> done1
+    a64_ldrb_uoff(s, 4, 10, 0)
+    a64_strb_uoff(s, 4, 15, 0)
+    a64_add_imm(s, 10, 10, 1)
+    a64_add_imm(s, 15, 15, 1)
+    a64_sub_imm(s, 11, 11, 1)
+    let b1 = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp1 - b1, 2), 67108863)))
+    let d1 = gget(s, 400)
+    u32_set(gget(s, 392), j1, __bit_or(3019898891, __bit_shl(__bit_and(__bit_shr(d1 - j1, 2), 524287), 5)))
+    a64_ldr_uoff(s, 12, 31, 16)
+    a64_ldr_uoff(s, 13, 31, 24)
+    let lp2 = gget(s, 400)
+    let j2 = gget(s, 400)
+    a64_w(s, 3019898893)      // cbz x13, -> done2
+    a64_ldrb_uoff(s, 4, 12, 0)
+    a64_strb_uoff(s, 4, 15, 0)
+    a64_add_imm(s, 12, 12, 1)
+    a64_add_imm(s, 15, 15, 1)
+    a64_sub_imm(s, 13, 13, 1)
+    let b2 = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp2 - b2, 2), 67108863)))
+    let d2 = gget(s, 400)
+    u32_set(gget(s, 392), j2, __bit_or(3019898893, __bit_shl(__bit_and(__bit_shr(d2 - j2, 2), 524287), 5)))
+    a64_mov_reg(s, 0, 14)
+    a64_ldr_uoff(s, 1, 31, 32)
+    a64_epilogue(s)
+}
+
+pub fn a64_emit_rt_vec_grow(s: i64) {
+    // x0 = &vec ({ptr, len, cap}), x1 = elem_size
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 48)
+    a64_ldr_uoff(s, 2, 0, 8)  // len
+    a64_ldr_uoff(s, 3, 0, 16) // cap
+    a64_w(s, 3942842463)      // cmp x2, x3
+    let j_ok = gget(s, 400)
+    a64_w(s, 1409286147)      // b.lo -> ret
+    a64_str_uoff(s, 0, 31, 0) // &vec
+    a64_str_uoff(s, 1, 31, 8) // elem_size
+    let j_nz = gget(s, 400)
+    a64_w(s, 3036676099)      // cbnz x3, -> dbl
+    a64_movz(s, 3, 4, 0)
+    let j_set = gget(s, 400)
+    a64_w(s, 335544320)
+    let dbl_t = gget(s, 400)
+    u32_set(gget(s, 392), j_nz, __bit_or(3036676099, __bit_shl(__bit_and(__bit_shr(dbl_t - j_nz, 2), 524287), 5)))
+    a64_add_reg(s, 3, 3, 3)   // new_cap = cap * 2
+    let set_t = gget(s, 400)
+    u32_set(gget(s, 392), j_set, __bit_or(335544320, __bit_and(__bit_shr(set_t - j_set, 2), 67108863)))
+    a64_str_uoff(s, 3, 31, 16)
+    a64_w(s, 2600565856)      // mul x0, x3, x1 = 0x9B017C60
+    a64_bl(s, 37, 0)          // rt_alloc
+    let j_oom = gget(s, 400)
+    a64_w(s, 3019898880)      // cbz x0, -> oom
+    a64_str_uoff(s, 0, 31, 24) // new_ptr
+    a64_ldr_uoff(s, 9, 31, 0)  // &vec
+    a64_ldr_uoff(s, 10, 9, 0)  // old_ptr
+    let j_noold = gget(s, 400)
+    a64_w(s, 3019898890)       // cbz x10, -> store
+    a64_ldr_uoff(s, 11, 9, 8)  // len
+    a64_ldr_uoff(s, 12, 31, 8) // elem_size
+    a64_w(s, 2601286891)       // mul x11, x11, x12 = 0x9B0C7D6B
+    a64_mov_reg(s, 14, 0)      // dst
+    a64_mov_reg(s, 13, 10)     // src
+    let clp = gget(s, 400)
+    let j_cd = gget(s, 400)
+    a64_w(s, 3019898891)       // cbz x11, -> freeold
+    a64_ldrb_uoff(s, 4, 13, 0)
+    a64_strb_uoff(s, 4, 14, 0)
+    a64_add_imm(s, 13, 13, 1)
+    a64_add_imm(s, 14, 14, 1)
+    a64_sub_imm(s, 11, 11, 1)
+    let cback = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(clp - cback, 2), 67108863)))
+    let fold = gget(s, 400)
+    u32_set(gget(s, 392), j_cd, __bit_or(3019898891, __bit_shl(__bit_and(__bit_shr(fold - j_cd, 2), 524287), 5)))
+    a64_mov_reg(s, 0, 10)
+    a64_bl(s, 38, 0)           // rt_free(old_ptr)
+    let st_t = gget(s, 400)
+    u32_set(gget(s, 392), j_noold, __bit_or(3019898890, __bit_shl(__bit_and(__bit_shr(st_t - j_noold, 2), 524287), 5)))
+    a64_ldr_uoff(s, 9, 31, 0)
+    a64_ldr_uoff(s, 10, 31, 24)
+    a64_ldr_uoff(s, 11, 31, 16)
+    a64_str_uoff(s, 10, 9, 0)
+    a64_str_uoff(s, 11, 9, 16)
+    let ok_t = gget(s, 400)
+    u32_set(gget(s, 392), j_ok, __bit_or(1409286147, __bit_shl(__bit_and(__bit_shr(ok_t - j_ok, 2), 524287), 5)))
+    a64_epilogue(s)
+    let oom_t = gget(s, 400)
+    u32_set(gget(s, 392), j_oom, __bit_or(3019898880, __bit_shl(__bit_and(__bit_shr(oom_t - j_oom, 2), 524287), 5)))
+    a64_b(s, 49, 0)
+}
+
+pub fn a64_emit_rt_panic(s: i64) {
+    // x0 = &msg ({ptr, len})
+    a64_w(s, 2847898621)
+    a64_w(s, 2432697341)
+    a64_sub_imm(s, 31, 31, 32)
+    a64_ldr_uoff(s, 10, 0, 0)
+    a64_ldr_uoff(s, 11, 0, 8)
+    a64_str_uoff(s, 10, 31, 0)
+    a64_str_uoff(s, 11, 31, 8)
+    a64_movz(s, 0, 2, 0)
+    a64_adrp_add(s, 1, 42, 0)
+    a64_movz(s, 2, 15, 0)
+    a64_emit_syscall_write(s)
+    a64_movz(s, 0, 2, 0)
+    a64_ldr_uoff(s, 1, 31, 0)
+    a64_ldr_uoff(s, 2, 31, 8)
+    a64_emit_syscall_write(s)
+    a64_movz(s, 4, 10, 0)
+    a64_strb_uoff(s, 4, 31, 16)
+    a64_movz(s, 0, 2, 0)
+    a64_add_imm(s, 1, 31, 16)
+    a64_movz(s, 2, 1, 0)
+    a64_emit_syscall_write(s)
+    a64_movz(s, 0, 101, 0)
+    a64_emit_syscall_exit(s)
+}
+
+pub fn a64_emit_intr_stubs(s: i64) {
+    let need = gget(s, 672)
+    let offs = gget(s, 680)
+    mut id: i64 = 1
+    while id <= 53 {
+        if i64_get(need, __bit_shl(id, 3)) != 0 {
+            let b = gget(s, 400)
+            if id == 1 { a64_b(s, 37, 0) }
+            else if id == 2 { a64_w(s, 945973248); a64_ret(s) }       // ldrb w0, [x0, x1] = 0x38616800
+            else if id == 3 { a64_w(s, 941778946); a64_ret(s) }       // strb w2, [x0, x1] = 0x38216802
+            else if id == 4 { a64_w(s, 4167133184); a64_ret(s) }      // ldr x0, [x0, x1]  = 0xF8616800
+            else if id == 5 { a64_w(s, 4162938882); a64_ret(s) }      // str x2, [x0, x1]  = 0xF8216802
+            else if id == 6 {
+                // __mem_copy(x0=dst, x1=src, x2=n)
+                let lp = gget(s, 400)
+                let jz = gget(s, 400)
+                a64_w(s, 3019898882) // cbz x2, done
+                a64_ldrb_uoff(s, 4, 1, 0)
+                a64_strb_uoff(s, 4, 0, 0)
+                a64_add_imm(s, 0, 0, 1)
+                a64_add_imm(s, 1, 1, 1)
+                a64_sub_imm(s, 2, 2, 1)
+                let bk = gget(s, 400)
+                a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp - bk, 2), 67108863)))
+                let dn = gget(s, 400)
+                u32_set(gget(s, 392), jz, __bit_or(3019898882, __bit_shl(__bit_and(__bit_shr(dn - jz, 2), 524287), 5)))
+                a64_ret(s)
+            } else if id == 7 { a64_ldr_uoff(s, 0, 0, 0); a64_ret(s) }
+            else if id == 8 { a64_ldr_uoff(s, 0, 0, 8); a64_ret(s) }
+            else if id == 9 { a64_w(s, 2315321344); a64_ret(s) }      // and x0, x0, x1
+            else if id == 10 { a64_w(s, 2852192256); a64_ret(s) }     // orr x0, x0, x1
+            else if id == 11 { a64_w(s, 3389063168); a64_ret(s) }     // eor x0, x0, x1
+            else if id == 12 { a64_w(s, 2596347904); a64_ret(s) }     // lsl x0, x0, x1
+            else if id == 13 { a64_w(s, 2596348928); a64_ret(s) }     // lsr x0, x0, x1
+            else if id == 20 {
+                // __print_buf(x0=is_err, x1=buf, x2=len)
+                a64_add_imm(s, 0, 0, 1) // 0->1 (stdout), 1->2 (stderr)
+                a64_emit_syscall_write(s)
+                a64_ret(s)
+            } else if id == 22 { a64_emit_syscall_exit(s) }
+            else if id == 28 { a64_ret(s) } // __str_from_parts(x0=ptr, x1=len) -> (x0, x1)
+            else if id == 34 { a64_b(s, 38, 0) }
+            else { a64_movn(s, 0, 0, 0); a64_ret(s) }
+            i64_set(offs, __bit_shl(id, 3), b)
+        }
+        id = id + 1
+    }
+}
+
+// ---- Main ARM64 Code Generation Driver ----
+
+pub fn codegen_arm64(s: i64) -> bool {
+    gset(s, 400, 0)
+    gset(s, 384, 0)
+    gset(s, 536, 0)
+    gset(s, 544, 0)
+    gset(s, 552, 0)
+    gset(s, 560, 0)
+    gset(s, 568, 0)
+    gset(s, 576, 0)
+    gset(s, 584, 0)
+    gset(s, 592, 0)
+    gset(s, 808, 0)
+    gset(s, 824, 0)
+    gset(s, 848, 0)
+    gset(s, 864, 0)
+    gset(s, 880, 0)
+    gset(s, 896, 0)
+    gset(s, 912, 0)
+    gset(s, 1096, 0)
+    gset(s, 1112, 0)
+    gset(s, 1128, 0)
+    gset(s, 1152, 0)
+    gset(s, 1312, 0)
+    gset(s, 1336, 0)
+    gset(s, 1648, 0)
+    gset(s, 1664, 0)
+    gset(s, 1680, 0)
+    gset(s, 1696, 0)
+    gset(s, 1768, 0)
+    mem_zero(gget(s, 672), 512)
+
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 36 { gset(s, 808, 1) }
+        else if op == 30 || op == 31 || op == 33 || op == 43 { gset(s, 824, 1) }
+        else if op == 44 { gset(s, 1096, 1); if i64_get(p, 24) == 0 { gset(s, 1312, 1) } }
+        else if op == 45 || op == 51 { gset(s, 1112, 1) }
+        else if op == 46 { gset(s, 1128, 1) }
+        else if op == 47 { gset(s, 1152, 1) }
+        else if op == 48 { if i64_get(p, 16) >= 0 { gset(s, 1096, 1); gset(s, 1312, 1) } }
+        else if op == 49 { gset(s, 1336, 1); gset(s, 1312, 1); gset(s, 1096, 1); gset(s, 1112, 1) }
+        else if op == 34 {
+            let sop = i64_get(p, 16)
+            if sop == 1 || sop == 2 { gset(s, 848, 1) }
+            else if sop == 3 { gset(s, 864, 1) }
+            else if sop == 4 { gset(s, 880, 1) }
+            else if sop == 5 { gset(s, 896, 1) }
+            else if sop == 6 { gset(s, 912, 1); gset(s, 1096, 1) }
+        } else if op == 11 || op == 12 || op == 16 {
+            mark_rt(s, i64_get(p, 8))
+        } else if op == 17 {
+            let bop = __bit_shr(i64_get(p, 16), 32)
+            let oty = __bit_and(i64_get(p, 16), 65535)
+            if !ty_is_float(oty) {
+                if bop == 1 || bop == 2 || bop == 3 { gset(s, 568, 1) }
+                else if bop == 4 || bop == 5 {
+                    gset(s, 576, 1)
+                    if !ty_is_unsigned(oty) { gset(s, 568, 1) }
+                }
+            }
+        } else if op == 18 {
+            let uop = __bit_shr(i64_get(p, 16), 32)
+            let oty = __bit_and(i64_get(p, 16), 65535)
+            if uop == 1 && !ty_is_float(oty) { gset(s, 568, 1) }
+        } else if op == 26 {
+            let fid = __bit_shr(i64_get(p, 16), 32)
+            if __bit_and(fid, 32768) != 0 {
+                let iid = __bit_and(fid, 32767)
+                i64_set(gget(s, 672), __bit_shl(iid, 3), 1)
+                if iid == 1 { gset(s, 1096, 1) }
+                if iid == 34 { gset(s, 1112, 1) }
+            }
+        }
+        i = i + 1
+    }
+
+    // _start entry stub at offset 0
+    if gget(s, 1536) == 3 {
+        // macOS LC_MAIN entry: standard C main(argc, argv, envp) -> return 0
+        a64_w(s, 2847898621) // stp x29, x30, [sp, #-16]!
+        a64_w(s, 2432697341) // mov x29, sp
+        a64_bl(s, 14, gget(s, 504))
+        a64_movz(s, 0, 0, 0)
+        a64_epilogue(s)
+    } else if gget(s, 1536) == 2 {
+        // Linux ARM64 _start: save sp into [bss+8], call main, exit_group(0)
+        a64_adrp_add(s, 9, 17, 0)
+        a64_add_imm(s, 10, 31, 0)
+        a64_str_uoff(s, 10, 9, 8)
+        a64_bl(s, 14, gget(s, 504))
+        a64_movz(s, 0, 0, 0)
+        a64_emit_syscall_exit(s)
+    } else {
+        // Android ARM64 .so: tiny stub at offset 0
+        a64_movz(s, 0, 0, 0)
+        a64_ret(s)
+    }
+
+    // Emit each function
+    let ir_args = gget(s, 248)
+    let pm = gget(s, 296)
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 6 { i = i + 1; continue }
+        if op == 1 {
+            let fid = i64_get(p, 8)
+            i64_set(gget(s, 368), __bit_shl(fid, 3), gget(s, 400))
+            let fsz = setup_fn_frame(s, fid, i)
+            a64_w(s, 2847898621) // stp x29, x30, [sp, #-16]!
+            a64_w(s, 2432697341) // mov x29, sp
+            a64_sub_sp(s, fsz)
+        } else if op == 41 {
+            // Save hidden sret pointer (passed in x8 on AAPCS64)
+            a64_store_x(s, 8, loc_off(s, i64_get(p, 8)))
+        } else if op == 42 {
+            let ty = i64_get(p, 8)
+            a64_load_x(s, 14, loc_off(s, i64_get(p, 16)))
+            a64_lea_x(s, 13, loc_off(s, i64_get(p, 24)))
+            a64_copy_ptr_to_ptr(s, ty_size(s, ty) / 8)
+            a64_epilogue(s)
+        } else if op == 25 {
+            let pidx = i64_get(p, 16)
+            let pty = i64_get(p, 24)
+            let doff = loc_off(s, i64_get(p, 8))
+            if ty_is_float(pty) && pidx < 8 {
+                a64_w(s, __bit_or(__bit_or(2657484800, __bit_shl(pidx, 5)), 9)) // fmov x9, d<pidx>
+            } else if pidx < 8 {
+                a64_mov_reg(s, 9, pidx)
+            } else {
+                // Stack arg at [x29 + 16 + (pidx - 8) * 8]
+                a64_ldr_uoff(s, 9, 29, 16 + (pidx - 8) * 8)
+            }
+            if ty_is_pair(s, pty) {
+                a64_ldr_uoff(s, 10, 9, 0)
+                a64_ldr_uoff(s, 11, 9, 8)
+                a64_store_x(s, 10, doff)
+                a64_store_x(s, 11, doff - 8)
+            } else if ty_is_agg(s, pty) {
+                let sz = ty_size(s, pty)
+                if sz > 0 {
+                    a64_mov_reg(s, 13, 9)
+                    a64_lea_x(s, 14, doff)
+                    a64_copy_ptr_to_ptr(s, sz / 8)
+                }
+            } else {
+                a64_store_x(s, 9, doff)
+            }
+        } else if op == 26 || op == 54 {
+            let dst = i64_get(p, 8)
+            let meta = i64_get(p, 16)
+            let tag = __bit_shr(meta, 32)
+            let argc = __bit_and(meta, 65535)
+            let meta2 = i64_get(p, 24)
+            let rty = __bit_shr(meta2, 32)
+            let ir_as = __bit_and(meta2, 4294967295)
+            let is_ind = op == 54
+            let is_intr = !is_ind && __bit_and(tag, 32768) != 0
+            let fid = __bit_and(tag, 32767)
+            mut arg_base = ir_as
+            if is_ind { arg_base = ir_as + 1 }
+            let has_sret = !is_intr && ty_is_agg(s, rty)
+
+            // Push stack args (idx >= 8) at [sp + (idx - 8) * 8]
+            mut a: i64 = 0
+            while a < argc {
+                if a >= 8 {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(arg_base + a, 3)))
+                    mut pty: i64 = 5
+                    if is_ind { pty = i64_get(pay_at(s, ty_fn_pstart(s, tag) + a), 0) }
+                    else if !is_intr { pty = i64_get(param_at(s, i64_get(fn_at(s, fid), 16) + a), 16) }
+                    else { pty = intr_param_ty(fid, a) }
+                    if ty_is_pair(s, pty) || ty_is_agg(s, pty) { a64_lea_x(s, 9, aoff) } else { a64_load_x(s, 9, aoff) }
+                    a64_str_uoff(s, 9, 31, (a - 8) * 8)
+                }
+                a = a + 1
+            }
+            // Load register args (0..7)
+            a = 0
+            while a < argc {
+                if a < 8 {
+                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(arg_base + a, 3)))
+                    mut pty: i64 = 5
+                    if is_ind { pty = i64_get(pay_at(s, ty_fn_pstart(s, tag) + a), 0) }
+                    else if !is_intr { pty = i64_get(param_at(s, i64_get(fn_at(s, fid), 16) + a), 16) }
+                    else { pty = intr_param_ty(fid, a) }
+                    if ty_is_float(pty) {
+                        a64_load_x(s, 9, aoff)
+                        a64_w(s, __bit_or(__bit_or(2657550336, __bit_shl(9, 5)), a)) // fmov d<a>, x9
+                    } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) {
+                        a64_lea_x(s, a, aoff)
+                    } else {
+                        a64_load_x(s, a, aoff)
+                    }
+                }
+                a = a + 1
+            }
+            if has_sret { a64_lea_x(s, 8, loc_off(s, dst)) }
+            if is_ind {
+                a64_load_x(s, 11, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                a64_blr(s, 11)
+            } else if is_intr {
+                a64_bl(s, 16, fid)
+            } else {
+                a64_bl(s, 14, fid)
+            }
+            if dst >= 0 && !has_sret {
+                let doff = loc_off(s, dst)
+                if ty_is_float(rty) { a64_w(s, 2657484800) } // fmov x0, d0
+                a64_store_x(s, 0, doff)
+                if ty_is_pair(s, rty) { a64_store_x(s, 1, doff - 8) }
+            }
+        } else if op == 53 {
+            a64_adrp_add(s, 9, 14, i64_get(p, 16))
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 27 {
+            let ty = i64_get(p, 8)
+            let soff = loc_off(s, i64_get(p, 16))
+            a64_load_x(s, 0, soff)
+            if ty_is_float(ty) { a64_w(s, 2657550336) } // fmov d0, x0
+            else if ty_is_pair(s, ty) { a64_load_x(s, 1, soff - 8) }
+            a64_epilogue(s)
+        } else if op == 4 {
+            a64_epilogue(s)
+        } else if op == 3 {
+            let pid = i64_get(p, 16)
+            a64_movz(s, 0, 1, 0)
+            a64_adrp_add(s, 1, 4, pid)
+            a64_mov_imm(s, 2, i64_get(pm + __bit_shl(pid, 5), 8))
+            a64_emit_syscall_write(s)
+        } else if op == 36 {
+            let ty = i64_get(p, 8)
+            a64_load_x(s, 0, loc_off(s, i64_get(p, 16)))
+            if ty == 15 {
+                a64_w(s, 505872384)  // fmov s0, w0 = 0x1E270000
+                a64_w(s, 505593856)  // fcvt d0, s0 = 0x1E22C000
+                a64_w(s, 2657484800) // fmov x0, d0
+            }
+            a64_bl(s, 28, 0)
+        } else if op == 8 {
+            a64_mov_imm(s, 9, i64_get(p, 24))
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 16)))
+        } else if op == 9 {
+            let pid = i64_get(p, 16)
+            let doff = loc_off(s, i64_get(p, 8))
+            a64_adrp_add(s, 9, 4, pid)
+            a64_store_x(s, 9, doff)
+            a64_mov_imm(s, 9, i64_get(pm + __bit_shl(pid, 5), 16))
+            a64_store_x(s, 9, doff - 8)
+        } else if op == 10 {
+            let ty = __bit_and(__bit_shr(i64_get(p, 8), 16), 65535)
+            let soff = loc_off(s, i64_get(p, 24))
+            let doff = loc_off(s, i64_get(p, 16))
+            if ty_is_agg(s, ty) {
+                a64_copy_mem(s, doff, soff, ty_size(s, ty))
+            } else {
+                a64_load_x(s, 9, soff)
+                a64_store_x(s, 9, doff)
+                if ty_is_pair(s, ty) {
+                    a64_load_x(s, 9, soff - 8)
+                    a64_store_x(s, 9, doff - 8)
+                }
+            }
+        } else if op == 11 || op == 16 {
+            let ty = i64_get(p, 8)
+            let loff = loc_off(s, i64_get(p, 16))
+            if ty == 14 {
+                a64_movz(s, 0, 1, 0)
+                a64_load_x(s, 1, loff)
+                a64_load_x(s, 2, loff - 8)
+                a64_emit_syscall_write(s)
+                a64_movz(s, 4, 10, 0)
+                a64_strb_uoff(s, 4, 31, 0)
+                a64_movz(s, 0, 1, 0)
+                a64_add_imm(s, 1, 31, 0)
+                a64_movz(s, 2, 1, 0)
+                a64_emit_syscall_write(s)
+            } else {
+                a64_load_x(s, 0, loff)
+                if ty == 12 { a64_bl(s, 7, 0) }
+                else if ty == 13 { a64_bl(s, 8, 0) }
+                else if ty_is_unsigned(ty) { a64_bl(s, 5, 0) }
+                else { a64_bl(s, 6, 0) }
+            }
+        } else if op == 12 {
+            let ty = i64_get(p, 8)
+            a64_mov_imm(s, 0, i64_get(p, 16))
+            if ty == 12 { a64_bl(s, 7, 0) }
+            else if ty == 13 { a64_bl(s, 8, 0) }
+            else if ty_is_unsigned(ty) { a64_bl(s, 5, 0) }
+            else { a64_bl(s, 6, 0) }
+        } else if op == 13 {
+            a64_mov_imm(s, 9, i64_get(p, 24))
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 14 {
+            let ty = i64_get(p, 24)
+            let soff = loc_off(s, i64_get(p, 16))
+            let doff = loc_off(s, i64_get(p, 8))
+            if ty_is_agg(s, ty) { a64_copy_mem(s, doff, soff, ty_size(s, ty)) }
+            else {
+                a64_load_x(s, 9, soff)
+                a64_store_x(s, 9, doff)
+                if ty_is_pair(s, ty) { a64_load_x(s, 9, soff - 8); a64_store_x(s, 9, doff - 8) }
+            }
+        } else if op == 15 {
+            let ty = i64_get(p, 8)
+            let soff = loc_off(s, i64_get(p, 24))
+            let doff = loc_off(s, i64_get(p, 16))
+            if ty_is_agg(s, ty) { a64_copy_mem(s, doff, soff, ty_size(s, ty)) }
+            else {
+                a64_load_x(s, 9, soff)
+                a64_store_x(s, 9, doff)
+                if ty_is_pair(s, ty) { a64_load_x(s, 9, soff - 8); a64_store_x(s, 9, doff - 8) }
+            }
+        } else if op == 24 || op == 40 {
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 28 {
+            a64_lea_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 29 {
+            let doff = loc_off(s, i64_get(p, 8))
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_store_x(s, 9, doff)
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            a64_store_x(s, 9, doff - 8)
+        } else if op == 30 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let meta = i64_get(p, 16)
+            let ety = __bit_shr(meta, 32)
+            let stride = __bit_and(meta, 65535)
+            let ops = i64_get(p, 24)
+            let poff = loc_off(s, __bit_shr(ops, 32))
+            let ioff = loc_off(s, __bit_and(ops, 4294967295))
+            a64_load_x(s, 9, poff)      // ptr
+            a64_load_x(s, 11, poff - 8) // len
+            a64_load_x(s, 10, ioff)     // idx
+            a64_w(s, 3943366975)        // cmp x10, x11 = 0xEB0B015F
+            a64_bcond(s, 2, 29, 0)      // b.hs oob
+            a64_scale_x10(s, stride)
+            a64_add_reg(s, 9, 9, 10)
+            if stride == 1 {
+                a64_ldrb_uoff(s, 9, 9, 0)
+                a64_store_x(s, 9, doff)
+            } else if ty_is_agg(s, ety) {
+                a64_mov_reg(s, 13, 9)
+                a64_lea_x(s, 14, doff)
+                a64_copy_ptr_to_ptr(s, ty_size(s, ety) / 8)
+            } else if ty_is_pair(s, ety) {
+                a64_ldr_uoff(s, 10, 9, 0)
+                a64_ldr_uoff(s, 11, 9, 8)
+                a64_store_x(s, 10, doff)
+                a64_store_x(s, 11, doff - 8)
+            } else {
+                a64_ldr_uoff(s, 9, 9, 0)
+                a64_store_x(s, 9, doff)
+            }
+        } else if op == 31 {
+            let meta = i64_get(p, 8)
+            let ety = __bit_shr(meta, 32)
+            let stride = __bit_and(meta, 65535)
+            let ops = i64_get(p, 16)
+            let poff = loc_off(s, __bit_shr(ops, 32))
+            let ioff = loc_off(s, __bit_and(ops, 4294967295))
+            let voff = loc_off(s, i64_get(p, 24))
+            a64_load_x(s, 9, poff)
+            a64_load_x(s, 11, poff - 8)
+            a64_load_x(s, 10, ioff)
+            a64_w(s, 3943366975)
+            a64_bcond(s, 2, 29, 0)
+            a64_scale_x10(s, stride)
+            a64_add_reg(s, 9, 9, 10)
+            if ty_is_agg(s, ety) {
+                a64_lea_x(s, 13, voff)
+                a64_mov_reg(s, 14, 9)
+                a64_copy_ptr_to_ptr(s, ty_size(s, ety) / 8)
+            } else {
+                a64_load_x(s, 10, voff)
+                a64_str_uoff(s, 10, 9, 0)
+                if ty_is_pair(s, ety) {
+                    a64_load_x(s, 10, voff - 8)
+                    a64_str_uoff(s, 10, 9, 8)
+                }
+            }
+        } else if op == 37 {
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            let boff = i64_get(p, 24)
+            if boff != 0 {
+                if boff <= 4095 { a64_add_imm(s, 9, 9, boff) }
+                else { a64_mov_imm(s, 10, boff); a64_add_reg(s, 9, 9, 10) }
+            }
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 38 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let vty = i64_get(p, 16)
+            let ops = i64_get(p, 24)
+            let poff = loc_off(s, __bit_shr(ops, 32))
+            let boff = __bit_and(ops, 4294967295)
+            a64_load_x(s, 9, poff)
+            if boff != 0 {
+                if boff <= 4095 { a64_add_imm(s, 9, 9, boff) }
+                else { a64_mov_imm(s, 10, boff); a64_add_reg(s, 9, 9, 10) }
+            }
+            if ty_is_agg(s, vty) {
+                a64_mov_reg(s, 13, 9)
+                a64_lea_x(s, 14, doff)
+                a64_copy_ptr_to_ptr(s, ty_size(s, vty) / 8)
+            } else if ty_is_pair(s, vty) {
+                a64_ldr_uoff(s, 10, 9, 0)
+                a64_ldr_uoff(s, 11, 9, 8)
+                a64_store_x(s, 10, doff)
+                a64_store_x(s, 11, doff - 8)
+            } else {
+                a64_ldr_uoff(s, 9, 9, 0)
+                a64_store_x(s, 9, doff)
+            }
+        } else if op == 39 {
+            let vty = i64_get(p, 8)
+            let ops = i64_get(p, 16)
+            let poff = loc_off(s, __bit_shr(ops, 32))
+            let boff = __bit_and(ops, 4294967295)
+            let voff = loc_off(s, i64_get(p, 24))
+            a64_load_x(s, 9, poff)
+            if boff != 0 {
+                if boff <= 4095 { a64_add_imm(s, 9, 9, boff) }
+                else { a64_mov_imm(s, 10, boff); a64_add_reg(s, 9, 9, 10) }
+            }
+            if ty_is_agg(s, vty) {
+                a64_lea_x(s, 13, voff)
+                a64_mov_reg(s, 14, 9)
+                a64_copy_ptr_to_ptr(s, ty_size(s, vty) / 8)
+            } else {
+                a64_load_x(s, 10, voff)
+                a64_str_uoff(s, 10, 9, 0)
+                if ty_is_pair(s, vty) {
+                    a64_load_x(s, 10, voff - 8)
+                    a64_str_uoff(s, 10, 9, 8)
+                }
+            }
+        } else if op == 43 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let stride = i64_get(p, 16)
+            let ops = i64_get(p, 24)
+            let poff = loc_off(s, __bit_shr(ops, 32))
+            let ioff = loc_off(s, __bit_and(ops, 4294967295))
+            a64_load_x(s, 9, poff)
+            a64_load_x(s, 11, poff - 8)
+            a64_load_x(s, 10, ioff)
+            a64_w(s, 3943366975)
+            a64_bcond(s, 2, 29, 0)
+            a64_scale_x10(s, stride)
+            a64_add_reg(s, 9, 9, 10)
+            a64_store_x(s, 9, doff)
+        } else if op == 44 {
+            a64_mov_imm(s, 0, i64_get(p, 16))
+            a64_bl(s, 37, 0)
+            if i64_get(p, 24) == 0 {
+                a64_w(s, 4043309087) // cmp x0, #0
+                a64_bcond(s, 0, 49, 0)
+            }
+            a64_store_x(s, 0, loc_off(s, i64_get(p, 8)))
+        } else if op == 45 {
+            a64_load_x(s, 0, loc_off(s, i64_get(p, 16)))
+            a64_bl(s, 38, 0)
+        } else if op == 48 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let ct = i64_get(p, 16)
+            let stride = i64_get(p, 24)
+            a64_movz(s, 9, 0, 0)
+            a64_store_x(s, 9, doff)
+            a64_store_x(s, 9, doff - 8)
+            a64_store_x(s, 9, doff - 16)
+            if ct >= 0 {
+                a64_load_x(s, 9, loc_off(s, ct))
+                a64_w(s, 4043309343) // cmp x9, #0
+                let j_le = gget(s, 400)
+                a64_w(s, 1409286157) // b.le skip
+                a64_store_x(s, 9, doff - 16)
+                a64_mov_imm(s, 10, stride)
+                a64_w(s, 2601155872) // mul x0, x9, x10 = 0x9B0A7D20
+                a64_bl(s, 37, 0)
+                a64_w(s, 4043309087)
+                a64_bcond(s, 0, 49, 0)
+                a64_store_x(s, 0, doff)
+                let sk_t = gget(s, 400)
+                u32_set(gget(s, 392), j_le, __bit_or(1409286157, __bit_shl(__bit_and(__bit_shr(sk_t - j_le, 2), 524287), 5)))
+            }
+        } else if op == 49 {
+            a64_lea_x(s, 0, loc_off(s, i64_get(p, 8)))
+            a64_mov_imm(s, 1, i64_get(p, 16))
+            a64_bl(s, 51, 0)
+        } else if op == 50 {
+            a64_movz(s, 9, 0, 0)
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)) - i64_get(p, 16))
+        } else if op == 51 {
+            let off_s = loc_off(s, i64_get(p, 8)) - i64_get(p, 16)
+            a64_load_x(s, 0, off_s)
+            a64_bl(s, 38, 0)
+            a64_movz(s, 9, 0, 0)
+            a64_store_x(s, 9, off_s)
+        } else if op == 46 {
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_w(s, 4043309343)
+            a64_bcond(s, 0, 39, 0)
+        } else if op == 47 {
+            a64_lea_x(s, 0, loc_off(s, i64_get(p, 16)))
+            a64_bl(s, 41, 0)
+        } else if op == 32 {
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)) - 8)
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 33 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let meta = i64_get(p, 16)
+            let poff = loc_off(s, __bit_shr(meta, 32))
+            let stride = __bit_and(meta, 65535)
+            let ops = i64_get(p, 24)
+            let soff = loc_off(s, __bit_shr(ops, 32))
+            let eoff = loc_off(s, __bit_and(ops, 4294967295))
+            a64_load_x(s, 9, poff)      // ptr
+            a64_load_x(s, 11, poff - 8) // len
+            a64_load_x(s, 10, soff)     // start
+            a64_load_x(s, 12, eoff)     // end
+            a64_w(s, 3943432511)        // cmp x10, x12 = 0xEB0C015F
+            a64_bcond(s, 8, 29, 0)      // b.hi oob
+            a64_w(s, 3943367039)        // cmp x12, x11 = 0xEB0B019F
+            a64_bcond(s, 8, 29, 0)      // b.hi oob
+            a64_sub_reg(s, 12, 12, 10)  // new_len = end - start
+            a64_scale_x10(s, stride)
+            a64_add_reg(s, 9, 9, 10)
+            a64_store_x(s, 9, doff)
+            a64_store_x(s, 12, doff - 8)
+        } else if op == 34 {
+            let doff = loc_off(s, i64_get(p, 8))
+            let sop = i64_get(p, 16)
+            let ops = i64_get(p, 24)
+            a64_lea_x(s, 0, loc_off(s, __bit_shr(ops, 32)))
+            a64_lea_x(s, 1, loc_off(s, __bit_and(ops, 4294967295)))
+            if sop == 1 { a64_bl(s, 31, 0); a64_store_x(s, 0, doff) }
+            else if sop == 2 {
+                a64_bl(s, 31, 0)
+                a64_w(s, 3523215360) // eor x0, x0, #1 = 0xD2000000
+                a64_store_x(s, 0, doff)
+            } else if sop == 3 { a64_bl(s, 32, 0); a64_store_x(s, 0, doff) }
+            else if sop == 4 { a64_bl(s, 33, 0); a64_store_x(s, 0, doff) }
+            else if sop == 5 { a64_bl(s, 34, 0); a64_store_x(s, 0, doff) }
+            else if sop == 6 {
+                a64_bl(s, 35, 0)
+                a64_store_x(s, 0, doff)
+                a64_store_x(s, 1, doff - 8)
+            }
+        } else if op == 35 {
+            let meta = i64_get(p, 16)
+            let dty = __bit_shr(meta, 32)
+            let sty = __bit_and(meta, 65535)
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            if sty == 16 && dty == 15 {
+                a64_w(s, 2657550624) // fmov d0, x9 = 0x9E670120
+                a64_w(s, 509755392)  // fcvt s0, d0 = 0x1E624000
+                a64_w(s, 505806857)  // fmov w9, s0 = 0x1E260009
+            } else if sty == 15 && dty == 16 {
+                a64_w(s, 505872672)  // fmov s0, w9 = 0x1E270120
+                a64_w(s, 505593856)  // fcvt d0, s0 = 0x1E22C000
+                a64_w(s, 2657484809) // fmov x9, d0 = 0x9E660009
+            } else if ty_is_signed(sty) && dty == 16 {
+                a64_w(s, 2657222944) // scvtf d0, x9 = 0x9E620120
+                a64_w(s, 2657484809)
+            } else if ty_is_signed(sty) && dty == 15 {
+                a64_w(s, 2653028640) // scvtf s0, x9 = 0x9E220120
+                a64_w(s, 505806857)
+            } else if ty_is_unsigned(sty) && dty == 16 {
+                a64_w(s, 2657288480) // ucvtf d0, x9 = 0x9E630120
+                a64_w(s, 2657484809)
+            } else if ty_is_unsigned(sty) && dty == 15 {
+                a64_w(s, 2653094176) // ucvtf s0, x9 = 0x9E230120
+                a64_w(s, 505806857)
+            } else if sty == 16 && ty_is_int(dty) {
+                a64_w(s, 2657550624)
+                if ty_is_unsigned(dty) { a64_w(s, 2658729993) } // fcvtzu x9, d0
+                else { a64_w(s, 2658664457) }                   // fcvtzs x9, d0
+                a64_ext_x9(s, dty)
+            } else if sty == 15 && ty_is_int(dty) {
+                a64_w(s, 505872672)
+                if ty_is_unsigned(dty) { a64_w(s, 2654535689) } // fcvtzu x9, s0
+                else { a64_w(s, 2654470153) }                   // fcvtzs x9, s0
+                a64_ext_x9(s, dty)
+            }
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 17 {
+            let meta = i64_get(p, 16)
+            let bop = __bit_shr(meta, 32)
+            let ty = __bit_and(meta, 65535)
+            let ops = i64_get(p, 24)
+            a64_load_x(s, 9, loc_off(s, __bit_shr(ops, 32)))
+            a64_load_x(s, 10, loc_off(s, __bit_and(ops, 4294967295)))
+            let uns = ty_is_unsigned(ty)
+            if ty_is_float(ty) {
+                let is_f64 = ty == 16
+                if is_f64 {
+                    a64_w(s, 2657550624) // fmov d0, x9
+                    a64_w(s, 2657550657) // fmov d1, x10 = 0x9E670141
+                } else {
+                    a64_w(s, 505872672)  // fmov s0, w9
+                    a64_w(s, 505872705)  // fmov s1, w10 = 0x1E270141
+                }
+                if bop == 1 {
+                    if is_f64 { a64_w(s, 509683712); a64_w(s, 2657484809) }
+                    else { a64_w(s, 505489408); a64_w(s, 505806857) }
+                } else if bop == 2 {
+                    if is_f64 { a64_w(s, 509687808); a64_w(s, 2657484809) }
+                    else { a64_w(s, 505493504); a64_w(s, 505806857) }
+                } else if bop == 3 {
+                    if is_f64 { a64_w(s, 509675520); a64_w(s, 2657484809) }
+                    else { a64_w(s, 505481216); a64_w(s, 505806857) }
+                } else if bop == 4 {
+                    if is_f64 { a64_w(s, 509679616); a64_w(s, 2657484809) }
+                    else { a64_w(s, 505485312); a64_w(s, 505806857) }
+                } else {
+                    if is_f64 { a64_w(s, 509681664) } else { a64_w(s, 505487360) } // fcmp d0/s0, d1/s1
+                    mut cc: i64 = 0
+                    if bop == 7 { cc = 1 }
+                    else if bop == 8 { cc = 4 }
+                    else if bop == 9 { cc = 9 }
+                    else if bop == 10 { cc = 12 }
+                    else if bop == 11 { cc = 10 }
+                    a64_w(s, __bit_or(__bit_or(2594113504, __bit_shl(__bit_xor(cc, 1), 12)), 9))
+                }
+            } else if bop == 1 {
+                if ty == 4 || ty == 9 {
+                    a64_w(s, 722075945) // adds w9, w9, w10 = 0x2B0A0129
+                    if uns { a64_bcond(s, 2, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                    a64_ext_x9(s, ty)
+                } else if ty == 5 || ty == 6 || ty == 10 || ty == 11 {
+                    a64_w(s, 2869559593) // adds x9, x9, x10 = 0xAB0A0129
+                    if uns { a64_bcond(s, 2, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                } else {
+                    // Narrow i8/i16/u8/u16: compute in x9, compare against sign/zero extended copy
+                    a64_add_reg(s, 9, 9, 10)
+                    a64_mov_reg(s, 11, 9)
+                    a64_ext_x9(s, ty)
+                    a64_w(s, 3943366943) // cmp x9, x11
+                    a64_bcond(s, 1, 9, 0)
+                }
+            } else if bop == 2 {
+                if ty == 4 || ty == 9 {
+                    a64_w(s, 1795817769) // subs w9, w9, w10 = 0x6B0A0129
+                    if uns { a64_bcond(s, 3, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                    a64_ext_x9(s, ty)
+                } else if ty == 5 || ty == 6 || ty == 10 || ty == 11 {
+                    a64_w(s, 3943301417) // subs x9, x9, x10 = 0xEB0A0129
+                    if uns { a64_bcond(s, 3, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                } else {
+                    a64_sub_reg(s, 9, 9, 10)
+                    a64_mov_reg(s, 11, 9)
+                    a64_ext_x9(s, ty)
+                    a64_w(s, 3943366943)
+                    a64_bcond(s, 1, 9, 0)
+                }
+            } else if bop == 3 {
+                if ty == 5 || ty == 6 {
+                    a64_w(s, 2601155883) // mul x11, x9, x10 = 0x9B0A7D2B
+                    a64_w(s, 2605350188) // smulh x12, x9, x10 = 0x9B4A7D2C
+                    a64_w(s, 3943456127) // cmp x12, x11, asr #63? Wait: asr x13, x11, #63 = 0x937FFD6D
+                    gset(s, 400, gget(s, 400) - 4)
+                    a64_w(s, 2474638701) // asr x13, x11, #63 = 0x937FFD6D
+                    a64_w(s, 3943498143) // cmp x12, x13 = 0xEB0D019F
+                    a64_bcond(s, 1, 9, 0)
+                    a64_mov_reg(s, 9, 11)
+                } else if ty == 10 || ty == 11 {
+                    a64_w(s, 2601155883) // mul x11, x9, x10
+                    a64_w(s, 2613738796) // umulh x12, x9, x10 = 0x9BCA7D2C
+                    a64_w(s, 4043309471) // cmp x12, #0 = 0xF100019F
+                    a64_bcond(s, 1, 9, 0)
+                    a64_mov_reg(s, 9, 11)
+                } else {
+                    a64_w(s, 2601155881) // mul x9, x9, x10
+                    a64_mov_reg(s, 11, 9)
+                    a64_ext_x9(s, ty)
+                    a64_w(s, 3943366943)
+                    a64_bcond(s, 1, 9, 0)
+                }
+            } else if bop == 4 || bop == 5 {
+                a64_w(s, 4043309375) // cmp x10, #0 = 0xF100015F
+                a64_bcond(s, 0, 10, 0)
+                if uns {
+                    a64_w(s, 2596931883) // udiv x11, x9, x10 = 0x9ACA092B
+                } else {
+                    // Check INT_MIN / -1
+                    a64_w(s, 2969571679) // cmn x10, #1 = 0xB100055F
+                    let j_notm1 = gget(s, 400)
+                    a64_w(s, 1409286145) // b.ne ok
+                    if ty == 2 { a64_mov_imm(s, 12, -128) }
+                    else if ty == 3 { a64_mov_imm(s, 12, -32768) }
+                    else if ty == 4 { a64_mov_imm(s, 12, -2147483648) }
+                    else { a64_mov_imm(s, 12, -9223372036854775808) }
+                    a64_w(s, 3943432479) // cmp x9, x12 = 0xEB0C013F
+                    a64_bcond(s, 0, 9, 0)
+                    let ok_t = gget(s, 400)
+                    u32_set(gget(s, 392), j_notm1, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(ok_t - j_notm1, 2), 524287), 5)))
+                    a64_w(s, 2596932907) // sdiv x11, x9, x10 = 0x9ACA0D2B
+                }
+                if bop == 5 {
+                    a64_w(s, 2601166185) // msub x9, x11, x10, x9 = 0x9B0AA569
+                } else {
+                    a64_mov_reg(s, 9, 11)
+                }
+                a64_ext_x9(s, ty)
+            } else if bop == 14 { a64_w(s, 2315911465); a64_ext_x9(s, ty) } // and x9, x9, x10
+            else if bop == 15 { a64_w(s, 2852782377); a64_ext_x9(s, ty) }  // orr x9, x9, x10
+            else if bop == 16 { a64_w(s, 3389653289); a64_ext_x9(s, ty) }  // eor x9, x9, x10
+            else if bop == 17 { a64_w(s, 2596938025); a64_ext_x9(s, ty) }  // lsl x9, x9, x10
+            else if bop == 18 {
+                if uns { a64_w(s, 2596939049) } else { a64_w(s, 2596940073) } // lsr/asr x9, x9, x10
+                a64_ext_x9(s, ty)
+            } else {
+                a64_w(s, 3943301439) // cmp x9, x10 = 0xEB0A013F
+                mut cc: i64 = 0
+                if bop == 7 { cc = 1 }
+                else if bop == 8 { if uns || ty == 13 { cc = 3 } else { cc = 11 } }
+                else if bop == 9 { if uns || ty == 13 { cc = 9 } else { cc = 13 } }
+                else if bop == 10 { if uns || ty == 13 { cc = 8 } else { cc = 12 } }
+                else if bop == 11 { if uns || ty == 13 { cc = 2 } else { cc = 10 } }
+                a64_w(s, __bit_or(__bit_or(2594113504, __bit_shl(__bit_xor(cc, 1), 12)), 9))
+            }
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 18 {
+            let uop = __bit_shr(i64_get(p, 16), 32)
+            let ty = __bit_and(i64_get(p, 16), 65535)
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            if uop == 1 {
+                if ty == 16 {
+                    a64_w(s, 2657550624) // fmov d0, x9
+                    a64_w(s, 509689856)  // fneg d0, d0 = 0x1E614000
+                    a64_w(s, 2657484809) // fmov x9, d0
+                } else if ty == 15 {
+                    a64_w(s, 505872672)
+                    a64_w(s, 505495552)  // fneg s0, s0 = 0x1E214000
+                    a64_w(s, 505806857)
+                } else {
+                    if ty == 2 { a64_mov_imm(s, 12, -128) }
+                    else if ty == 3 { a64_mov_imm(s, 12, -32768) }
+                    else if ty == 4 { a64_mov_imm(s, 12, -2147483648) }
+                    else { a64_mov_imm(s, 12, -9223372036854775808) }
+                    a64_w(s, 3943432479) // cmp x9, x12
+                    a64_bcond(s, 0, 9, 0)
+                    a64_w(s, 3406365673) // neg x9, x9 = 0xCB0903E9
+                    a64_ext_x9(s, ty)
+                }
+            } else if uop == 3 {
+                a64_w(s, 2854814697) // mvn x9, x9 = 0xAA2903E9
+                a64_ext_x9(s, ty)
+            } else {
+                a64_w(s, 3523215657) // eor x9, x9, #1 = 0xD2000129
+            }
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 19 {
+            let dty = __bit_shr(i64_get(p, 16), 32)
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            a64_ext_x9(s, dty)
+            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+        } else if op == 20 {
+            i64_set(gget(s, 352), __bit_shl(i64_get(p, 8), 3), gget(s, 400))
+        } else if op == 21 {
+            a64_b(s, 11, i64_get(p, 8))
+        } else if op == 22 {
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_w(s, 4043309343) // cmp x9, #0
+            a64_bcond(s, 0, 11, i64_get(p, 8))
+        } else if op == 23 {
+            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_w(s, 4043309343)
+            a64_bcond(s, 1, 11, i64_get(p, 8))
+        }
+        i = i + 1
+    }
+
+    // On-demand ARM64 runtime routines
+    if gget(s, 536) != 0 { gset(s, 600, gget(s, 400)); a64_emit_rt_print_u64(s) }
+    if gget(s, 544) != 0 { gset(s, 608, gget(s, 400)); a64_emit_rt_print_i64(s) }
+    if gget(s, 552) != 0 { gset(s, 616, gget(s, 400)); a64_emit_rt_print_bool(s) }
+    if gget(s, 560) != 0 { gset(s, 624, gget(s, 400)); a64_emit_rt_print_char(s) }
+    if gget(s, 808) != 0 { gset(s, 816, gget(s, 400)); a64_emit_rt_print_f64(s) }
+    if gget(s, 848) != 0 { gset(s, 856, gget(s, 400)); a64_emit_rt_str_eq(s) }
+    if gget(s, 864) != 0 { gset(s, 872, gget(s, 400)); a64_emit_rt_str_starts(s) }
+    if gget(s, 880) != 0 { gset(s, 888, gget(s, 400)); a64_emit_rt_str_ends(s) }
+    if gget(s, 896) != 0 { gset(s, 904, gget(s, 400)); a64_emit_rt_str_contains(s) }
+    if gget(s, 912) != 0 { gset(s, 920, gget(s, 400)); a64_emit_rt_str_concat(s) }
+    if gget(s, 568) != 0 {
+        gset(s, 656, append_pool_raw(s, "runtime panic: integer overflow"))
+        gset(s, 632, gget(s, 400))
+        a64_emit_trap_stub(s, 12, 32)
+    }
+    if gget(s, 576) != 0 {
+        gset(s, 664, append_pool_raw(s, "runtime panic: division by zero"))
+        gset(s, 640, gget(s, 400))
+        a64_emit_trap_stub(s, 13, 32)
+    }
+    if gget(s, 824) != 0 {
+        gset(s, 840, append_pool_raw(s, "runtime panic: index out of bounds"))
+        gset(s, 832, gget(s, 400))
+        a64_emit_trap_stub(s, 30, 35)
+    }
+    if gget(s, 1096) != 0 { gset(s, 1104, gget(s, 400)); a64_emit_rt_alloc(s) }
+    if gget(s, 1112) != 0 { gset(s, 1120, gget(s, 400)); a64_emit_rt_free(s) }
+    if gget(s, 1312) != 0 {
+        gset(s, 1328, append_pool_raw(s, "runtime panic: out of memory"))
+        gset(s, 1320, gget(s, 400))
+        a64_emit_trap_stub(s, 50, 29)
+    }
+    if gget(s, 1336) != 0 { gset(s, 1344, gget(s, 400)); a64_emit_rt_vec_grow(s) }
+    if gget(s, 1128) != 0 {
+        gset(s, 1144, append_pool_raw(s, "runtime panic: called unwrap on None/Error"))
+        gset(s, 1136, gget(s, 400))
+        a64_emit_trap_stub(s, 40, 43)
+    }
+    if gget(s, 1152) != 0 {
+        gset(s, 1168, append_pool_raw(s, "runtime panic: "))
+        gset(s, 1160, gget(s, 400))
+        a64_emit_rt_panic(s)
+    }
+    a64_emit_intr_stubs(s)
+    return gget(s, 464) == 0
+}
+
+pub fn a64_apply_fixups(s: i64, text_va: i64, rdata_va: i64, bss_va: i64) {
+    let pm = gget(s, 296)
+    let pcnt = gget(s, 304)
+    mut i: i64 = 0
+    while i < pcnt {
+        let mp = pm + __bit_shl(i, 5)
+        i64_set(mp, 24, rdata_va + i64_get(mp, 0))
+        i = i + 1
+    }
+    let fb = gget(s, 376)
+    let fcnt = gget(s, 384)
+    let code = gget(s, 392)
+    i = 0
+    while i < fcnt {
+        let p = fb + __bit_shl(i, 5)
+        let off = i64_get(p, 0)
+        let meta = i64_get(p, 8)
+        let mode = __bit_and(meta, 255)
+        let extra = __bit_shr(meta, 8)
+        let kind = i64_get(p, 16)
+        let idx = i64_get(p, 24)
+        mut tgt: i64 = 0
+        if kind == 4 { tgt = i64_get(pm + __bit_shl(idx, 5), 24) }
+        else if kind == 5 { tgt = text_va + gget(s, 600) }
+        else if kind == 6 { tgt = text_va + gget(s, 608) }
+        else if kind == 7 { tgt = text_va + gget(s, 616) }
+        else if kind == 8 { tgt = text_va + gget(s, 624) }
+        else if kind == 9 { tgt = text_va + gget(s, 632) }
+        else if kind == 10 { tgt = text_va + gget(s, 640) }
+        else if kind == 11 { tgt = text_va + i64_get(gget(s, 352), __bit_shl(idx, 3)) }
+        else if kind == 12 { tgt = rdata_va + gget(s, 656) }
+        else if kind == 13 { tgt = rdata_va + gget(s, 664) }
+        else if kind == 14 { tgt = text_va + i64_get(gget(s, 368), __bit_shl(idx, 3)) }
+        else if kind == 15 || kind == 17 { tgt = bss_va }
+        else if kind == 16 { tgt = text_va + i64_get(gget(s, 680), __bit_shl(idx, 3)) }
+        else if kind == 28 { tgt = text_va + gget(s, 816) }
+        else if kind == 29 { tgt = text_va + gget(s, 832) }
+        else if kind == 30 { tgt = rdata_va + gget(s, 840) }
+        else if kind == 31 { tgt = text_va + gget(s, 856) }
+        else if kind == 32 { tgt = text_va + gget(s, 872) }
+        else if kind == 33 { tgt = text_va + gget(s, 888) }
+        else if kind == 34 { tgt = text_va + gget(s, 904) }
+        else if kind == 35 { tgt = text_va + gget(s, 920) }
+        else if kind == 37 { tgt = text_va + gget(s, 1104) }
+        else if kind == 38 { tgt = text_va + gget(s, 1120) }
+        else if kind == 39 { tgt = text_va + gget(s, 1136) }
+        else if kind == 40 { tgt = rdata_va + gget(s, 1144) }
+        else if kind == 41 { tgt = text_va + gget(s, 1160) }
+        else if kind == 42 { tgt = rdata_va + gget(s, 1168) }
+        else if kind == 49 { tgt = text_va + gget(s, 1320) }
+        else if kind == 50 { tgt = rdata_va + gget(s, 1328) }
+        else if kind == 51 { tgt = text_va + gget(s, 1344) }
+
+        let pc = text_va + off
+        if mode == 1 {
+            let imm26 = __bit_and(__bit_shr(w64_sub(tgt, pc), 2), 67108863)
+            u32_set(code, off, __bit_or(335544320, imm26))
+        } else if mode == 2 {
+            let imm26 = __bit_and(__bit_shr(w64_sub(tgt, pc), 2), 67108863)
+            u32_set(code, off, __bit_or(2483027968, imm26))
+        } else if mode == 3 {
+            let imm19 = __bit_and(__bit_shr(w64_sub(tgt, pc), 2), 524287)
+            u32_set(code, off, __bit_or(__bit_or(1409286144, __bit_shl(imm19, 5)), __bit_and(extra, 15)))
+        } else if mode == 4 {
+            let pc_pg = __bit_and(pc, -4096)
+            let tg_pg = __bit_and(tgt, -4096)
+            let pd = w64_sub(tg_pg, pc_pg)
+            let immlo = __bit_and(__bit_shr(pd, 12), 3)
+            let immhi = __bit_and(__bit_shr(pd, 14), 524287)
+            let rd = __bit_and(extra, 31)
+            u32_set(code, off, __bit_or(__bit_or(__bit_or(2415919104, __bit_shl(immlo, 29)), __bit_shl(immhi, 5)), rd))
+            let lo12 = __bit_and(tgt, 4095)
+            u32_set(code, off + 4, __bit_or(__bit_or(__bit_or(2432696320, __bit_shl(lo12, 10)), __bit_shl(rd, 5)), rd))
+        }
+        i = i + 1
+    }
+}

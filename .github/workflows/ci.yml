@@ -1,4 +1,4 @@
-name: AVON CI (Windows x64 + Live Linux ELF64 & Self-Host Fixpoint)
+name: AVON CI (Windows x64 + Linux x64 + Linux ARM64 + macOS ARM64)
 
 on:
   push:
@@ -32,7 +32,7 @@ jobs:
       - name: Build Stage 3 modular self-hosted compiler & verify SHA-256 fixpoint
         run: .\tools\build\build_stage3.ps1
 
-      - name: Run Stage 3 test suite (261 tests)
+      - name: Run Stage 3 test suite (264 tests)
         run: |
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py
@@ -160,6 +160,55 @@ jobs:
           path: build/linux_ci
           retention-days: 7
 
+      - name: Cross-compile ARM64 suites (linux-arm64, macos-arm64, android-arm64 .so)
+        run: |
+          $OutArm = "build\arm64_ci"
+          $OutMac = "build\macos_ci"
+          New-Item -ItemType Directory -Force -Path "$OutArm\expected" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$OutMac\expected" | Out-Null
+
+          $armCases = @(
+            @{ name = "hello";                  src = "examples\hello_world\hello.av" },
+            @{ name = "variables_and_types";    src = "examples\basics\variables_and_types.av" },
+            @{ name = "expressions";            src = "examples\basics\expressions.av" },
+            @{ name = "control_flow";           src = "examples\basics\control_flow.av" },
+            @{ name = "functions";              src = "examples\basics\functions.av" },
+            @{ name = "floats_strings_arrays";  src = "examples\basics\floats_strings_arrays.av" },
+            @{ name = "data_structures";        src = "examples\basics\data_structures.av" },
+            @{ name = "memory_and_errors";      src = "examples\basics\memory_and_errors.av" }
+          )
+
+          foreach ($c in $armCases) {
+            $name = $c.name
+            $src  = $c.src
+            Copy-Item "build\linux_ci\expected\$name.txt" "$OutArm\expected\$name.txt"
+            Copy-Item "build\linux_ci\expected\$name.txt" "$OutMac\expected\$name.txt"
+
+            .\build\compiler\av.exe build --target linux-arm64 $src -o "$OutArm\$name"
+            if ($LASTEXITCODE -ne 0) { throw "linux-arm64 build failed for $src" }
+
+            .\build\compiler\av.exe build --target macos-arm64 $src -o "$OutMac\$name"
+            if ($LASTEXITCODE -ne 0) { throw "macos-arm64 build failed for $src" }
+          }
+
+          .\build\compiler\av.exe build --target android-arm64 examples\basics\android_lib.av -o "$OutArm\libandroid_lib.so"
+          if ($LASTEXITCODE -ne 0) { throw "android-arm64 .so build failed" }
+          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + 8 macos-arm64 + libandroid_lib.so"
+
+      - name: Upload Linux/Android ARM64 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-binaries
+          path: build/arm64_ci
+          retention-days: 7
+
+      - name: Upload macOS ARM64 Mach-O binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-binaries
+          path: build/macos_ci
+          retention-days: 7
+
   linux-x64-exec:
     name: Linux x86-64 (Live Ubuntu Execution & Linux-on-Linux Fixpoint)
     needs: windows-x64
@@ -280,3 +329,93 @@ jobs:
           assert p.wait(timeout=5) == 0
           print("[PASS] Linux native av lsp (initialize, diagnostics, hover, shutdown/exit)")
           PY
+
+  linux-arm64-exec:
+    name: Linux ARM64 & Android .so (Live aarch64 Hardware Execution)
+    needs: windows-x64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Download Linux/Android ARM64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-binaries
+          path: arm64_ci
+
+      - name: Inspect ELF64 AArch64 binaries & .so shared library
+        run: |
+          set -euo pipefail
+          chmod +x arm64_ci/hello arm64_ci/variables_and_types arm64_ci/expressions \
+            arm64_ci/control_flow arm64_ci/functions arm64_ci/floats_strings_arrays \
+            arm64_ci/data_structures arm64_ci/memory_and_errors
+
+          file_out=$(file arm64_ci/hello)
+          echo "$file_out"
+          echo "$file_out" | grep -q "ELF 64-bit LSB executable, ARM aarch64"
+          echo "$file_out" | grep -q "statically linked"
+          readelf -h -l arm64_ci/hello
+
+          so_out=$(file arm64_ci/libandroid_lib.so)
+          echo "$so_out"
+          echo "$so_out" | grep -q "ELF 64-bit LSB shared object, ARM aarch64"
+          readelf --dyn-syms arm64_ci/libandroid_lib.so
+
+      - name: Execute all 8 ARM64 Linux binaries natively & verify Windows parity
+        run: |
+          set -euo pipefail
+          for name in hello variables_and_types expressions control_flow functions \
+                      floats_strings_arrays data_structures memory_and_errors; do
+            echo "=== Running arm64_ci/$name ==="
+            "./arm64_ci/$name" > "/tmp/out_arm64_$name.txt"
+            diff -u "arm64_ci/expected/$name.txt" "/tmp/out_arm64_$name.txt"
+            echo "[PASS] linux-arm64 $name (exact parity with Windows PE32+)"
+          done
+
+      - name: Live-load android-arm64 .so via dlopen/dlsym (ctypes.CDLL)
+        run: |
+          python3 - <<'PY'
+          import ctypes, os
+          lib = ctypes.CDLL(os.path.abspath("arm64_ci/libandroid_lib.so"))
+          lib.avon_add.argtypes = [ctypes.c_int64, ctypes.c_int64]
+          lib.avon_add.restype = ctypes.c_int64
+          lib.avon_fib.argtypes = [ctypes.c_int64]
+          lib.avon_fib.restype = ctypes.c_int64
+          lib.avon_mul_sum.argtypes = [ctypes.c_int64, ctypes.c_int64, ctypes.c_int64]
+          lib.avon_mul_sum.restype = ctypes.c_int64
+          assert lib.avon_add(20, 22) == 42
+          assert lib.avon_fib(10) == 55
+          assert lib.avon_mul_sum(3, 4, 5) == 17
+          print("[PASS] android-arm64 libandroid_lib.so live dlopen/dlsym: avon_add(20,22)=42, avon_fib(10)=55, avon_mul_sum(3,4,5)=17")
+          PY
+
+  macos-arm64-exec:
+    name: macOS ARM64 Apple Silicon (Live Mach-O Execution + Built-in CodeSig)
+    needs: windows-x64
+    runs-on: macos-14
+    steps:
+      - name: Download macOS ARM64 Mach-O binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-binaries
+          path: macos_ci
+
+      - name: Inspect Mach-O headers & verify built-in ad-hoc LC_CODE_SIGNATURE
+        run: |
+          set -euo pipefail
+          chmod +x macos_ci/hello macos_ci/variables_and_types macos_ci/expressions \
+            macos_ci/control_flow macos_ci/functions macos_ci/floats_strings_arrays \
+            macos_ci/data_structures macos_ci/memory_and_errors
+
+          file macos_ci/hello
+          otool -L macos_ci/hello
+          codesign -dv --verbose=2 macos_ci/hello 2>&1 || true
+
+      - name: Execute all 8 Apple Silicon Mach-O binaries directly (no external codesign!)
+        run: |
+          set -euo pipefail
+          for name in hello variables_and_types expressions control_flow functions \
+                      floats_strings_arrays data_structures memory_and_errors; do
+            echo "=== Running macos_ci/$name ==="
+            "./macos_ci/$name" > "/tmp/out_macos_$name.txt"
+            diff -u "macos_ci/expected/$name.txt" "/tmp/out_macos_$name.txt"
+            echo "[PASS] macos-arm64 $name (exact parity with Windows PE32+, zero external codesign!)"
+          done

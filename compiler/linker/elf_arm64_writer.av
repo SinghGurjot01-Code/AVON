@@ -1,0 +1,257 @@
+// AVON Stage 3 Modular Compiler — ARM64 (AArch64) ELF64 Executable & Android .so Writer
+// Emits:
+//   1. elf_arm64_build(s)    (--target linux-arm64):   static zero-libc ET_EXEC EM_AARCH64
+//   2. elf_arm64_so_build(s) (--target android-arm64): PIC ET_DYN EM_AARCH64 shared library (.so)
+//      exporting every `pub fn` in .dynsym / .dynstr / SysV .hash / .dynamic.
+
+import types.types
+import codegen.codegen
+import codegen.codegen_arm64
+import linker.elf_writer
+
+pub fn elf_arm64_build(s: i64) -> bool {
+    let base: i64 = 4194304 // 0x400000
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 4 }
+    let rdata_rva = align_up(4096 + clen, 4096)
+    mut plen = gget(s, 288)
+    if plen == 0 { plen = 1 }
+    let bss_rva = align_up(rdata_rva + plen, 4096)
+    let bss_vs: i64 = 64
+
+    let shstr_foff = align_up(rdata_rva + plen, 16)
+    let shstr_len: i64 = 29
+    let shdr_foff = align_up(shstr_foff + shstr_len, 8)
+    let elf_sz = shdr_foff + 5 * 64
+
+    if elf_sz > 4194304 {
+        diag_err(s, "E013", "ARM64 ELF64 output buffer exceeded")
+        return false
+    }
+
+    a64_apply_fixups(s, base + 4096, base + rdata_rva, base + bss_rva)
+    gset(s, 424, elf_sz)
+
+    let buf = gget(s, 416)
+    mem_zero(buf, elf_sz)
+
+    // ELF64 Header (EM_AARCH64 = 183)
+    u8_set(buf, 0, 127)
+    u8_set(buf, 1, 69)
+    u8_set(buf, 2, 76)
+    u8_set(buf, 3, 70)
+    u8_set(buf, 4, 2)
+    u8_set(buf, 5, 1)
+    u8_set(buf, 6, 1)
+    u8_set(buf, 7, 0)
+    u16_set(buf, 16, 2)   // ET_EXEC
+    u16_set(buf, 18, 183) // EM_AARCH64
+    u32_set(buf, 20, 1)
+    i64_set(buf, 24, base + 4096)
+    i64_set(buf, 32, 64)
+    i64_set(buf, 40, shdr_foff)
+    u32_set(buf, 48, 0)
+    u16_set(buf, 52, 64)
+    u16_set(buf, 54, 56)
+    u16_set(buf, 56, 3)
+    u16_set(buf, 58, 64)
+    u16_set(buf, 60, 5)
+    u16_set(buf, 62, 4)
+
+    elf_write_phdr(buf, 64, 1, 5, 0, base, 4096 + clen, 4096 + clen, 4096)
+    elf_write_phdr(buf, 120, 1, 4, rdata_rva, base + rdata_rva, plen, plen, 4096)
+    elf_write_phdr(buf, 176, 1, 6, 0, base + bss_rva, 0, bss_vs, 4096)
+
+    if gget(s, 400) > 0 { __mem_copy(buf + 4096, gget(s, 392), gget(s, 400)) }
+    if gget(s, 288) > 0 { __mem_copy(buf + rdata_rva, gget(s, 280), gget(s, 288)) }
+
+    __mem_copy(buf + shstr_foff + 1, __str_ptr(".text"), 5)
+    __mem_copy(buf + shstr_foff + 7, __str_ptr(".rdata"), 6)
+    __mem_copy(buf + shstr_foff + 14, __str_ptr(".bss"), 4)
+    __mem_copy(buf + shstr_foff + 19, __str_ptr(".shstrtab"), 9)
+
+    elf_write_shdr(buf, shdr_foff + 64, 1, 1, 6, base + 4096, 4096, clen, 16)
+    elf_write_shdr(buf, shdr_foff + 128, 7, 1, 2, base + rdata_rva, rdata_rva, plen, 8)
+    elf_write_shdr(buf, shdr_foff + 192, 14, 8, 3, base + bss_rva, shdr_foff, bss_vs, 8)
+    elf_write_shdr(buf, shdr_foff + 256, 19, 3, 0, 0, shstr_foff, shstr_len, 1)
+    return true
+}
+
+pub fn elf_sysv_hash(p: i64, n: i64) -> i64 {
+    mut h: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        h = __bit_and(__bit_shl(h, 4) + u8_get(p, i), 4294967295)
+        let g = __bit_and(h, 4026531840) // 0xF0000000
+        if g != 0 {
+            h = __bit_xor(h, __bit_shr(g, 24))
+        }
+        h = __bit_and(h, __bit_xor(g, 4294967295))
+        i = i + 1
+    }
+    return h
+}
+
+pub fn elf_arm64_so_build(s: i64) -> bool {
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 4 }
+    let rdata_off = align_up(4096 + clen, 16)
+    mut plen = gget(s, 288)
+    if plen == 0 { plen = 1 }
+
+    // Collect exported `pub fn` symbols (non-method functions) into .dynstr & .dynsym
+    let fcnt = gget(s, 112)
+    let src = gget(s, 0)
+    let foffs = gget(s, 368)
+
+    let dynstr = __mem_alloc(65536)
+    u8_set(dynstr, 0, 0)
+    mut ds_len: i64 = 1
+
+    let sym_fids = __mem_alloc(16384)
+    let sym_noffs = __mem_alloc(16384)
+    let sym_hashes = __mem_alloc(16384)
+    mut nsyms: i64 = 1 // symbol 0 is STN_UNDEF
+    mut i: i64 = 0
+    while i < fcnt {
+        let fp = gget(s, 104) + __bit_shl(i, 7)
+        if i64_get(fp, 104) != 0 && i64_get(fp, 112) == 0 && nsyms < 1024 {
+            let noff = i64_get(fp, 0)
+            let nlen = i64_get(fp, 8)
+            if ds_len + nlen + 1 < 65536 {
+                let s_off = ds_len
+                __mem_copy(dynstr + s_off, src + noff, nlen)
+                u8_set(dynstr, s_off + nlen, 0)
+                ds_len = s_off + nlen + 1
+                i64_set(sym_fids, __bit_shl(nsyms, 3), i)
+                i64_set(sym_noffs, __bit_shl(nsyms, 3), s_off)
+                i64_set(sym_hashes, __bit_shl(nsyms, 3), elf_sysv_hash(src + noff, nlen))
+                nsyms = nsyms + 1
+            }
+        }
+        i = i + 1
+    }
+
+    let dynsym_off = align_up(rdata_off + plen, 8)
+    let dynsym_sz = nsyms * 24
+    let dynstr_off = align_up(dynsym_off + dynsym_sz, 8)
+    let hash_off = align_up(dynstr_off + ds_len, 4)
+    mut nbuckets = nsyms
+    if nbuckets < 1 { nbuckets = 1 }
+    let hash_sz = (2 + nbuckets + nsyms) * 4
+    let rx_end = hash_off + hash_sz
+
+    let rw_off = align_up(rx_end, 4096)
+    let dyn_off = rw_off
+    let dyn_sz: i64 = 8 * 16 // 8 Elf64_Dyn entries
+    let bss_va = align_up(dyn_off + dyn_sz, 16)
+    let bss_vs: i64 = 64
+
+    let shstr_off = align_up(dyn_off + dyn_sz, 16)
+    // "\0.text\0.rodata\0.dynsym\0.dynstr\0.hash\0.dynamic\0.shstrtab\0" (58 bytes)
+    let shstr_len: i64 = 58
+    let shdr_off = align_up(shstr_off + shstr_len, 8)
+    let elf_sz = shdr_off + 8 * 64
+
+    if elf_sz > 4194304 {
+        diag_err(s, "E013", "Android ARM64 .so output buffer exceeded")
+        return false
+    }
+
+    a64_apply_fixups(s, 4096, rdata_off, bss_va)
+    gset(s, 424, elf_sz)
+
+    let buf = gget(s, 416)
+    mem_zero(buf, elf_sz)
+
+    // ELF64 Header (ET_DYN = 3, EM_AARCH64 = 183)
+    u8_set(buf, 0, 127)
+    u8_set(buf, 1, 69)
+    u8_set(buf, 2, 76)
+    u8_set(buf, 3, 70)
+    u8_set(buf, 4, 2)
+    u8_set(buf, 5, 1)
+    u8_set(buf, 6, 1)
+    u8_set(buf, 7, 0)
+    u16_set(buf, 16, 3)   // ET_DYN
+    u16_set(buf, 18, 183) // EM_AARCH64
+    u32_set(buf, 20, 1)
+    i64_set(buf, 24, 0)   // e_entry = 0 for shared library
+    i64_set(buf, 32, 64)
+    i64_set(buf, 40, shdr_off)
+    u32_set(buf, 48, 0)
+    u16_set(buf, 52, 64)
+    u16_set(buf, 54, 56)
+    u16_set(buf, 56, 3)   // 3 PHDRs: PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC
+    u16_set(buf, 58, 64)
+    u16_set(buf, 60, 8)   // 8 sections
+    u16_set(buf, 62, 7)   // .shstrtab = section 7
+
+    elf_write_phdr(buf, 64, 1, 5, 0, 0, rx_end, rx_end, 4096)
+    elf_write_phdr(buf, 120, 1, 6, rw_off, rw_off, dyn_sz, dyn_sz + 16 + bss_vs, 4096)
+    elf_write_phdr(buf, 176, 2, 6, dyn_off, dyn_off, dyn_sz, dyn_sz, 8)
+
+    if gget(s, 400) > 0 { __mem_copy(buf + 4096, gget(s, 392), gget(s, 400)) }
+    if gget(s, 288) > 0 { __mem_copy(buf + rdata_off, gget(s, 280), gget(s, 288)) }
+
+    // Write .dynsym & SysV .hash
+    u32_set(buf, hash_off, nbuckets)
+    u32_set(buf, hash_off + 4, nsyms)
+    let buckets_off = hash_off + 8
+    let chains_off = buckets_off + nbuckets * 4
+
+    i = 1
+    while i < nsyms {
+        let fid = i64_get(sym_fids, __bit_shl(i, 3))
+        let soff = i64_get(sym_noffs, __bit_shl(i, 3))
+        let hval = i64_get(sym_hashes, __bit_shl(i, 3))
+        let ent = dynsym_off + i * 24
+        u32_set(buf, ent + 0, soff)
+        u8_set(buf, ent + 4, 18) // STB_GLOBAL (1<<4) | STT_FUNC (2)
+        u8_set(buf, ent + 5, 0)  // STV_DEFAULT
+        u16_set(buf, ent + 6, 1) // shndx = 1 (.text)
+        i64_set(buf, ent + 8, 4096 + i64_get(foffs, __bit_shl(fid, 3)))
+        i64_set(buf, ent + 16, 4)
+
+        let bidx = hval % nbuckets
+        let prev = u32_get(buf, buckets_off + bidx * 4)
+        u32_set(buf, buckets_off + bidx * 4, i)
+        u32_set(buf, chains_off + i * 4, prev)
+        i = i + 1
+    }
+    __mem_copy(buf + dynstr_off, dynstr, ds_len)
+
+    // Write .dynamic entries
+    i64_set(buf, dyn_off + 0, 4);   i64_set(buf, dyn_off + 8, hash_off)     // DT_HASH
+    i64_set(buf, dyn_off + 16, 5);  i64_set(buf, dyn_off + 24, dynstr_off)  // DT_STRTAB
+    i64_set(buf, dyn_off + 32, 6);  i64_set(buf, dyn_off + 40, dynsym_off)  // DT_SYMTAB
+    i64_set(buf, dyn_off + 48, 10); i64_set(buf, dyn_off + 56, ds_len)      // DT_STRSZ
+    i64_set(buf, dyn_off + 64, 11); i64_set(buf, dyn_off + 72, 24)          // DT_SYMENT
+    i64_set(buf, dyn_off + 80, 30); i64_set(buf, dyn_off + 88, 8)           // DT_FLAGS = DF_BIND_NOW
+    i64_set(buf, dyn_off + 96, 0);  i64_set(buf, dyn_off + 104, 0)          // DT_NULL
+
+    // .shstrtab: 1=".text" 7=".rodata" 15=".dynsym" 23=".dynstr" 31=".hash" 37=".dynamic" 46=".shstrtab"
+    __mem_copy(buf + shstr_off + 1, __str_ptr(".text"), 5)
+    __mem_copy(buf + shstr_off + 7, __str_ptr(".rodata"), 7)
+    __mem_copy(buf + shstr_off + 15, __str_ptr(".dynsym"), 7)
+    __mem_copy(buf + shstr_off + 23, __str_ptr(".dynstr"), 7)
+    __mem_copy(buf + shstr_off + 31, __str_ptr(".hash"), 5)
+    __mem_copy(buf + shstr_off + 37, __str_ptr(".dynamic"), 8)
+    __mem_copy(buf + shstr_off + 46, __str_ptr(".shstrtab"), 9)
+
+    elf_write_shdr(buf, shdr_off + 64, 1, 1, 6, 4096, 4096, clen, 16)
+    elf_write_shdr(buf, shdr_off + 128, 7, 1, 2, rdata_off, rdata_off, plen, 8)
+    elf_write_shdr(buf, shdr_off + 192, 15, 11, 2, dynsym_off, dynsym_off, dynsym_sz, 8)
+    u32_set(buf, shdr_off + 192 + 40, 4) // sh_link = .dynstr
+    u32_set(buf, shdr_off + 192 + 44, 1) // sh_info = 1
+    i64_set(buf, shdr_off + 192 + 56, 24)
+    elf_write_shdr(buf, shdr_off + 256, 23, 3, 2, dynstr_off, dynstr_off, ds_len, 1)
+    elf_write_shdr(buf, shdr_off + 320, 31, 5, 2, hash_off, hash_off, hash_sz, 4)
+    u32_set(buf, shdr_off + 320 + 40, 3) // sh_link = .dynsym
+    i64_set(buf, shdr_off + 320 + 56, 4)
+    elf_write_shdr(buf, shdr_off + 384, 37, 6, 3, dyn_off, dyn_off, dyn_sz, 8)
+    u32_set(buf, shdr_off + 384 + 40, 4) // sh_link = .dynstr
+    i64_set(buf, shdr_off + 384 + 56, 16)
+    elf_write_shdr(buf, shdr_off + 448, 46, 3, 0, 0, shstr_off, shstr_len, 1)
+    return true
+}
