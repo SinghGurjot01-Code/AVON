@@ -26,7 +26,13 @@
 - **Canonical modular Stage 3 `v1.0.0` (`build\compiler\av.exe`):** **`267/267 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
 - **Combined Automated Suite:** **`380/380 passed, 0 failed`**
-- **Windows GUI Setup Wizard (`avon-v1.0.0-windows-x86_64-setup.exe`):** Built via Inno Setup 6 (`2.49 MB`), silent install + `av run hello.av` + silent uninstall verified cleanly.
+- **Windows GUI Setup Wizard (`avon-v1.0.0-windows-x86_64-setup.exe`):** Built via Inno Setup 6, silent install + `av run hello.av` + silent uninstall verified locally; published on [GitHub Release `v1.0.0`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.0.0) (workflow `51910190901`).
+- **Published `v1.0.0` Release SHA-256 Checksums:**
+  - `avon-v1.0.0-windows-x86_64-setup.exe`: `446978F4D5D685891EA93E99FCE892CBB1BB9EC23BB31272C605D4DDFD0ED4FE`
+  - `avon-v1.0.0-windows-x86_64.zip`: `B32D6834873AE29D053A0274D62F9C2C6727197745C97BBC94C1DC020F2C93C4`
+  - `bin/av.exe`: `32C67F3132CAAD7D428001F737587019E3B7F5E8DE2AD64F7DCEE95B63573E63` (bit-for-bit identical between local Windows 11 and GitHub `windows-latest`!)
+  - `avon-v1.0.0-linux-x86_64.tar.gz`: `82A55D86D163940FDED2F51B375675C94A4DB76AFBDA4D6F81C8F31D1FA902E1`
+  - `bin/av`: `F8D2918470E8FA8171186B404610CC1ECAA7DC04FBA9C84218DAE3C41EE5E743`
 - **Live 4-Platform Hardware CI (`51909886080` — ALL 4 GREEN):** Windows x86-64 (`windows-latest`), Linux x86-64 (`ubuntu-latest`), Linux ARM64 & Android ARM64 `.so` (`ubuntu-24.04-arm`), macOS Apple Silicon ARM64 Mach-O with built-in SHA-256 `LC_CODE_SIGNATURE` (`macos-15`).
 - **Honest Cross-Language Benchmarks:** Recorded in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (Windows 11 x86-64 local + Ubuntu x86-64 CI).
 
