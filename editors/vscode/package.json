@@ -1,9 +1,9 @@
 {
   "name": "avon-lang",
-  "displayName": "AVON Language Support",
+  "displayName": "AVON — Compiler, Runner & LSP (by LaRoft)",
   "description": "Official AVON (.av) language support: one-click Run & Build, file icon logo, live av lsp diagnostics/hover/go-to-def/completion, syntax highlighting, and snippets.",
   "version": "1.1.0",
-  "publisher": "laroft",
+  "publisher": "singhgurjot01",
   "icon": "icons/avon-icon.png",
   "license": "MIT",
   "homepage": "https://github.com/SinghGurjot01-Code/AVON",
