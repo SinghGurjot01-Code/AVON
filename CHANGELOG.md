@@ -12,9 +12,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
   - `--target linux-arm64`: Static zero-libc ELF64 (`ET_EXEC`, `EM_AARCH64 = 183`, 3 `PT_LOAD` segments), live-verified on `ubuntu-24.04-arm` hardware.
   - `--target android-arm64`: Position-independent ELF64 shared library `.so` (`ET_DYN`, `EM_AARCH64 = 183`, `.dynsym`/`.dynstr`/SysV `.hash`/`.dynamic` exporting all `pub fn` symbols for `dlopen`/`dlsym`/JNI), with example [examples/basics/android_lib.av](examples/basics/android_lib.av) live-verified via `ctypes.CDLL` on `ubuntu-24.04-arm`.
 - **Apple Silicon macOS ARM64 Mach-O Writer & Pure-AVON FIPS 180-4 SHA-256 Ad-Hoc Code Signer ([compiler/linker/macho_writer.av](compiler/linker/macho_writer.av), 16th Stage 3 module):**
-  - `--target macos-arm64`: Native 16 KiB-aligned Mach-O 64-bit (`MH_EXECUTE`, `CPU_TYPE_ARM64`, `__PAGEZERO`, `__TEXT`, `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER /usr/lib/dyld`, `LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib`, `LC_BUILD_VERSION`, `LC_MAIN`) with built-in pure-AVON SHA-256 `LC_CODE_SIGNATURE` (`CS_SuperBlob` + `CS_CodeDirectory`), executing directly on Apple Silicon (`macos-latest`) with zero external `codesign` or Xcode tools.
-- **4-Architecture Live Hardware CI & Verified `v0.9.5` Fixpoint:**
-  - Expanded `.github/workflows/ci.yml` to 4 live hardware jobs (`windows-latest`, `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`).
+  - `--target macos-arm64`: Native 16 KiB-aligned Mach-O 64-bit (`MH_EXECUTE`, `CPU_TYPE_ARM64`, `__PAGEZERO`, `__TEXT`, `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER /usr/lib/dyld`, `LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib`, `LC_BUILD_VERSION`, `LC_MAIN`) with built-in pure-AVON SHA-256 `LC_CODE_SIGNATURE` (`CS_SuperBlob` + `CS_CodeDirectory`, every 4096B page hash cryptographically verified against Python `hashlib.sha256` in `264/264` tests; live `macos-15` job wired in CI).
+- **Multi-Architecture Hardware CI & Verified `v0.9.5` Fixpoint:**
+  - Expanded `.github/workflows/ci.yml` with live hardware jobs on `windows-latest`, `ubuntu-latest`, `ubuntu-24.04-arm` (all 3 verified green: 8/8 Linux ARM64 parity binaries + live `ctypes.CDLL` `libandroid_lib.so` execution), and `macos-15` (wired for Apple Silicon live execution).
   - Expanded `tools/test/run_tests.py` to **264/264 passed** (`113/113` on `av1`).
   - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,453,568 B`, SHA-256 `A63C60D6A8A8B3E0CAC009DC466367074797141CE808DBD06AF1AA058CFDAD96`.
 

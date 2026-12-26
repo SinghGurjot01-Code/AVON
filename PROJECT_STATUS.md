@@ -25,7 +25,7 @@
 
 - **Canonical modular Stage 3 `v0.9.5` (`build\compiler\av.exe`):** **`264/264 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Targets Verified Live on Real Hardware CI:** Windows x86-64 (`windows-latest`), Linux x86-64 (`ubuntu-latest`), Linux ARM64 & Android ARM64 `.so` (`ubuntu-24.04-arm`), macOS Apple Silicon ARM64 Mach-O with built-in SHA-256 `LC_CODE_SIGNATURE` (`macos-latest`)
+- **Targets Verified Live on Real Hardware CI:** Windows x86-64 (`windows-latest`), Linux x86-64 (`ubuntu-latest`), Linux ARM64 & Android ARM64 `.so` (`ubuntu-24.04-arm` — all 8 ARM64 binaries byte-for-byte parity + live `ctypes.CDLL` `dlopen`/`dlsym`); macOS Apple Silicon Mach-O (`--target macos-arm64`) headers & every 4096B SHA-256 `CS_CodeDirectory` page hash verified in `264/264` tests (`macos-15` live job wired in CI)
 
 ---
 
