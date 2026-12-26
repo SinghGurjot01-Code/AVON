@@ -1,9 +1,9 @@
-﻿# AVON v1.1.0 Release Packager (Windows x86-64)
+﻿# AVON v1.2.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "1.1.0"
+$Version = "1.2.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage3.ps1 first."
@@ -84,14 +84,16 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 @'
-# AVON v__VERSION__ — Developer App Packaging & Register-Allocated Native Codegen
+# AVON v__VERSION__ — Compiler Excellence
 
 **AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 17-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
 
 ## Highlights
-- **x86-64 Callee-Saved Register Allocation (`r12`–`r15`) & Direct Immediate Operands:** Loop-weighted local allocator keeping the top 4 hot scalar locals in `r12`–`r15` across calls plus direct `imm8`/`imm32` ALU, shift, multiply, and compare fusion (skipping single-use `op 13` temps) — **3.07x faster** on Windows `arith(50M)` (`448.1 ms -> 146.0 ms`), **1.75x faster** on `fib(35)`, and **1.73x faster** on `sieve(100k)` while keeping **100% checked integer overflow traps enabled in `--release`**.
-- **Developer App Packaging (`av package [--installer]`):** New 17th compiler module (`compiler/package/package.av`) reading `[package]` and `[installer]` from `av.toml`, building a `--release` binary, emitting a portable bundle + `install.ps1`/`install.sh` + customized Inno Setup 6 `.iss`, and compiling standalone Windows GUI Setup Wizards when `--installer` is passed (`examples/packager_demo/`).
-- **Verified Fixpoints & Tests:** `382/382` automated tests (`269/269` Stage 3 + `113/113` Stage 1), live 4-platform hardware CI (`windows-latest`, `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15`).
+- **Compiler Warnings & Sharper Diagnostics:** New `W001` (unused local), `W002` (unnecessary `mut`), and `W003` (unreachable statement) warnings, `--deny-warnings` strict gate, `E021` expected/found type notes with cast hints, and `av lsp` `severity: 2` warning squiggles in VS Code (`LaRoft.avon-lang`).
+- **Safety-Preserving A-IR Optimizer:** Small scalar leaf-function inlining (`--release`), straight-line scalar copy propagation, direct-store fusion, and local dead-store elimination — shrinking the self-hosted compiler binary by **-21.6%** vs `v1.1.0` while keeping **100% checked integer overflow and bounds traps enabled**.
+- **PE32+ Header CheckSum & ARM64 Register Caching:** Standard PE32+ `OptionalHeader.CheckSum` (verified via Windows `imagehlp!CheckSumMappedFile`) and ARM64 loop-weighted callee-saved register allocation (`x19`–`x22`) across `linux-arm64`, `macos-arm64`, and `android-arm64`.
+- **Opt-In VS Code Integration & Refreshed Docs:** Updated `ROADMAP.md` (`v1.2.0`–`v2.0.0`), `docs/TUTORIAL.md`, `docs/INSTALL.md`, and safe opt-in VS Code extension installation in `avon_setup.iss` and `install.ps1`.
+- **Verified Fixpoints & Tests:** `388/388` automated tests (`275/275` Stage 3 + `113/113` Stage 1), 0 warnings under `av check --deny-warnings compiler/main.av`.
 
 ## Verified Windows Checksums (SHA-256)
 - `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`

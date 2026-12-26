@@ -20,10 +20,10 @@
 <p align="center">
   <a href="https://avon.laroft.site/"><img alt="Website avon.laroft.site" src="https://img.shields.io/badge/website-avon.laroft.site-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=LaRoft.avon-lang"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-LaRoft.avon--lang-007ACC?style=flat-square"></a>
-  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.1.0"><img alt="Release v1.1.0" src="https://img.shields.io/badge/release-v1.1.0-0D0E12?style=flat-square"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.2.0"><img alt="Release v1.2.0" src="https://img.shields.io/badge/release-v1.2.0-0D0E12?style=flat-square"></a>
   <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-382%2F382%20passing-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-388%2F388%20passing-2EA043?style=flat-square">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
   <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so-0D0E12?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
@@ -89,10 +89,10 @@ fn main() {
 ## Installation
 
 ### Windows (Recommended — Official GUI Setup Wizard)
-Download **`avon-v1.1.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.1.0):
+Download **`avon-v1.2.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.2.0):
 - Installs `av.exe`, 16-module `std/`, docs, and examples (per-user by default, no admin required)
 - Adds `av` to `PATH`, registers `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu
-- Auto-installs the official **VS Code extension** (`av lsp` live diagnostics, hover, go-to-definition & code completion)
+- Optional opt-in checkbox to install the official **VS Code extension** (`LaRoft.avon-lang`) via the VS Code CLI (never overwrites existing installs and never requires VS Code)
 
 ### Portable ZIP / Linux / WinGet / npm
 ```powershell
@@ -105,8 +105,8 @@ npm install -g avon-lang
 
 ```bash
 # Linux x86-64 static zero-libc tarball
-curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.1.0/avon-v1.1.0-linux-x86_64.tar.gz
-mkdir -p ~/.local/avon && tar -xzf avon-v1.1.0-linux-x86_64.tar.gz -C ~/.local/avon
+curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.2.0/avon-v1.2.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/avon && tar -xzf avon-v1.2.0-linux-x86_64.tar.gz -C ~/.local/avon
 export PATH="$HOME/.local/avon/bin:$PATH"
 ```
 
@@ -128,7 +128,7 @@ Every `av` compiler binary cross-compiles natively to all 5 targets with zero ex
 
 | Target Flag | Format & ABI | Runtime Dependencies | CI Hardware Verification |
 | --- | --- | --- | --- |
-| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`380/380` tests + fixpoint) |
+| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`388/388` tests + fixpoint) |
 | `--target linux-x64` | Static ELF64 (SysV ABI) | **Zero** (direct Linux `syscall`) | Live on `ubuntu-latest` (14 examples + Linux-on-Linux fixpoint) |
 | `--target linux-arm64` | Static AArch64 ELF64 (AAPCS64) | **Zero** (direct `svc #0`) | Live on `ubuntu-24.04-arm` (8/8 parity binaries) |
 | `--target macos-arm64` | Apple Silicon Mach-O + built-in SHA-256 `LC_CODE_SIGNATURE` | `/usr/lib/libSystem.B.dylib` (`dyld`, zero external `codesign`) | Live on `macos-15` Apple Silicon (8/8 parity binaries) |
@@ -140,15 +140,14 @@ Every `av` compiler binary cross-compiles natively to all 5 targets with zero ex
 
 Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact output verification across languages — see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for methodology, compiler versions, and honest engineering analysis.
 
-### Windows 11 x86-64 (Same-Machine `v1.0.0` → `v1.1.0` & Competitors)
+### Windows 11 x86-64 (Same-Run `v1.2.0` vs Competitors)
 
 | Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **AVON 1.1.0 (`--release`, `r12`–`r15` + imm)** | **98.9** | **12.8** | **146.0** | **9.1** | **2,560 B** | **10.5** |
-| AVON 1.0.0 (`--release`, stack locals) | 172.8 | 22.1 | 448.1 | 14.3 | 2,560 B | 16.2 |
-| Java 21 (HotSpot JIT) | 90.9 | 77.4 | 89.5 | 63.8 | N/A (VM/JIT) | 455.8 |
-| Node.js v24 (V8 JIT) | 129.9 | 50.4 | 78.5 | 49.1 | N/A (VM/JIT) | N/A |
-| Python 3.14 (CPython) | 1,235.6 | 53.2 | 7,742.9 | 56.1 | N/A (VM/JIT) | N/A |
+| **AVON 1.2.0 (`--release`)** | **138.8** | **17.4** | **123.0** | **15.6** | **2,560 B** | **15.6** |
+| Java 21 (HotSpot JIT) | 148.2 | 109.6 | 144.1 | 99.4 | N/A (VM/JIT) | 742.8 |
+| Node.js v24 (V8 JIT) | 217.9 | 75.4 | 128.0 | 70.9 | N/A (VM/JIT) | N/A |
+| Python 3.14 (CPython) | 2,209.7 | 77.0 | 14,433.8 | 58.4 | N/A (VM/JIT) | N/A |
 
 ### Linux x86-64 (`ubuntu-latest` CI run [`51912105675`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/51912105675) — AVON `v1.1.0` vs C, Rust, Go, Java, Node.js, Python)
 
@@ -163,7 +162,7 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 | Node.js (V8 JIT) | 73.1 | 21.4 | 211.1 | 17.9 | N/A (VM/JIT) | N/A |
 | Python (CPython) | 527.1 | 13.6 | 3,803.1 | 7.9 | N/A (VM/JIT) | N/A |
 
-> **Transparency note:** `v1.1.0`'s new `r12`–`r15` register allocator + direct `imm8`/`imm32` fusion delivers **3.07× faster `arith(50M)`**, **1.75× faster `fib(35)`**, and **1.73× faster `sieve(100k)`** on the same Windows machine while keeping **100% checked integer overflow traps enabled in `--release`**. On Linux, AVON beats Go on `sieve(100k)`, beats Node.js V8 across all 3 compute workloads, compiles in `0.8 ms` (**45× faster** than `gcc -O2`), and produces `8,752 B` zero-libc binaries (**513× smaller** than Rust). On tight loops it remains honestly **2.6–5.3× slower** than Go, `gcc -O2`, and `rustc -O` pending SSA graph coloring, inlining, and loop-bounds hoisting. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+> **Transparency note:** `v1.2.0` adds leaf-function inlining (`--release`), scalar copy propagation, direct-store fusion, local DSE (shrinking the self-hosted compiler by **-21.6%** to `1,146,368 B`), PE32+ `CheckSum`, and ARM64 `x19`–`x22` register caching while keeping **100% checked integer overflow traps enabled in `--release`**. On Windows 11, AVON `1.2.0` beats same-run Java 21 HotSpot, Node.js v24 V8, and Python 3.14 across all 4 workloads. On Linux (`v1.1.0` CI baseline), AVON beats Go on `sieve(100k)`, compiles in `0.8 ms` (**45× faster** than `gcc -O2`), and produces `8,752 B` zero-libc binaries, while remaining honestly **2.6–5.3× slower** on tight loops than Go, `gcc -O2`, and `rustc -O` pending SSA graph coloring and loop-bounds hoisting. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ---
 

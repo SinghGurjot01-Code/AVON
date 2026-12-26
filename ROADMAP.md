@@ -43,7 +43,7 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 
 | Version | Milestone | Status | Scope & Acceptance Focus |
 | --- | --- | --- | --- |
-| **v1.2.0** | **Compiler Excellence** | **In Progress** | Staged docs & packaging hygiene (Stage 1); compiler warning system (`diag_warn`, unused var/mut/unreachable warnings, LSP warning severity) & sharper type/borrow diagnostics (Stage 2); safety-preserving A-IR optimizer passes (small leaf-function inlining, dead-store elimination, copy propagation, strictly proven-safe loop bounds-check hoisting — never removing unproven overflow/bounds traps) with Debug-vs-Release differential tests (Stage 3); ARM64 `x19`–`x26` register caching & PE32+ header checksum/structure validation (Stage 4); full self-hosting fixpoint & honest benchmark comparison (Stage 5). |
+| **v1.2.0** | **Compiler Excellence** | **Completed (Release Ready)** | Staged docs & opt-in VS Code packaging (Stage 1); `W001`–`W003` warnings, `--deny-warnings`, `E021` type notes & `av lsp` warning severity (Stage 2); safety-preserving A-IR optimizer passes — leaf-function inlining (`--release`), scalar copy propagation, direct-store fusion & local DSE — shrinking `av.exe` by **-21.6%** (`1,462,784 B -> 1,146,368 B`) while keeping checked overflow/bounds traps enabled (Stage 3); PE32+ `OptionalHeader.CheckSum` (`imagehlp`-verified) & ARM64 `x19`–`x22` register caching (Stage 4); full self-hosting fixpoint & benchmarks (`388/388` tests) (Stage 5). |
 | **v1.3.0** | **Language Maturity** | **Planned** | Trait & generic constraint diagnostics, pattern-matching & closure ergonomics, typed error helpers, richer `av lsp` (find references, rename, formatting) and VS Code extension polish. |
 | **v1.4.0** | **Cross-Platform Foundation** | **Planned** | C ABI / FFI (`extern "C"`), multi-target `av.toml` profiles, macOS `.app` & Linux `.deb` app packaging in `av package`, expanded ARM64 stdlib parity, and audited cross-target CI. |
 | **v1.5.0** | **AVON Core & Freestanding** | **Planned** | Core/std/platform separation, `--freestanding` no-runtime compilation mode, explicit allocator interfaces (stack/static/arena/pool), and compile-time target capability diagnostics. |
@@ -56,11 +56,11 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 
 ---
 
-## Current Target Support Classification (`v1.1.0`)
+## Current Target Support Classification (`v1.2.0`)
 
 | Target | Classification | Verification Status |
 | --- | --- | --- |
-| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), full 382-test suite & `windows-latest` CI. |
+| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, full `388/388` test suite & `windows-latest` CI. |
 | `linux-x64` (static ELF64) | **Supported** | Native host compiler, verified Linux-on-Linux fixpoint, full syscall parity & `ubuntu-latest` CI. |
 | `linux-arm64` (static ELF64) | **Supported (subset)** | Cross-compiled by `av`, executed natively on `ubuntu-24.04-arm` CI (core language + subset of stdlib). |
 | `macos-arm64` (Mach-O + CodeSig) | **Supported (subset)** | Cross-compiled by `av` with built-in SHA-256 ad-hoc `LC_CODE_SIGNATURE`, executed natively on `macos-15` CI. |

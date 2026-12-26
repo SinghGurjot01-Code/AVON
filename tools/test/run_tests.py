@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V110 = "avon 1.1." in _ver_out
+    IS_V120 = "avon 1.2." in _ver_out
+    IS_V110 = IS_V120 or ("avon 1.1." in _ver_out)
     IS_V100 = IS_V110 or ("avon 1.0." in _ver_out)
     IS_V095 = IS_V100 or ("avon 0.9.5" in _ver_out)
     IS_V090 = IS_V095 or ("avon 0.9." in _ver_out)
@@ -193,7 +194,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V110:
+        if IS_V120:
+            exp_ver = "avon 1.2."
+        elif IS_V110:
             exp_ver = "avon 1.1."
         elif IS_V100:
             exp_ver = "avon 1.0."
@@ -4097,7 +4100,7 @@ fn main() {
 
                                                 def t_v100_toolchain_and_installer_gate():
                                                     rv = run([AV_EXE, "--version"])
-                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout), rv.stdout
+                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout or "avon 1.2." in rv.stdout), rv.stdout
                                                     rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
                                                     assert rd.returncode == 0, rd.stderr
                                                     rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
@@ -4292,9 +4295,10 @@ fn main() {
                                                         assert '"severity":2' in out and '"code":"W001"' in out and '"code":"W002"' in out, out
                                                         return "av lsp emits severity:2 for W001 & W002 ok"
 
-                                                    test("v120/warnings_W001_W002_W003_and_deny", t_v120_warnings_W001_W002_W003_and_deny)
-                                                    test("v120/diag_type_mismatch_expected_found", t_v120_diag_type_mismatch_expected_found)
-                                                    test("v120/lsp_warning_severity_2", t_v120_lsp_warning_severity_2)
+                                                    if IS_V120:
+                                                        test("v120/warnings_W001_W002_W003_and_deny", t_v120_warnings_W001_W002_W003_and_deny)
+                                                        test("v120/diag_type_mismatch_expected_found", t_v120_diag_type_mismatch_expected_found)
+                                                        test("v120/lsp_warning_severity_2", t_v120_lsp_warning_severity_2)
 
                                                     def t_v120_opt_leaf_inline_and_diff_debug_release():
                                                         src = os.path.join(OUT_DIR, "v120_inline.av")
@@ -4396,8 +4400,9 @@ fn main() {
                                                         assert e_rel.stdout == f"{expected}\n", repr(e_rel.stdout)
                                                         return "copy-prop read-before-overwrite, DSE, &mut safety, floats & Debug==Release ok"
 
-                                                    test("v120/opt_leaf_inline_and_diff_debug_release", t_v120_opt_leaf_inline_and_diff_debug_release)
-                                                    test("v120/opt_copy_prop_store_fusion_dse_safety", t_v120_opt_copy_prop_store_fusion_dse_safety)
+                                                    if IS_V120:
+                                                        test("v120/opt_leaf_inline_and_diff_debug_release", t_v120_opt_leaf_inline_and_diff_debug_release)
+                                                        test("v120/opt_copy_prop_store_fusion_dse_safety", t_v120_opt_copy_prop_store_fusion_dse_safety)
 
                                                     def t_v120_pe_checksum_and_arm64_regalloc():
                                                         import ctypes
@@ -4470,7 +4475,8 @@ fn main() {
                                                         assert a1[:4] == b"\x7fELF" and struct.unpack_from("<H", a1, 16)[0] == 3 and struct.unpack_from("<H", a1, 18)[0] == 183
                                                         return "imagehlp CheckSumMappedFile (av.exe + hello.exe) & ARM64 x19-x22 regalloc/determinism ok"
 
-                                                    test("v120/pe_checksum_and_arm64_regalloc", t_v120_pe_checksum_and_arm64_regalloc)
+                                                    if IS_V120:
+                                                        test("v120/pe_checksum_and_arm64_regalloc", t_v120_pe_checksum_and_arm64_regalloc)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

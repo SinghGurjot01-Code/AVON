@@ -3,6 +3,31 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.2.0] — 2026-12-27 (Compiler Excellence — Warnings, Safety-Preserving Optimizer, PE32+ CheckSum & ARM64 Register Allocation)
+
+### Added
+- **Compiler Warning System & Sharper Diagnostics ([compiler/types/types.av](compiler/types/types.av), [compiler/semantic/semantic.av](compiler/semantic/semantic.av), [compiler/lsp/lsp.av](compiler/lsp/lsp.av), [editors/vscode/extension.js](editors/vscode/extension.js)):**
+  - Added non-fatal compiler warnings `W001` (unused local variable, suppressed for `_`-prefixed names and `Box`/`Vec`/drop-bearing RAII guards), `W002` (unnecessary `mut` on never-mutated/never-`&mut`-borrowed local), and `W003` (unreachable statement after `return`/`break`/`continue`/`panic`).
+  - Added `--deny-warnings` CLI flag across `av build`, `av run`, and `av check` (exits non-zero if any warning is emitted; the 17-module self-hosted compiler itself passes `av check --deny-warnings compiler/main.av` with `0` warnings).
+  - Upgraded `E021` type mismatch diagnostics with `note: expected '<T>', found '<U>'` and actionable scalar cast suggestions (`help: use an explicit 'as <T>' cast`).
+  - Wired `av lsp` to emit LSP `severity: 2` (Warning) diagnostics and updated the VS Code extension (`LaRoft.avon-lang` `1.2.0`) to render yellow warning squiggles alongside red error squiggles.
+- **Safety-Preserving A-IR Optimizer Passes ([compiler/optimizer/optimizer.av](compiler/optimizer/optimizer.av)):**
+  - **Pass 0 (`--release`):** Small scalar leaf-function inlining (cloning callee IR with fresh temp/local/label IDs for pure scalar leaf functions with `<= 28` ops and zero calls/aggregates), keeping checked integer overflow traps intact inside inlined bodies.
+  - **Pass 2b:** Straight-line scalar copy propagation across basic blocks (strictly guarded against `addr_taken`, read-before-overwrite aliasing, and clobbered sources).
+  - **Pass 2c:** Direct-store fusion eliminating redundant temporary-to-local copies after pure producing instructions.
+  - **Pass 2d:** Local dead-store elimination removing unread scalar stores overwritten within the same basic block.
+  - **Measured Compiler Footprint Impact:** Self-hosted `av.exe` shrank **-21.6%** vs `v1.1.0` (`1,462,784 B -> 1,146,368 B`) and **-37.4%** vs unoptimized `av3_gen1.exe` (`1,829,888 B`); native Linux x64 host `av` shrank **-21.5%** (`1,466,592 B -> 1,151,616 B`).
+- **PE32+ Header `CheckSum` & ARM64 Callee-Saved Register Caching ([compiler/linker/pe_writer.av](compiler/linker/pe_writer.av), [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):**
+  - Added `pe_compute_checksum` writing the standard PE32+ `OptionalHeader.CheckSum` (offset `216`, 16-bit one's-complement folded sum `+ pe_sz`), verified against Windows `imagehlp!CheckSumMappedFile` on both `av.exe` and generated executables.
+  - Added AAPCS64 loop-weighted callee-saved register allocation (`x19`–`x22`) in the ARM64 backend using `analyze_fn_regs`, saving/restoring in `[x29 - 16 .. -40]` (`stur`/`ldur`) across `linux-arm64`, `macos-arm64`, and `android-arm64`.
+- **Strategic Roadmap, Refreshed Docs & Opt-In VS Code Packaging ([ROADMAP.md](ROADMAP.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [docs/INSTALL.md](docs/INSTALL.md), [installer/avon_setup.iss](installer/avon_setup.iss), [tools/scripts/install.ps1](tools/scripts/install.ps1), [dist/npm/scripts/install.js](dist/npm/scripts/install.js)):**
+  - Established the `v1.2.0`–`v2.0.0` strategic roadmap and target support matrix.
+  - Replaced raw `.vscode/extensions/` folder copying with safe, opt-in VS Code CLI installation (`code --install-extension LaRoft.avon-lang`) that never overwrites existing installs and never requires VS Code.
+- **Tests & Verified `v1.2.0` Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **388/388 passed** (`275/275` Stage 3 + `113/113` Stage 1), adding `v120/warnings_W001_W002_W003_and_deny`, `v120/diag_type_mismatch_expected_found`, `v120/lsp_warning_severity_2`, `v120/opt_leaf_inline_and_diff_debug_release`, `v120/opt_copy_prop_store_fusion_dse_safety`, and `v120/pe_checksum_and_arm64_regalloc`.
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,146,368 B`, SHA-256 `9D0BAE1A347517F9170F3FB558EA339FC709DAA6BA6140B59332EED06A576889` (also verified via pure-AVON `tools/build/selfhost.av` in `3,078 ms`).
+  - Native Linux x64 host binary `av`: `1,151,616 B`, SHA-256 `BB90D3DC20FC1488AD5D6C3FC5D528D13756FEC0D4D4814819EA31F3497AFF89`.
+
 ## [1.1.0] — 2026-12-26 (Developer App Packaging `av package --installer` & x86-64 Register Allocation / Immediate Fusion)
 
 ### Added
