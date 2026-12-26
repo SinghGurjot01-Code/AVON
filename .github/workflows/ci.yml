@@ -390,7 +390,7 @@ jobs:
   macos-arm64-exec:
     name: macOS ARM64 Apple Silicon (Live Mach-O Execution + Built-in CodeSig)
     needs: windows-x64
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Download macOS ARM64 Mach-O binaries
         uses: actions/download-artifact@v4

@@ -194,14 +194,14 @@ pub fn a64_adrp_add(s: i64, rd: i64, kind: i64, idx: i64) {
 }
 
 pub fn a64_ext_x9(s: i64, ty: i64) {
-    if ty == 2 { a64_w(s, 2470452361) }      // sxtb x9, w9 = 0x93401D29
-    else if ty == 3 { a64_w(s, 2470460553) } // sxth x9, w9 = 0x93403D29
-    else if ty == 4 { a64_w(s, 2470476937) } // sxtw x9, w9 = 0x93407D29
+    if ty == 2 { a64_w(s, 2470452521) }      // sxtb x9, w9 = 0x93401D29
+    else if ty == 3 { a64_w(s, 2470460713) } // sxth x9, w9 = 0x93403D29
+    else if ty == 4 { a64_w(s, 2470477097) } // sxtw x9, w9 = 0x93407D29
     else if ty == 7 { a64_w(s, 1392516393) } // uxtb w9, w9 = 0x53001D29
     else if ty == 8 { a64_w(s, 1392524585) } // uxth w9, w9 = 0x53003D29
     else if ty == 9 { a64_w(s, 705233897) }  // mov w9, w9  = 0x2A0903E9
     else if ty == 12 {
-        a64_w(s, 4043309343)                 // cmp x9, #0  = 0xF100013F
+        a64_w(s, 4043309375)                 // cmp x9, #0  = 0xF100013F
         a64_w(s, 2594113513)                 // cset x9, ne = 0x9A9F07E9 (csinc x9, xzr, xzr, eq)
     }
 }
@@ -216,7 +216,7 @@ pub fn a64_scale_x10(s: i64, stride: i64) {
         a64_w(s, 3548179786)
     } else {
         a64_mov_imm(s, 11, stride)
-        a64_w(s, 2601221258) // mul x10, x10, x11 = 0x9B0B7D4A
+        a64_w(s, 2601221450) // mul x10, x10, x11 = 0x9B0B7D4A
     }
 }
 
@@ -264,28 +264,25 @@ pub fn a64_emit_rt_print_u64(s: i64) {
     a64_strb_uoff(s, 2, 1, 0) // [sp+47] = '\n'
     a64_sub_imm(s, 1, 1, 1)   // x1 = cursor
     a64_movz(s, 3, 10, 0)     // divisor = 10
-    // if x0 == 0: write '0', dec x1, jump write
-    a64_w(s, 3036676192) // cbnz x0, +16 (4 words -> loop)
+    let j_nz = gget(s, 400)
+    a64_w(s, 3036676096) // cbnz x0, placeholder
     a64_movz(s, 4, 48, 0)
     a64_strb_uoff(s, 4, 1, 0)
     a64_sub_imm(s, 1, 1, 1)
-    a64_w(s, 335544328)  // b +32 (8 words -> done)
-    // loop (7 words):
-    // udiv x4, x0, x3       = 0x9AC30804
-    // msub x5, x4, x3, x0   = 0x9B038085
-    // add x5, x5, #48
-    // strb w5, [x1]
-    // sub x1, x1, #1
-    // mov x0, x4
-    // cbnz x0, -24 (0xB5FFFF40)
-    a64_w(s, 2596472836)
-    a64_w(s, 2600698053)
+    let j_done = gget(s, 400)
+    a64_w(s, 335544320)  // b placeholder
+    let lp_u64 = gget(s, 400)
+    u32_set(gget(s, 392), j_nz, __bit_or(3036676096, __bit_shl(__bit_and(__bit_shr(lp_u64 - j_nz, 2), 524287), 5)))
+    a64_w(s, 2596472836) // udiv x4, x0, x3 = 0x9AC30804
+    a64_w(s, 2600697989) // msub x5, x4, x3, x0 = 0x9B038085
     a64_add_imm(s, 5, 5, 48)
     a64_strb_uoff(s, 5, 1, 0)
     a64_sub_imm(s, 1, 1, 1)
     a64_mov_reg(s, 0, 4)
-    a64_w(s, 3053453120)
-    // done: x1 = x1 + 1; x2 = (sp + 48) - x1; x0 = 1; write
+    let bk_u64 = gget(s, 400)
+    a64_w(s, __bit_or(3036676096, __bit_shl(__bit_and(__bit_shr(lp_u64 - bk_u64, 2), 524287), 5)))
+    let done_u64 = gget(s, 400)
+    u32_set(gget(s, 392), j_done, __bit_or(335544320, __bit_and(__bit_shr(done_u64 - j_done, 2), 67108863)))
     a64_add_imm(s, 1, 1, 1)
     a64_add_imm(s, 2, 31, 48)
     a64_sub_reg(s, 2, 2, 1)
@@ -305,29 +302,40 @@ pub fn a64_emit_rt_print_i64(s: i64) {
     a64_sub_imm(s, 1, 1, 1)
     a64_movz(s, 6, 0, 0)      // x6 = neg flag
     a64_w(s, 4043309087)      // cmp x0, #0 = 0xF100001F
-    a64_w(s, 1409286250)      // b.ge +12 (3 words) = 0x5400006A
+    let j_ge = gget(s, 400)
+    a64_w(s, 1409286154)      // b.ge placeholder
     a64_movz(s, 6, 1, 0)
     a64_w(s, 3405775840)      // neg x0, x0 (sub x0, xzr, x0) = 0xCB0003E0
+    let pos_i64 = gget(s, 400)
+    u32_set(gget(s, 392), j_ge, __bit_or(1409286154, __bit_shl(__bit_and(__bit_shr(pos_i64 - j_ge, 2), 524287), 5)))
     a64_movz(s, 3, 10, 0)
-    a64_w(s, 3036676192)      // cbnz x0, +16
+    let j_nz = gget(s, 400)
+    a64_w(s, 3036676096)      // cbnz x0, placeholder
     a64_movz(s, 4, 48, 0)
     a64_strb_uoff(s, 4, 1, 0)
     a64_sub_imm(s, 1, 1, 1)
-    a64_w(s, 335544328)       // b +32
-    // loop:
-    a64_w(s, 2596472836)      // udiv x4, x0, x3
-    a64_w(s, 2600698053)      // msub x5, x4, x3, x0
+    let j_done = gget(s, 400)
+    a64_w(s, 335544320)       // b placeholder
+    let lp_i64 = gget(s, 400)
+    u32_set(gget(s, 392), j_nz, __bit_or(3036676096, __bit_shl(__bit_and(__bit_shr(lp_i64 - j_nz, 2), 524287), 5)))
+    a64_w(s, 2596472836)      // udiv x4, x0, x3 = 0x9AC30804
+    a64_w(s, 2600697989)      // msub x5, x4, x3, x0 = 0x9B038085
     a64_add_imm(s, 5, 5, 48)
     a64_strb_uoff(s, 5, 1, 0)
     a64_sub_imm(s, 1, 1, 1)
     a64_mov_reg(s, 0, 4)
-    a64_w(s, 3053453120)      // cbnz x0, -24
+    let bk_i64 = gget(s, 400)
+    a64_w(s, __bit_or(3036676096, __bit_shl(__bit_and(__bit_shr(lp_i64 - bk_i64, 2), 524287), 5)))
+    let done_i64 = gget(s, 400)
+    u32_set(gget(s, 392), j_done, __bit_or(335544320, __bit_and(__bit_shr(done_i64 - j_done, 2), 67108863)))
     // if x6 != 0: store '-'
-    a64_w(s, 3019898982)      // cbz x6, +16 (4 words) = 0xB4000086
+    let j_noneg = gget(s, 400)
+    a64_w(s, 3019898886)      // cbz x6, placeholder
     a64_movz(s, 4, 45, 0)
     a64_strb_uoff(s, 4, 1, 0)
     a64_sub_imm(s, 1, 1, 1)
-    // write:
+    let wr_i64 = gget(s, 400)
+    u32_set(gget(s, 392), j_noneg, __bit_or(3019898886, __bit_shl(__bit_and(__bit_shr(wr_i64 - j_noneg, 2), 524287), 5)))
     a64_add_imm(s, 1, 1, 1)
     a64_add_imm(s, 2, 31, 48)
     a64_sub_reg(s, 2, 2, 1)
@@ -341,15 +349,19 @@ pub fn a64_emit_rt_print_bool(s: i64) {
     a64_w(s, 2847898621)
     a64_w(s, 2432697341)
     a64_sub_imm(s, 31, 31, 16)
-    a64_w(s, 3019899040) // cbz x0, +28 (7 words -> false) = 0xB40000E0
+    let j_false = gget(s, 400)
+    a64_w(s, 3019898880) // cbz x0, placeholder
     // "true\n" (5 bytes): 0x65757274, 0x0A
     a64_mov_imm(s, 4, 1702195828)
     a64_str_uoff(s, 4, 31, 0)
     a64_movz(s, 4, 10, 0)
     a64_strb_uoff(s, 4, 31, 4)
     a64_movz(s, 2, 5, 0)
-    a64_w(s, 335544329) // b +36 (9 words -> write)
-    // "false\n" (6 bytes): "fals" = 0x736C6166 (1936482662), "e\n" = 0x0A65 (2661)
+    let j_wr = gget(s, 400)
+    a64_w(s, 335544320) // b placeholder
+    let false_lbl = gget(s, 400)
+    u32_set(gget(s, 392), j_false, __bit_or(3019898880, __bit_shl(__bit_and(__bit_shr(false_lbl - j_false, 2), 524287), 5)))
+    // "false\n" (6 bytes): "fals" = 0x736C6166 (1936482662), "e\n"
     a64_mov_imm(s, 4, 1936482662)
     a64_str_uoff(s, 4, 31, 0)
     a64_movz(s, 4, 101, 0)
@@ -357,7 +369,8 @@ pub fn a64_emit_rt_print_bool(s: i64) {
     a64_movz(s, 4, 10, 0)
     a64_strb_uoff(s, 4, 31, 5)
     a64_movz(s, 2, 6, 0)
-    // write:
+    let wr_lbl = gget(s, 400)
+    u32_set(gget(s, 392), j_wr, __bit_or(335544320, __bit_and(__bit_shr(wr_lbl - j_wr, 2), 67108863)))
     a64_movz(s, 0, 1, 0)
     a64_add_imm(s, 1, 31, 0)
     a64_emit_syscall_write(s)
@@ -407,7 +420,7 @@ pub fn a64_emit_rt_print_f64(s: i64) {
     a64_w(s, 2657550336) // fmov d0, x0 = 0x9E670000
     a64_w(s, 2658664457) // fcvtzs x9, d0 = 0x9E780009
     a64_w(s, 2657222945) // scvtf d1, x9 = 0x9E620121
-    a64_w(s, 509622274)  // fsub d2, d0, d1 = 0x1E613802
+    a64_w(s, 509687810)  // fsub d2, d0, d1 = 0x1E613802
     // d3 = 1000000.0 (0x412E848000000000), d4 = 0.5 (0x3FE0000000000000)
     a64_mov_imm(s, 4, 4696837146684686336)
     a64_w(s, 2657550467) // fmov d3, x4 = 0x9E670083
@@ -439,7 +452,7 @@ pub fn a64_emit_rt_print_f64(s: i64) {
     let lp_int = gget(s, 400)
     u32_set(gget(s, 392), j_nz, __bit_or(3036676105, __bit_shl(__bit_and(__bit_shr(lp_int - j_nz, 2), 524287), 5)))
     a64_w(s, 2596473124) // udiv x4, x9, x3 = 0x9AC30924
-    a64_w(s, 2600707173) // msub x5, x4, x3, x9 = 0x9B03A485
+    a64_w(s, 2600707205) // msub x5, x4, x3, x9 = 0x9B03A485
     a64_add_imm(s, 5, 5, 48)
     a64_strb_uoff(s, 5, 11, 0)
     a64_sub_imm(s, 11, 11, 1)
@@ -453,7 +466,7 @@ pub fn a64_emit_rt_print_f64(s: i64) {
     a64_add_imm(s, 11, 11, 1)
     a64_add_imm(s, 12, 31, 96)
     let cp_lp = gget(s, 400)
-    a64_w(s, 3943432543) // cmp x11, x12 = 0xEB0C017F
+    a64_w(s, 3943432575) // cmp x11, x12 = 0xEB0C017F
     let j_cp_end = gget(s, 400)
     a64_w(s, 1409286154) // b.ge placeholder
     a64_ldrb_uoff(s, 4, 11, 0)
@@ -475,7 +488,7 @@ pub fn a64_emit_rt_print_f64(s: i64) {
     a64_movz(s, 12, 6, 0)
     let f_lp = gget(s, 400)
     a64_w(s, 2596473156) // udiv x4, x10, x3 = 0x9AC30944
-    a64_w(s, 2600708197) // msub x5, x4, x3, x10 = 0x9B03A885
+    a64_w(s, 2600708229) // msub x5, x4, x3, x10 = 0x9B03A885
     a64_add_imm(s, 5, 5, 48)
     a64_strb_uoff(s, 5, 11, 0)
     a64_sub_imm(s, 11, 11, 1)
@@ -487,11 +500,11 @@ pub fn a64_emit_rt_print_f64(s: i64) {
     // Trim trailing '0's down to at least 1 digit (end at x11 = x7 + 5, min = x7)
     a64_add_imm(s, 11, 7, 5)
     let tr_lp = gget(s, 400)
-    a64_w(s, 3943104863) // cmp x11, x7 = 0xEB07017F
+    a64_w(s, 3943104895) // cmp x11, x7 = 0xEB07017F
     let j_tr_end = gget(s, 400)
     a64_w(s, 1409286157) // b.le placeholder
     a64_ldrb_uoff(s, 4, 11, 0)
-    a64_w(s, 4043358303) // cmp x4, #48 = 0xF100C09F
+    a64_w(s, 4043358367) // cmp x4, #48 = 0xF100C09F
     let j_tr_ne = gget(s, 400)
     a64_w(s, 1409286145) // b.ne placeholder
     a64_sub_imm(s, 11, 11, 1)
@@ -587,9 +600,9 @@ pub fn a64_emit_rt_str_eq(s: i64) {
     a64_w(s, 3942777055)     // cmp x6, x2 = 0xEB0200DF
     let j_eq = gget(s, 400)
     a64_w(s, 1409286144)     // b.eq -> true
-    a64_w(s, 946235463)      // ldrb w7, [x4, x6] = 0x38666887
-    a64_w(s, 946235496)      // ldrb w8, [x5, x6] = 0x386668A8
-    a64_w(s, 3943170271)     // cmp x7, x8 = 0xEB0800FF
+    a64_w(s, 946235527)      // ldrb w7, [x4, x6] = 0x38666887
+    a64_w(s, 946235560)      // ldrb w8, [x5, x6] = 0x386668A8
+    a64_w(s, 3943170303)     // cmp x7, x8 = 0xEB0800FF
     let j_ne2 = gget(s, 400)
     a64_w(s, 1409286145)     // b.ne -> false
     a64_add_imm(s, 6, 6, 1)
@@ -619,9 +632,9 @@ pub fn a64_emit_rt_str_starts(s: i64) {
     a64_w(s, 3942842591)     // cmp x6, x3 = 0xEB0300DF
     let j_eq = gget(s, 400)
     a64_w(s, 1409286144)
-    a64_w(s, 946235463)
-    a64_w(s, 946235496)
-    a64_w(s, 3943170271)
+    a64_w(s, 946235527)
+    a64_w(s, 946235560)
+    a64_w(s, 3943170303)
     let j_ne = gget(s, 400)
     a64_w(s, 1409286145)
     a64_add_imm(s, 6, 6, 1)
@@ -653,9 +666,9 @@ pub fn a64_emit_rt_str_ends(s: i64) {
     a64_w(s, 3942842591)     // cmp x6, x3
     let j_eq = gget(s, 400)
     a64_w(s, 1409286144)
-    a64_w(s, 946235463)
-    a64_w(s, 946235496)
-    a64_w(s, 3943170271)
+    a64_w(s, 946235527)
+    a64_w(s, 946235560)
+    a64_w(s, 3943170303)
     let j_ne = gget(s, 400)
     a64_w(s, 1409286145)
     a64_add_imm(s, 6, 6, 1)
@@ -694,9 +707,9 @@ pub fn a64_emit_rt_str_contains(s: i64) {
     a64_w(s, 3942842591)     // cmp x6, x3
     let j_hit = gget(s, 400)
     a64_w(s, 1409286144)     // b.eq -> true
-    a64_w(s, 946235687)      // ldrb w7, [x11, x6] = 0x38666967
-    a64_w(s, 946235496)      // ldrb w8, [x5, x6]
-    a64_w(s, 3943170271)
+    a64_w(s, 946235751)      // ldrb w7, [x11, x6] = 0x38666967
+    a64_w(s, 946235560)      // ldrb w8, [x5, x6]
+    a64_w(s, 3943170303)
     let j_miss = gget(s, 400)
     a64_w(s, 1409286145)
     a64_add_imm(s, 6, 6, 1)
@@ -804,7 +817,7 @@ pub fn a64_emit_rt_vec_grow(s: i64) {
     a64_w(s, 3019898890)       // cbz x10, -> store
     a64_ldr_uoff(s, 11, 9, 8)  // len
     a64_ldr_uoff(s, 12, 31, 8) // elem_size
-    a64_w(s, 2601286891)       // mul x11, x11, x12 = 0x9B0C7D6B
+    a64_w(s, 2601287019)       // mul x11, x11, x12 = 0x9B0C7D6B
     a64_mov_reg(s, 14, 0)      // dst
     a64_mov_reg(s, 13, 10)     // src
     let clp = gget(s, 400)
@@ -871,8 +884,8 @@ pub fn a64_emit_intr_stubs(s: i64) {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             let b = gget(s, 400)
             if id == 1 { a64_b(s, 37, 0) }
-            else if id == 2 { a64_w(s, 945973248); a64_ret(s) }       // ldrb w0, [x0, x1] = 0x38616800
-            else if id == 3 { a64_w(s, 941778946); a64_ret(s) }       // strb w2, [x0, x1] = 0x38216802
+            else if id == 2 { a64_w(s, 945907712); a64_ret(s) }       // ldrb w0, [x0, x1] = 0x38616800
+            else if id == 3 { a64_w(s, 941713410); a64_ret(s) }       // strb w2, [x0, x1] = 0x38216802
             else if id == 4 { a64_w(s, 4167133184); a64_ret(s) }      // ldr x0, [x0, x1]  = 0xF8616800
             else if id == 5 { a64_w(s, 4162938882); a64_ret(s) }      // str x2, [x0, x1]  = 0xF8216802
             else if id == 6 {
@@ -1256,7 +1269,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 9, poff)      // ptr
             a64_load_x(s, 11, poff - 8) // len
             a64_load_x(s, 10, ioff)     // idx
-            a64_w(s, 3943366975)        // cmp x10, x11 = 0xEB0B015F
+            a64_w(s, 3943367007)        // cmp x10, x11 = 0xEB0B015F
             a64_bcond(s, 2, 29, 0)      // b.hs oob
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
@@ -1287,7 +1300,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 9, poff)
             a64_load_x(s, 11, poff - 8)
             a64_load_x(s, 10, ioff)
-            a64_w(s, 3943366975)
+            a64_w(s, 3943367007)
             a64_bcond(s, 2, 29, 0)
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
@@ -1367,7 +1380,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 9, poff)
             a64_load_x(s, 11, poff - 8)
             a64_load_x(s, 10, ioff)
-            a64_w(s, 3943366975)
+            a64_w(s, 3943367007)
             a64_bcond(s, 2, 29, 0)
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
@@ -1393,7 +1406,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_store_x(s, 9, doff - 16)
             if ct >= 0 {
                 a64_load_x(s, 9, loc_off(s, ct))
-                a64_w(s, 4043309343) // cmp x9, #0
+                a64_w(s, 4043309375) // cmp x9, #0
                 let j_le = gget(s, 400)
                 a64_w(s, 1409286157) // b.le skip
                 a64_store_x(s, 9, doff - 16)
@@ -1421,7 +1434,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_store_x(s, 9, off_s)
         } else if op == 46 {
             a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
-            a64_w(s, 4043309343)
+            a64_w(s, 4043309375)
             a64_bcond(s, 0, 39, 0)
         } else if op == 47 {
             a64_lea_x(s, 0, loc_off(s, i64_get(p, 16)))
@@ -1441,9 +1454,9 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 11, poff - 8) // len
             a64_load_x(s, 10, soff)     // start
             a64_load_x(s, 12, eoff)     // end
-            a64_w(s, 3943432511)        // cmp x10, x12 = 0xEB0C015F
+            a64_w(s, 3943432543)        // cmp x10, x12 = 0xEB0C015F
             a64_bcond(s, 8, 29, 0)      // b.hi oob
-            a64_w(s, 3943367039)        // cmp x12, x11 = 0xEB0B019F
+            a64_w(s, 3943367071)        // cmp x12, x11 = 0xEB0B019F
             a64_bcond(s, 8, 29, 0)      // b.hi oob
             a64_sub_reg(s, 12, 12, 10)  // new_len = end - start
             a64_scale_x10(s, stride)
@@ -1558,7 +1571,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                     a64_add_reg(s, 9, 9, 10)
                     a64_mov_reg(s, 11, 9)
                     a64_ext_x9(s, ty)
-                    a64_w(s, 3943366943) // cmp x9, x11
+                    a64_w(s, 3943366975) // cmp x9, x11
                     a64_bcond(s, 1, 9, 0)
                 }
             } else if bop == 2 {
@@ -1573,15 +1586,13 @@ pub fn codegen_arm64(s: i64) -> bool {
                     a64_sub_reg(s, 9, 9, 10)
                     a64_mov_reg(s, 11, 9)
                     a64_ext_x9(s, ty)
-                    a64_w(s, 3943366943)
+                    a64_w(s, 3943366975)
                     a64_bcond(s, 1, 9, 0)
                 }
             } else if bop == 3 {
                 if ty == 5 || ty == 6 {
                     a64_w(s, 2601155883) // mul x11, x9, x10 = 0x9B0A7D2B
                     a64_w(s, 2605350188) // smulh x12, x9, x10 = 0x9B4A7D2C
-                    a64_w(s, 3943456127) // cmp x12, x11, asr #63? Wait: asr x13, x11, #63 = 0x937FFD6D
-                    gset(s, 400, gget(s, 400) - 4)
                     a64_w(s, 2474638701) // asr x13, x11, #63 = 0x937FFD6D
                     a64_w(s, 3943498143) // cmp x12, x13 = 0xEB0D019F
                     a64_bcond(s, 1, 9, 0)
@@ -1596,24 +1607,24 @@ pub fn codegen_arm64(s: i64) -> bool {
                     a64_w(s, 2601155881) // mul x9, x9, x10
                     a64_mov_reg(s, 11, 9)
                     a64_ext_x9(s, ty)
-                    a64_w(s, 3943366943)
+                    a64_w(s, 3943366975)
                     a64_bcond(s, 1, 9, 0)
                 }
             } else if bop == 4 || bop == 5 {
-                a64_w(s, 4043309375) // cmp x10, #0 = 0xF100015F
+                a64_w(s, 4043309407) // cmp x10, #0 = 0xF100015F
                 a64_bcond(s, 0, 10, 0)
                 if uns {
                     a64_w(s, 2596931883) // udiv x11, x9, x10 = 0x9ACA092B
                 } else {
                     // Check INT_MIN / -1
-                    a64_w(s, 2969571679) // cmn x10, #1 = 0xB100055F
+                    a64_w(s, 2969568607) // cmn x10, #1 = 0xB100055F
                     let j_notm1 = gget(s, 400)
                     a64_w(s, 1409286145) // b.ne ok
                     if ty == 2 { a64_mov_imm(s, 12, -128) }
                     else if ty == 3 { a64_mov_imm(s, 12, -32768) }
                     else if ty == 4 { a64_mov_imm(s, 12, -2147483648) }
                     else { a64_mov_imm(s, 12, -9223372036854775808) }
-                    a64_w(s, 3943432479) // cmp x9, x12 = 0xEB0C013F
+                    a64_w(s, 3943432511) // cmp x9, x12 = 0xEB0C013F
                     a64_bcond(s, 0, 9, 0)
                     let ok_t = gget(s, 400)
                     u32_set(gget(s, 392), j_notm1, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(ok_t - j_notm1, 2), 524287), 5)))
@@ -1661,7 +1672,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                     else if ty == 3 { a64_mov_imm(s, 12, -32768) }
                     else if ty == 4 { a64_mov_imm(s, 12, -2147483648) }
                     else { a64_mov_imm(s, 12, -9223372036854775808) }
-                    a64_w(s, 3943432479) // cmp x9, x12
+                    a64_w(s, 3943432511) // cmp x9, x12
                     a64_bcond(s, 0, 9, 0)
                     a64_w(s, 3406365673) // neg x9, x9 = 0xCB0903E9
                     a64_ext_x9(s, ty)
@@ -1684,11 +1695,11 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_b(s, 11, i64_get(p, 8))
         } else if op == 22 {
             a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
-            a64_w(s, 4043309343) // cmp x9, #0
+            a64_w(s, 4043309375) // cmp x9, #0
             a64_bcond(s, 0, 11, i64_get(p, 8))
         } else if op == 23 {
             a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
-            a64_w(s, 4043309343)
+            a64_w(s, 4043309375)
             a64_bcond(s, 1, 11, i64_get(p, 8))
         }
         i = i + 1

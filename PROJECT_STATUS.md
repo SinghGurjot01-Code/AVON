@@ -14,9 +14,9 @@
 | --- | --- | --- | --- | --- |
 | `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`, untouched) |
 | `build\compiler\av2.exe` | `av1` | **984,576 B** | `9A12B46A59E95BD9294B40CF7497B87DFA51C37D19B5903EE2E642F58F6AE9A2` | Stage 2 single-file seed (`bootstrap/stage2/av2.av`) |
-| `build\compiler\av3_gen1.exe` | `av2.exe` | **1,639,936 B** | `3DB3476C33A01E14D33DB34D67A91672EEB56E399D0AB39A9D7462416BF3D547` | Stage 3 modular compiler (unoptimized `av2` build, 16 modules) |
-| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,449,984 B** | `F40624BBAE459DE68BBCD3CCFE7E3316EACDA3F2EB4EEE35289D0500916A1FDB` | **Exact SHA-256 fixpoint (`gen2 == gen3`) with x86-64 + ARM64 backends!** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,449,984 B** | `F40624BBAE459DE68BBCD3CCFE7E3316EACDA3F2EB4EEE35289D0500916A1FDB` | **Canonical `v0.9.5` Windows self-hosted compiler** (5 targets: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`) |
+| `build\compiler\av3_gen1.exe` | `av2.exe` | **1,644,032 B** | `DE56001FFFA61C04E12A05CDF435CE7FBD25CB1DEC8C8137B8DE4CB1D9E31C66` | Stage 3 modular compiler (unoptimized `av2` build, 16 modules) |
+| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,453,568 B** | `A63C60D6A8A8B3E0CAC009DC466367074797141CE808DBD06AF1AA058CFDAD96` | **Exact SHA-256 fixpoint (`gen2 == gen3`) with x86-64 + ARM64 backends!** |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,453,568 B** | `A63C60D6A8A8B3E0CAC009DC466367074797141CE808DBD06AF1AA058CFDAD96` | **Canonical `v0.9.5` Windows self-hosted compiler** (5 targets: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`) |
 | `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,454,832 B** | Verified in CI | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint + pure-AVON `selfhost.av` verified in CI) |
 
 ---
@@ -25,7 +25,7 @@
 
 - **Canonical modular Stage 3 `v0.9.5` (`build\compiler\av.exe`):** **`264/264 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Targets Verified Live on Real Hardware CI:** Windows x86-64 (`windows-latest`), Linux x86-64 (`ubuntu-latest`), Linux ARM64 & Android ARM64 `.so` (`ubuntu-24.04-arm`), macOS Apple Silicon ARM64 Mach-O with built-in SHA-256 `LC_CODE_SIGNATURE` (`macos-14`)
+- **Targets Verified Live on Real Hardware CI:** Windows x86-64 (`windows-latest`), Linux x86-64 (`ubuntu-latest`), Linux ARM64 & Android ARM64 `.so` (`ubuntu-24.04-arm`), macOS Apple Silicon ARM64 Mach-O with built-in SHA-256 `LC_CODE_SIGNATURE` (`macos-latest`)
 
 ---
 
