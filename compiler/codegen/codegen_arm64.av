@@ -1069,6 +1069,59 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 a64_movz(s, 8, 35, 0)      // unlinkat
                 a64_w(s, 3556769793)
                 a64_epilogue(s)
+            } else if id == 25 && is_lin_a64 {
+                // __file_attrs(x0=path, x1=plen) -> x0 (16=dir, 128=file, -1=err)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4256)
+                a64_add_imm(s, 9, 31, 128)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)      // AT_FDCWD
+                a64_add_imm(s, 1, 31, 128)
+                a64_add_imm(s, 2, 31, 0)   // struct stat at [sp]
+                a64_movz(s, 3, 0, 0)
+                a64_movz(s, 8, 79, 0)      // newfstatat
+                a64_w(s, 3556769793)
+                a64_w(s, 4043309087)       // cmp x0, #0
+                let jerr = gget(s, 400)
+                a64_w(s, 1409286155)       // b.lt err
+                a64_ldr_uoff(s, 1, 31, 16) // st_mode (low 32 bits)
+                a64_movz(s, 2, 61440, 0)   // 0xF000 (S_IFMT)
+                a64_w(s, 2315386913)       // and x1, x1, x2
+                a64_movz(s, 2, 16384, 0)   // 0x4000 (S_IFDIR)
+                a64_w(s, 3942776895)       // cmp x1, x2
+                let jndir = gget(s, 400)
+                a64_w(s, 1409286145)       // b.ne not_dir
+                a64_movz(s, 0, 16, 0)
+                a64_epilogue(s)
+                let nd_t = gget(s, 400)
+                u32_set(gget(s, 392), jndir, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(nd_t - jndir, 2), 524287), 5)))
+                a64_movz(s, 0, 128, 0)
+                a64_epilogue(s)
+                let er_t = gget(s, 400)
+                u32_set(gget(s, 392), jerr, __bit_or(1409286155, __bit_shl(__bit_and(__bit_shr(er_t - jerr, 2), 524287), 5)))
+                a64_movn(s, 0, 0, 0)
+                a64_epilogue(s)
+            } else if id == 27 && is_lin_a64 {
+                // __file_size(x0=path, x1=plen) -> x0 (st_size at offset 48, or -1)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4256)
+                a64_add_imm(s, 9, 31, 128)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)      // AT_FDCWD
+                a64_add_imm(s, 1, 31, 128)
+                a64_add_imm(s, 2, 31, 0)   // struct stat at [sp]
+                a64_movz(s, 3, 0, 0)
+                a64_movz(s, 8, 79, 0)      // newfstatat
+                a64_w(s, 3556769793)
+                a64_w(s, 4043309087)       // cmp x0, #0
+                let jerr = gget(s, 400)
+                a64_w(s, 1409286155)       // b.lt err
+                a64_ldr_uoff(s, 0, 31, 48) // st_size
+                a64_epilogue(s)
+                let er_t = gget(s, 400)
+                u32_set(gget(s, 392), jerr, __bit_or(1409286155, __bit_shl(__bit_and(__bit_shr(er_t - jerr, 2), 524287), 5)))
+                a64_movn(s, 0, 0, 0)
+                a64_epilogue(s)
             } else if id == 28 { a64_ret(s) } // __str_from_parts(x0=ptr, x1=len) -> (x0, x1)
             else if id == 32 && is_lin_a64 {
                 // __time_now_ms() -> x0 (clock_gettime CLOCK_REALTIME)
