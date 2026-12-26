@@ -138,11 +138,20 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 | Node.js v24 (V8 JIT) | 151.1 | 59.1 | 279.3 | 55.5 | N/A (VM/JIT) | N/A |
 | Python 3.14 (CPython) | 1,353.2 | 74.2 | 9,803.5 | 40.9 | N/A (VM/JIT) | N/A |
 
-### Linux x86-64 (`ubuntu-latest` CI — AVON vs C, Rust, Go, Node.js, Python)
+### Linux x86-64 (`ubuntu-latest` CI run [`51909886080`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/51909886080) — AVON vs C, Rust, Go, Java, Node.js, Python)
 
-*Updated directly from the live `ubuntu-latest` CI benchmark job — see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).*
+| Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **AVON 1.0.0 (`--release`)** | **62.5** | **1.5** | **144.8** | **0.1** | **8,752 B** | **1.0** |
+| C (`gcc -O2`) | 13.2 | 0.8 | 28.6 | 0.4 | 15,952 B | 25.5 |
+| C (`gcc -O0`) | 63.1 | 1.3 | 102.8 | 0.4 | 15,952 B | 23.8 |
+| Rust (`rustc -O`) | 24.0 | 0.9 | 13.7 | 0.5 | 4,492,320 B | 47.4 |
+| Go (`go build`) | 36.8 | 1.4 | 29.4 | 0.9 | 2,401,790 B | 95.6 |
+| Java (HotSpot JIT) | 51.3 | 21.0 | 55.8 | 19.2 | N/A (VM/JIT) | 331.9 |
+| Node.js (V8 JIT) | 91.6 | 21.6 | 249.7 | 19.8 | N/A (VM/JIT) | N/A |
+| Python (CPython) | 662.2 | 16.6 | 4,450.6 | 8.4 | N/A (VM/JIT) | N/A |
 
-> **Transparency note:** AVON `v1.0.0` shines on binary size (`2.5 KB`), cold-start latency, compile speed, and beating Python/Node/Java on allocation-light native loops (`sieve(100k)`). On tight arithmetic loops (`arith(50M)`), AVON is honestly slower than `gcc -O2`, `rustc -O`, and optimizing JITs because AVON keeps **checked integer overflow traps enabled in `--release`** and currently uses stack-slot locals rather than full SSA graph-coloring register allocation.
+> **Transparency note:** Wall-clock medians include VM startup for Java/Node/Python (which dominates `sieve(100k)`). AVON `v1.0.0` shines on binary size (`2.5 KB` Win / `8.7 KB` static Linux — **274x smaller** than Go, **513x smaller** than Rust), cold start (`0.1 ms`), compile speed (`1.0 ms` — **25.5x faster** than `gcc -O2`, **47.4x** than `rustc -O`), and beating `gcc -O0` on `fib(35)` and Python/Node across the board. On tight arithmetic loops (`arith(50M)`), AVON is honestly **4.9–10.6x slower** than Go, `gcc -O2`, and `rustc -O` because AVON keeps **checked integer overflow traps enabled in `--release`** and currently uses stack-slot locals rather than full SSA register allocation. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full versions and methodology.
 
 ---
 
@@ -179,7 +188,7 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 Native Binary ◄─ PE32+ / ELF64 / Mach-O + SHA-256 CodeSig ◄─ x86-64 / ARM64 ◄─┴─ 4-Pass Optimizer
 ```
 
-- **Verified Self-Hosting Fixpoint:** `av1` (x86-64 asm seed) → `av2` (Stage 2 AVON) → `av3_gen1` → `av3_gen2 == av3_gen3` (**identical SHA-256** on both Windows `1,453,568 B` and Linux), plus pure-AVON verifier `tools/build/selfhost.av`.
+- **Verified Self-Hosting Fixpoint:** `av1` (x86-64 asm seed) → `av2` (Stage 2 AVON) → `av3_gen1` → `av3_gen2 == av3_gen3` (**identical SHA-256** on both Windows `1,453,568 B` and Linux `1,458,928 B`), plus pure-AVON verifier `tools/build/selfhost.av`.
 
 ---
 
