@@ -1,9 +1,9 @@
-﻿# AVON v0.6.5 Release Packager (Windows x86-64)
+﻿# AVON v0.7.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.6.5"
+$Version = "0.7.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -61,9 +61,9 @@ $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
 
 ## Highlights
-- **User-Defined `Drop` RAII:** `impl Drop for Type { fn drop(&mut self) }` with move-safe runtime drop flags, LIFO scope-exit / early-return / break / reassignment cleanup, and automatic `Arena` & `Rc<T>` RAII in `std.memory`.
-- **Function Pointers & Non-Capturing Lambdas:** First-class `fn(A, B) -> R` types, named functions as values, single-expression / block / zero-arg non-capturing lambdas (`|x: i32| x + 1`, `|| 42`, `E112`), and native indirect calls (`IR 53`/`54`).
-- **`unsafe { expr }` & Generic `Map<K, V>` / `Set<T>`:** Scoped `unsafe { expr }` expression form, plus `pub trait Hash` & `pub trait Eq` and open-addressed generic `Map<K: Hash + Eq, V>` / `Set<T: Hash + Eq>` in `std.collections`.
+- **Networking (`std.net`, `std.http`):** Native TCP & UDP sockets (`Ipv4Addr`, `SocketAddr`, `TcpStream`, `TcpListener`, `UdpSocket` with `Drop` RAII) and HTTP/1.1 client/server (`HttpRequest`, `HttpResponse`, `http_get`, `http_post`, `HttpServer` with `fn` pointer handlers) on Windows Winsock2 and direct Linux syscalls.
+- **Concurrency (`std.thread`, `std.sync`):** Native OS threads (`spawn`, `spawn_arg`, `JoinHandle` with `Drop` auto-join) on Windows `CreateThread` and Linux `clone`/`futex`, hardware atomics (`AtomicI64`), `Mutex<T>`/`MutexGuard<T>` RAII, and thread-safe MPSC `Channel<T>`.
+- **Audited OS-Backed `std.crypto`:** Windows CNG (`BCryptGenRandom`, `BCryptHash` SHA-256 & HMAC-SHA256) and Linux `getrandom(2)` + kernel `AF_ALG` (with documented FIPS 180-4 / RFC 2104 fallback), plus `hex_encode` and `constant_time_eq`.
 - **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`) & Live-Verified Linux ELF64:** 11 pure-AVON modules with verified 3-gen SHA-256 fixpoint, Windows PE32+ & static zero-libc Linux ELF64 (`--target linux-x64`) live-verified on Ubuntu Linux in CI.
 
 ## Verified Checksums (SHA-256)

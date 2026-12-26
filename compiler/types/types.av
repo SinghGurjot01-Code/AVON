@@ -256,6 +256,7 @@ pub fn state_init() -> i64 {
     mem_zero(gget(s, 1752), 16384)
     gset(s, 1760, __mem_alloc(16384))     // ptr_fn_is_lam (2048 * 8B)
     mem_zero(gget(s, 1760), 16384)
+    gset(s, 1768, 0)                      // flag_ext_sys (CreateThread/LoadLibraryA/GetProcAddress)
     return s
 }
 
@@ -1095,19 +1096,38 @@ pub fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__time_now_ms") { return 32 }
     if str_eq_buf(p, n, "__time_sleep_ms") { return 33 }
     if str_eq_buf(p, n, "__mem_free") { return 34 }
+    if str_eq_buf(p, n, "__atomic_cas") { return 35 }
+    if str_eq_buf(p, n, "__atomic_load") { return 36 }
+    if str_eq_buf(p, n, "__atomic_store") { return 37 }
+    if str_eq_buf(p, n, "__atomic_fetch_add") { return 38 }
+    if str_eq_buf(p, n, "__thread_spawn") { return 39 }
+    if str_eq_buf(p, n, "__thread_join") { return 40 }
+    if str_eq_buf(p, n, "__net_tcp_listen") { return 41 }
+    if str_eq_buf(p, n, "__net_tcp_accept") { return 42 }
+    if str_eq_buf(p, n, "__net_tcp_connect") { return 43 }
+    if str_eq_buf(p, n, "__net_send") { return 44 }
+    if str_eq_buf(p, n, "__net_recv") { return 45 }
+    if str_eq_buf(p, n, "__net_close") { return 46 }
+    if str_eq_buf(p, n, "__net_udp_bind") { return 47 }
+    if str_eq_buf(p, n, "__net_udp_sendto") { return 48 }
+    if str_eq_buf(p, n, "__net_udp_recvfrom") { return 49 }
+    if str_eq_buf(p, n, "__net_sock_port") { return 50 }
+    if str_eq_buf(p, n, "__crypto_random") { return 51 }
+    if str_eq_buf(p, n, "__crypto_sha256") { return 52 }
+    if str_eq_buf(p, n, "__crypto_hmac_sha256") { return 53 }
     return 0
 }
 
 pub fn intr_argc(id: i64) -> i64 {
     if id == 14 || id == 32 { return 0 }
-    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 { return 1 }
-    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 { return 2 }
-    if id == 17 || id == 18 || id == 26 || id == 30 { return 4 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 || id == 36 || id == 40 || id == 42 || id == 46 || id == 50 || id == 53 { return 1 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 || id == 37 || id == 38 || id == 39 || id == 41 || id == 43 || id == 47 || id == 51 { return 2 }
+    if id == 17 || id == 18 || id == 26 || id == 30 || id == 48 || id == 49 { return 4 }
     return 3
 }
 
 pub fn intr_ret_ty(id: i64) -> i64 {
-    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 || id == 34 { return 1 }
+    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 || id == 34 || id == 37 { return 1 }
     if id == 28 { return 14 }
     return 5
 }
@@ -1118,7 +1138,11 @@ pub fn intr_param_ty(id: i64, idx: i64) -> i64 {
 }
 
 pub fn intr_is_sys(id: i64) -> bool {
-    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34)
+    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34) || (id >= 39 && id <= 53)
+}
+
+pub fn intr_is_ext_sys(id: i64) -> bool {
+    return id >= 39 && id <= 53
 }
 
 pub fn intr_is_arg(id: i64) -> bool {

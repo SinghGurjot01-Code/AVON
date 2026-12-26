@@ -1,0 +1,346 @@
+// AVON Standard Library — std.sync (v0.7.0)
+// Hardware atomics, RAII Mutex<T>/MutexGuard<T>, and thread-safe MPSC Channel<T>.
+
+pub struct AtomicI64 {
+    ptr: i64,
+    owned: bool,
+}
+
+impl AtomicI64 {
+    pub fn new(val: i64) -> AtomicI64 {
+        let p = __mem_alloc(8)
+        __atomic_store(p, val)
+        return AtomicI64 { ptr: p, owned: true }
+    }
+
+    pub fn from_raw(p: i64) -> AtomicI64 {
+        return AtomicI64 { ptr: p, owned: false }
+    }
+
+    pub fn raw_ptr(&self) -> i64 {
+        return self.ptr
+    }
+
+    pub fn load(&self) -> i64 {
+        return __atomic_load(self.ptr)
+    }
+
+    pub fn store(&self, val: i64) {
+        __atomic_store(self.ptr, val)
+    }
+
+    pub fn fetch_add(&self, delta: i64) -> i64 {
+        return __atomic_fetch_add(self.ptr, delta)
+    }
+
+    pub fn fetch_sub(&self, delta: i64) -> i64 {
+        return __atomic_fetch_add(self.ptr, -delta)
+    }
+
+    pub fn compare_exchange(&self, expected: i64, desired: i64) -> bool {
+        return __atomic_cas(self.ptr, expected, desired) != 0
+    }
+
+    pub fn destroy(&mut self) {
+        if self.owned && self.ptr != 0 {
+            __mem_free(self.ptr)
+            self.ptr = 0
+            self.owned = false
+        }
+    }
+}
+
+impl Drop for AtomicI64 {
+    fn drop(&mut self) {
+        self.destroy()
+    }
+}
+
+fn spin_lock(lock_ptr: i64) {
+    mut spins: i64 = 0
+    while __atomic_cas(lock_ptr, 0, 1) == 0 {
+        spins = spins + 1
+        if spins >= 64 {
+            __time_sleep_ms(0)
+            spins = 0
+        }
+    }
+}
+
+fn spin_unlock(lock_ptr: i64) {
+    __atomic_store(lock_ptr, 0)
+}
+
+// ============================================================================
+// Mutex<T> & RAII MutexGuard<T>
+// Control block (24 bytes): [0: lock_word, 8: refcount, 16: val_ptr (*mut T)]
+// ============================================================================
+pub struct MutexGuard<T> {
+    lock_ptr: i64,
+    val_ptr: *mut T,
+}
+
+impl<T> MutexGuard<T> {
+    pub fn get(&self) -> T {
+        return unsafe { *self.val_ptr }
+    }
+
+    pub fn set(&mut self, val: T) {
+        unsafe { *self.val_ptr = val }
+    }
+
+    pub fn as_mut_ptr(&mut self) -> *mut T {
+        return self.val_ptr
+    }
+
+    pub fn unlock(&mut self) {
+        if self.lock_ptr != 0 {
+            spin_unlock(self.lock_ptr)
+            self.lock_ptr = 0
+        }
+    }
+}
+
+impl<T> Drop for MutexGuard<T> {
+    fn drop(&mut self) {
+        self.unlock()
+    }
+}
+
+pub struct Mutex<T> {
+    ctrl: i64,
+}
+
+impl<T> Mutex<T> {
+    pub fn new(val: T) -> Self {
+        let vp = Box::new(val).into_raw()
+        let c = __mem_alloc(24)
+        __atomic_store(c, 0)
+        __atomic_store(c + 8, 1)
+        __mem_store_i64(c, 16, vp as i64)
+        return Self { ctrl: c }
+    }
+
+    pub fn clone(&self) -> Self {
+        if self.ctrl != 0 {
+            __atomic_fetch_add(self.ctrl + 8, 1)
+        }
+        return Self { ctrl: self.ctrl }
+    }
+
+    pub fn raw_handle(&self) -> i64 {
+        return self.ctrl
+    }
+
+    pub fn from_raw(h: i64) -> Self {
+        if h != 0 {
+            __atomic_fetch_add(h + 8, 1)
+        }
+        return Self { ctrl: h }
+    }
+
+    pub fn lock(&self) -> MutexGuard<T> {
+        spin_lock(self.ctrl)
+        let vp = __mem_load_i64(self.ctrl, 16) as *mut T
+        return MutexGuard { lock_ptr: self.ctrl, val_ptr: vp }
+    }
+
+    pub fn release(&mut self) {
+        if self.ctrl != 0 {
+            let prev = __atomic_fetch_add(self.ctrl + 8, -1)
+            if prev <= 1 {
+                let vp = __mem_load_i64(self.ctrl, 16)
+                if vp != 0 { __mem_free(vp) }
+                __mem_free(self.ctrl)
+            }
+            self.ctrl = 0
+        }
+    }
+}
+
+impl<T> Drop for Mutex<T> {
+    fn drop(&mut self) {
+        self.release()
+    }
+}
+
+// ============================================================================
+// Thread-Safe MPSC Channel: Sender<T> & Receiver<T>
+// Control block (64 bytes):
+//   0: lock_word, 8: refcount, 16: closed, 24: buf_ptr, 32: head, 40: tail, 48: count, 56: cap
+// ============================================================================
+pub struct Sender<T> {
+    ctrl: i64,
+}
+
+pub struct Receiver<T> {
+    ctrl: i64,
+}
+
+fn chan_release(ctrl: i64) {
+    if ctrl == 0 { return }
+    let prev = __atomic_fetch_add(ctrl + 8, -1)
+    if prev <= 1 {
+        let buf = __mem_load_i64(ctrl, 24)
+        let head = __mem_load_i64(ctrl, 32)
+        let cnt = __mem_load_i64(ctrl, 48)
+        let cap = __mem_load_i64(ctrl, 56)
+        mut i: i64 = 0
+        while i < cnt {
+            let idx = (head + i) % cap
+            let vp = __mem_load_i64(buf, idx * 8)
+            if vp != 0 { __mem_free(vp) }
+            i = i + 1
+        }
+        if buf != 0 { __mem_free(buf) }
+        __mem_free(ctrl)
+    }
+}
+
+impl<T> Sender<T> {
+    pub fn clone(&self) -> Self {
+        if self.ctrl != 0 { __atomic_fetch_add(self.ctrl + 8, 1) }
+        return Self { ctrl: self.ctrl }
+    }
+
+    pub fn raw_handle(&self) -> i64 {
+        return self.ctrl
+    }
+
+    pub fn from_raw(h: i64) -> Self {
+        if h != 0 { __atomic_fetch_add(h + 8, 1) }
+        return Self { ctrl: h }
+    }
+
+    pub fn send(&self, val: T) -> Result<i64, str> {
+        if self.ctrl == 0 { return Error("channel handle is null") }
+        spin_lock(self.ctrl)
+        if __mem_load_i64(self.ctrl, 16) != 0 {
+            spin_unlock(self.ctrl)
+            return Error("channel is closed")
+        }
+        mut buf = __mem_load_i64(self.ctrl, 24)
+        mut head = __mem_load_i64(self.ctrl, 32)
+        mut tail = __mem_load_i64(self.ctrl, 40)
+        let cnt = __mem_load_i64(self.ctrl, 48)
+        mut cap = __mem_load_i64(self.ctrl, 56)
+        if cnt == cap {
+            let ncap = cap * 2
+            let nbuf = __mem_alloc(ncap * 8)
+            mut i: i64 = 0
+            while i < cnt {
+                let idx = (head + i) % cap
+                __mem_store_i64(nbuf, i * 8, __mem_load_i64(buf, idx * 8))
+                i = i + 1
+            }
+            __mem_free(buf)
+            buf = nbuf
+            head = 0
+            tail = cnt
+            cap = ncap
+            __mem_store_i64(self.ctrl, 24, buf)
+            __mem_store_i64(self.ctrl, 32, head)
+            __mem_store_i64(self.ctrl, 56, cap)
+        }
+        let vp = Box::new(val).into_raw() as i64
+        __mem_store_i64(buf, tail * 8, vp)
+        __mem_store_i64(self.ctrl, 40, (tail + 1) % cap)
+        __mem_store_i64(self.ctrl, 48, cnt + 1)
+        spin_unlock(self.ctrl)
+        return Ok(cnt + 1)
+    }
+
+    pub fn close(&self) {
+        if self.ctrl != 0 {
+            spin_lock(self.ctrl)
+            __mem_store_i64(self.ctrl, 16, 1)
+            spin_unlock(self.ctrl)
+        }
+    }
+}
+
+impl<T> Drop for Sender<T> {
+    fn drop(&mut self) {
+        chan_release(self.ctrl)
+        self.ctrl = 0
+    }
+}
+
+impl<T> Receiver<T> {
+    pub fn raw_handle(&self) -> i64 {
+        return self.ctrl
+    }
+
+    pub fn from_raw(h: i64) -> Self {
+        if h != 0 { __atomic_fetch_add(h + 8, 1) }
+        return Self { ctrl: h }
+    }
+
+    pub fn try_recv(&self) -> Option<T> {
+        if self.ctrl == 0 { return None }
+        spin_lock(self.ctrl)
+        let cnt = __mem_load_i64(self.ctrl, 48)
+        if cnt == 0 {
+            spin_unlock(self.ctrl)
+            return None
+        }
+        let buf = __mem_load_i64(self.ctrl, 24)
+        let head = __mem_load_i64(self.ctrl, 32)
+        let cap = __mem_load_i64(self.ctrl, 56)
+        let vp = __mem_load_i64(buf, head * 8) as *mut T
+        __mem_store_i64(self.ctrl, 32, (head + 1) % cap)
+        __mem_store_i64(self.ctrl, 48, cnt - 1)
+        spin_unlock(self.ctrl)
+        let val = unsafe { *vp }
+        __mem_free(vp as i64)
+        return Some(val)
+    }
+
+    pub fn recv(&self) -> Result<T, str> {
+        if self.ctrl == 0 { return Error("channel handle is null") }
+        loop {
+            spin_lock(self.ctrl)
+            let cnt = __mem_load_i64(self.ctrl, 48)
+            if cnt > 0 {
+                let buf = __mem_load_i64(self.ctrl, 24)
+                let head = __mem_load_i64(self.ctrl, 32)
+                let cap = __mem_load_i64(self.ctrl, 56)
+                let vp = __mem_load_i64(buf, head * 8) as *mut T
+                __mem_store_i64(self.ctrl, 32, (head + 1) % cap)
+                __mem_store_i64(self.ctrl, 48, cnt - 1)
+                spin_unlock(self.ctrl)
+                let val = unsafe { *vp }
+                __mem_free(vp as i64)
+                return Ok(val)
+            }
+            let closed = __mem_load_i64(self.ctrl, 16)
+            spin_unlock(self.ctrl)
+            if closed != 0 {
+                return Error("channel closed")
+            }
+            __time_sleep_ms(1)
+        }
+        return Error("channel closed")
+    }
+}
+
+impl<T> Drop for Receiver<T> {
+    fn drop(&mut self) {
+        chan_release(self.ctrl)
+        self.ctrl = 0
+    }
+}
+
+pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
+    let c = __mem_alloc(64)
+    let buf = __mem_alloc(128)
+    __atomic_store(c, 0)
+    __atomic_store(c + 8, 2)
+    __mem_store_i64(c, 16, 0)
+    __mem_store_i64(c, 24, buf)
+    __mem_store_i64(c, 32, 0)
+    __mem_store_i64(c, 40, 0)
+    __mem_store_i64(c, 48, 0)
+    __mem_store_i64(c, 56, 16)
+    return (Sender { ctrl: c }, Receiver { ctrl: c })
+}

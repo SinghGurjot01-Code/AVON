@@ -1,0 +1,292 @@
+// AVON Standard Library — std.crypto (v0.7.0)
+// Audited OS-backed cryptography:
+//   - CSPRNG: Windows CNG BCryptGenRandom / Linux getrandom(2) (no insecure fallback)
+//   - SHA-256 & HMAC-SHA256: Windows CNG BCryptHash / Linux kernel AF_ALG,
+//     with documented FIPS 180-4 / RFC 2104 fallback when AF_ALG is unavailable.
+
+pub fn random_bytes(n: i64) -> Result<Vec<u8>, str> {
+    if n < 0 { return Error("negative random_bytes length") }
+    if n == 0 {
+        let empty: Vec<u8> = Vec::new()
+        return Ok(empty)
+    }
+    mut out: Vec<u8> = Vec::with_capacity(n)
+    let buf = __mem_alloc(n)
+    let rc = __crypto_random(buf, n)
+    if rc < 0 {
+        __mem_free(buf)
+        return Error("OS CSPRNG failed")
+    }
+    mut i: i64 = 0
+    while i < n {
+        out.push(__mem_load_u8(buf, i) as u8)
+        i = i + 1
+    }
+    __mem_free(buf)
+    return Ok(out)
+}
+
+pub fn random_u64() -> Result<u64, str> {
+    let buf = __mem_alloc(8)
+    let rc = __crypto_random(buf, 8)
+    if rc < 0 {
+        __mem_free(buf)
+        return Error("OS CSPRNG failed")
+    }
+    let v = __mem_load_i64(buf, 0) as u64
+    __mem_free(buf)
+    return Ok(v)
+}
+
+// ---- Standard FIPS 180-4 SHA-256 fallback (used only if OS AF_ALG returns -1) ----
+fn rotr32(x: u32, n: u32) -> u32 {
+    return (x >> n) | (x << (32 - n))
+}
+
+fn sha256_fips180_4(data: i64, len: i64, out32: i64) {
+    let k: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]
+    mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ]
+    let total_padded = ((len + 9 + 63) / 64) * 64
+    let pad = __mem_alloc(total_padded)
+    mut i: i64 = 0
+    while i < total_padded {
+        __mem_store_u8(pad, i, 0)
+        i = i + 1
+    }
+    if len > 0 { __mem_copy(pad, data, len) }
+    __mem_store_u8(pad, len, 128)
+    let bit_len = (len as u64) * 8
+    __mem_store_u8(pad, total_padded - 8, ((bit_len >> 56) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 7, ((bit_len >> 48) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 6, ((bit_len >> 40) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 5, ((bit_len >> 32) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 4, ((bit_len >> 24) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 3, ((bit_len >> 16) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 2, ((bit_len >> 8) & 255) as i64)
+    __mem_store_u8(pad, total_padded - 1, (bit_len & 255) as i64)
+
+    mut w: [u32; 64] = [0; 64]
+    mut off: i64 = 0
+    while off < total_padded {
+        mut j: i64 = 0
+        while j < 16 {
+            let b0 = (__mem_load_u8(pad, off + j * 4) as u32) << 24
+            let b1 = (__mem_load_u8(pad, off + j * 4 + 1) as u32) << 16
+            let b2 = (__mem_load_u8(pad, off + j * 4 + 2) as u32) << 8
+            let b3 = __mem_load_u8(pad, off + j * 4 + 3) as u32
+            w[j] = b0 | b1 | b2 | b3
+            j = j + 1
+        }
+        while j < 64 {
+            let s0 = rotr32(w[j - 15], 7) ^ rotr32(w[j - 15], 18) ^ (w[j - 15] >> 3)
+            let s1 = rotr32(w[j - 2], 17) ^ rotr32(w[j - 2], 19) ^ (w[j - 2] >> 10)
+            let sum = ((w[j - 16] as u64) + (s0 as u64) + (w[j - 7] as u64) + (s1 as u64)) & 4294967295
+            w[j] = sum as u32
+            j = j + 1
+        }
+        mut a = h[0]
+        mut b = h[1]
+        mut c = h[2]
+        mut d = h[3]
+        mut e = h[4]
+        mut f = h[5]
+        mut g = h[6]
+        mut hh = h[7]
+        j = 0
+        while j < 64 {
+            let s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+            let ch = (e & f) ^ ((~e) & g)
+            let t1 = ((hh as u64) + (s1 as u64) + (ch as u64) + (k[j] as u64) + (w[j] as u64)) & 4294967295
+            let s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+            let maj = (a & b) ^ (a & c) ^ (b & c)
+            let t2 = ((s0 as u64) + (maj as u64)) & 4294967295
+            hh = g
+            g = f
+            f = e
+            e = (((d as u64) + t1) & 4294967295) as u32
+            d = c
+            c = b
+            b = a
+            a = ((t1 + t2) & 4294967295) as u32
+            j = j + 1
+        }
+        h[0] = (((h[0] as u64) + (a as u64)) & 4294967295) as u32
+        h[1] = (((h[1] as u64) + (b as u64)) & 4294967295) as u32
+        h[2] = (((h[2] as u64) + (c as u64)) & 4294967295) as u32
+        h[3] = (((h[3] as u64) + (d as u64)) & 4294967295) as u32
+        h[4] = (((h[4] as u64) + (e as u64)) & 4294967295) as u32
+        h[5] = (((h[5] as u64) + (f as u64)) & 4294967295) as u32
+        h[6] = (((h[6] as u64) + (g as u64)) & 4294967295) as u32
+        h[7] = (((h[7] as u64) + (hh as u64)) & 4294967295) as u32
+        off = off + 64
+    }
+    __mem_free(pad)
+    i = 0
+    while i < 8 {
+        let hv = h[i]
+        __mem_store_u8(out32, i * 4, ((hv >> 24) & 255) as i64)
+        __mem_store_u8(out32, i * 4 + 1, ((hv >> 16) & 255) as i64)
+        __mem_store_u8(out32, i * 4 + 2, ((hv >> 8) & 255) as i64)
+        __mem_store_u8(out32, i * 4 + 3, (hv & 255) as i64)
+        i = i + 1
+    }
+}
+
+fn sha256_raw(data: i64, len: i64, out32: i64) {
+    if __crypto_sha256(data, len, out32) == 0 { return }
+    sha256_fips180_4(data, len, out32)
+}
+
+fn hmac_sha256_rfc2104(key: i64, klen: i64, data: i64, dlen: i64, out32: i64) {
+    let kblk = __mem_alloc(64)
+    mut i: i64 = 0
+    while i < 64 { __mem_store_u8(kblk, i, 0); i = i + 1 }
+    if klen > 64 {
+        sha256_raw(key, klen, kblk)
+    } else if klen > 0 {
+        __mem_copy(kblk, key, klen)
+    }
+    let ibuf = __mem_alloc(64 + dlen)
+    i = 0
+    while i < 64 {
+        __mem_store_u8(ibuf, i, __mem_load_u8(kblk, i) ^ 54)
+        i = i + 1
+    }
+    if dlen > 0 { __mem_copy(ibuf + 64, data, dlen) }
+    let inner = __mem_alloc(32)
+    sha256_raw(ibuf, 64 + dlen, inner)
+    __mem_free(ibuf)
+    let obuf = __mem_alloc(96)
+    i = 0
+    while i < 64 {
+        __mem_store_u8(obuf, i, __mem_load_u8(kblk, i) ^ 92)
+        i = i + 1
+    }
+    __mem_copy(obuf + 64, inner, 32)
+    sha256_raw(obuf, 96, out32)
+    __mem_free(kblk)
+    __mem_free(inner)
+    __mem_free(obuf)
+}
+
+pub fn sha256(data: str) -> Result<Vec<u8>, str> {
+    let out32 = __mem_alloc(32)
+    sha256_raw(__str_ptr(data), __str_len(data), out32)
+    mut res: Vec<u8> = Vec::with_capacity(32)
+    mut i: i64 = 0
+    while i < 32 {
+        res.push(__mem_load_u8(out32, i) as u8)
+        i = i + 1
+    }
+    __mem_free(out32)
+    return Ok(res)
+}
+
+pub fn sha256_bytes(data: [u8]) -> Result<Vec<u8>, str> {
+    let n = data.len() as i64
+    mut buf: i64 = 0
+    if n > 0 {
+        buf = __mem_alloc(n)
+        mut i: i64 = 0
+        while i < n {
+            __mem_store_u8(buf, i, data[i] as i64)
+            i = i + 1
+        }
+    }
+    let out32 = __mem_alloc(32)
+    sha256_raw(buf, n, out32)
+    if buf != 0 { __mem_free(buf) }
+    mut res: Vec<u8> = Vec::with_capacity(32)
+    mut i: i64 = 0
+    while i < 32 {
+        res.push(__mem_load_u8(out32, i) as u8)
+        i = i + 1
+    }
+    __mem_free(out32)
+    return Ok(res)
+}
+
+pub fn hmac_sha256(key: str, data: str) -> Result<Vec<u8>, str> {
+    let out32 = __mem_alloc(32)
+    let args = __mem_alloc(40)
+    __mem_store_i64(args, 0, __str_ptr(key))
+    __mem_store_i64(args, 8, __str_len(key))
+    __mem_store_i64(args, 16, __str_ptr(data))
+    __mem_store_i64(args, 24, __str_len(data))
+    __mem_store_i64(args, 32, out32)
+    let rc = __crypto_hmac_sha256(args)
+    __mem_free(args)
+    if rc != 0 {
+        hmac_sha256_rfc2104(__str_ptr(key), __str_len(key), __str_ptr(data), __str_len(data), out32)
+    }
+    mut res: Vec<u8> = Vec::with_capacity(32)
+    mut i: i64 = 0
+    while i < 32 {
+        res.push(__mem_load_u8(out32, i) as u8)
+        i = i + 1
+    }
+    __mem_free(out32)
+    return Ok(res)
+}
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let n = bytes.len() as i64
+    if n == 0 { return "" }
+    let hex = "0123456789abcdef"
+    let hp = __str_ptr(hex)
+    let out = __mem_alloc(n * 2)
+    mut i: i64 = 0
+    while i < n {
+        let b = bytes[i] as i64
+        __mem_store_u8(out, i * 2, __mem_load_u8(hp, (b >> 4) & 15))
+        __mem_store_u8(out, i * 2 + 1, __mem_load_u8(hp, b & 15))
+        i = i + 1
+    }
+    return __str_from_parts(out, n * 2)
+}
+
+pub fn sha256_hex(data: str) -> Result<str, str> {
+    let d = sha256(data)?
+    return Ok(hex_encode(d.as_slice()))
+}
+
+pub fn hmac_sha256_hex(key: str, data: str) -> Result<str, str> {
+    let d = hmac_sha256(key, data)?
+    return Ok(hex_encode(d.as_slice()))
+}
+
+pub fn constant_time_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let n = a.len() as i64
+    mut diff: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        diff = diff | ((a[i] as i64) ^ (b[i] as i64))
+        i = i + 1
+    }
+    return diff == 0
+}
+
+pub fn constant_time_eq_str(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let n = a.len() as i64
+    mut diff: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        diff = diff | ((a.byte_at(i) as i64) ^ (b.byte_at(i) as i64))
+        i = i + 1
+    }
+    return diff == 0
+}

@@ -1,0 +1,59 @@
+// AVON Standard Library — std.thread (v0.7.0)
+// Native OS threads (Windows CreateThread / Linux clone+futex) with RAII JoinHandle.
+
+pub struct JoinHandle {
+    handle: i64,
+}
+
+impl JoinHandle {
+    pub fn join(&mut self) -> Result<i64, str> {
+        if self.handle == 0 {
+            return Error("thread already joined")
+        }
+        let h = self.handle
+        self.handle = 0
+        let rc = __thread_join(h)
+        if rc < 0 {
+            return Error("thread join failed")
+        }
+        return Ok(0)
+    }
+
+    pub fn is_active(&self) -> bool {
+        return self.handle != 0
+    }
+}
+
+impl Drop for JoinHandle {
+    fn drop(&mut self) {
+        if self.handle != 0 {
+            let h = self.handle
+            self.handle = 0
+            __thread_join(h)
+        }
+    }
+}
+
+pub fn spawn(f: fn()) -> Result<JoinHandle, str> {
+    let h = __thread_spawn(f as i64, 0)
+    if h == 0 {
+        return Error("failed to spawn thread")
+    }
+    return Ok(JoinHandle { handle: h })
+}
+
+pub fn spawn_arg(arg: i64, f: fn(i64)) -> Result<JoinHandle, str> {
+    let h = __thread_spawn(f as i64, arg)
+    if h == 0 {
+        return Error("failed to spawn thread")
+    }
+    return Ok(JoinHandle { handle: h })
+}
+
+pub fn yield_now() {
+    __time_sleep_ms(0)
+}
+
+pub fn sleep_ms(ms: i64) {
+    __time_sleep_ms(ms)
+}

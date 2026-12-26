@@ -1,0 +1,95 @@
+// AVON v0.7.0 Showcase — std.sync, std.thread, std.net, std.http & std.crypto
+// 100% native Windows PE32+ & Linux ELF64 (loopback 127.0.0.1:0, deterministic output).
+
+import std.sync
+import std.thread
+import std.net
+import std.http
+import std.crypto
+
+fn mutex_worker(h: i64) {
+    let m: Mutex<i64> = Mutex::<i64>::from_raw(h)
+    mut i: i64 = 0
+    while i < 250 {
+        mut g = m.lock()
+        let cur = g.get()
+        g.set(cur + 1)
+        i = i + 1
+    }
+}
+
+fn chan_producer(h: i64) {
+    let tx: Sender<i32> = Sender::<i32>::from_raw(h)
+    tx.send(10).unwrap()
+    tx.send(20).unwrap()
+    tx.send(30).unwrap()
+    tx.close()
+}
+
+fn http_server_worker(port_and_srv_ptr: i64) {
+    let sp = port_and_srv_ptr as *mut HttpServer
+    let srv_ref = unsafe { &*sp }
+    let handler: fn(&HttpRequest) -> HttpResponse = |req: &HttpRequest| -> HttpResponse {
+        let m = req.method
+        let p = req.path
+        return HttpResponse::ok(f"hello from AVON {m} {p}")
+    }
+    srv_ref.serve_one(handler).unwrap()
+}
+
+fn main() {
+    // 1. Multi-threaded Mutex<i64> (RAII MutexGuard) + Channel<i32>
+    let counter: Mutex<i64> = Mutex::<i64>::new(0)
+    mut t1 = spawn_arg(counter.raw_handle(), mutex_worker).unwrap()
+    mut t2 = spawn_arg(counter.raw_handle(), mutex_worker).unwrap()
+    t1.join().unwrap()
+    t2.join().unwrap()
+    let total = counter.lock().get()
+    print(f"mutex_total={total}")
+
+    let ch = channel::<i32>()
+    let tx = ch.0
+    let rx = ch.1
+    mut tp = spawn_arg(tx.raw_handle(), chan_producer).unwrap()
+    let c1 = rx.recv().unwrap()
+    let c2 = rx.recv().unwrap()
+    let c3 = rx.recv().unwrap()
+    tp.join().unwrap()
+    print(f"chan={c1},{c2},{c3}")
+
+    // 2. Loopback UDP socket on ephemeral 127.0.0.1:0
+    let udp_a = UdpSocket::bind(SocketAddr::localhost(0)).unwrap()
+    let udp_b = UdpSocket::bind(SocketAddr::localhost(0)).unwrap()
+    udp_a.send_to("ping-udp", SocketAddr::localhost(udp_b.local_port())).unwrap()
+    let got = udp_b.recv_from(128).unwrap()
+    let umsg = got.0
+    print(f"udp={umsg}")
+
+    // 3. Multi-threaded loopback HTTP/1.1 server & client
+    let srv = HttpServer::bind(SocketAddr::localhost(0)).unwrap()
+    let port = srv.local_port()
+    let srv_box = Box::new(srv)
+    let srv_raw = srv_box.into_raw()
+    mut ts = spawn_arg(srv_raw as i64, http_server_worker).unwrap()
+    let resp = http_get(SocketAddr::localhost(port), "127.0.0.1", "/v070").unwrap()
+    ts.join().unwrap()
+    mut srv_ref = unsafe { &mut *srv_raw }
+    srv_ref.close()
+    __mem_free(srv_raw as i64)
+    print(f"http={resp.status}:{resp.body}")
+
+    // 4. Audited OS-backed std.crypto (SHA-256, HMAC-SHA256, CSPRNG, constant_time_eq)
+    let h_abc = sha256_hex("abc").unwrap()
+    let h_mac = hmac_sha256_hex("key", "The quick brown fox jumps over the lazy dog").unwrap()
+    let rb = random_bytes(16).unwrap()
+    mut any_nz = false
+    mut k: i64 = 0
+    while k < rb.len() {
+        if rb[k] != 0 { any_nz = true }
+        k = k + 1
+    }
+    let eq_ok = constant_time_eq_str(h_abc, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    print(f"sha256={h_abc}")
+    print(f"hmac={h_mac}")
+    print(f"rand_len={rb.len()} rand_nz={any_nz} ct_eq={eq_ok}")
+}

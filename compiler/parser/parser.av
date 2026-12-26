@@ -2705,6 +2705,21 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 } else if str_eq_buf(src + s1_off, s1_len, "process") {
                     let sub = "process\\process.av"
                     __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
+                } else if str_eq_buf(src + s1_off, s1_len, "net") {
+                    let sub = "networking\\net.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 17); slen = 17
+                } else if str_eq_buf(src + s1_off, s1_len, "http") {
+                    let sub = "networking\\http.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
+                } else if str_eq_buf(src + s1_off, s1_len, "thread") {
+                    let sub = "concurrency\\thread.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 21); slen = 21
+                } else if str_eq_buf(src + s1_off, s1_len, "sync") {
+                    let sub = "sync\\sync.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+                } else if str_eq_buf(src + s1_off, s1_len, "crypto") {
+                    let sub = "crypto\\crypto.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
                 } else {
                     __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
                     u8_set(sbuf, slen, 92); slen = slen + 1

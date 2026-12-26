@@ -29,13 +29,20 @@ pub fn pe_build(s: i64) -> bool {
     let bss_rva = idata_rva + 4096
 
     let is_sys = gget(s, 584) != 0
+    let is_ext = gget(s, 1768) != 0
     mut iat_off: i64 = 72
     mut iat_sz: i64 = 32
     mut id_raw: i64 = 512
     if is_sys {
-        iat_off = 240
-        iat_sz = 200
-        id_raw = 1536
+        if is_ext {
+            iat_off = 264
+            iat_sz = 224
+            id_raw = 1536
+        } else {
+            iat_off = 240
+            iat_sz = 200
+            id_raw = 1536
+        }
     }
     mut bss_vs: i64 = 16
     mut bss_aligned: i64 = 4096
@@ -128,7 +135,9 @@ pub fn pe_build(s: i64) -> bool {
     u32_set(idp, 0, idata_rva + 40)
     u32_set(idp, 16, idata_rva + iat_off)
     mut cur: i64 = 104
-    if is_sys { cur = 440 }
+    if is_sys {
+        if is_ext { cur = 488 } else { cur = 440 }
+    }
     cur = idata_add_imp(idp, idata_rva, iat_off, 0, cur, "GetStdHandle")
     cur = idata_add_imp(idp, idata_rva, iat_off, 1, cur, "WriteFile")
     cur = idata_add_imp(idp, idata_rva, iat_off, 2, cur, "ExitProcess")
@@ -154,6 +163,11 @@ pub fn pe_build(s: i64) -> bool {
         cur = idata_add_imp(idp, idata_rva, iat_off, 21, cur, "GetCurrentDirectoryA")
         cur = idata_add_imp(idp, idata_rva, iat_off, 22, cur, "GetTickCount64")
         cur = idata_add_imp(idp, idata_rva, iat_off, 23, cur, "Sleep")
+        if is_ext {
+            cur = idata_add_imp(idp, idata_rva, iat_off, 24, cur, "CreateThread")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 25, cur, "LoadLibraryA")
+            cur = idata_add_imp(idp, idata_rva, iat_off, 26, cur, "GetProcAddress")
+        }
     }
     u32_set(idp, 12, idata_rva + cur)
     let dll = "kernel32.dll"

@@ -3149,6 +3149,9 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
             }
             i64_set(p, 40, sty)
             ty = dty
+        } else if ty_is_fn(s, sty) && ty_is_int(dty) {
+            i64_set(p, 40, sty)
+            ty = dty
         } else {
             if dty == 1 || dty == 14 || dty >= 17 || sty == 1 || sty == 14 || sty >= 17 {
                 diag_at(s, "E028", "invalid explicit 'as' cast", ln, cl)
@@ -3289,10 +3292,11 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
             let s_loop = gget(s, 208)
             let s_uns = gget(s, 1712)
             let s_mod = gget(s, 1232)
+            i64_set(fp, 96, s_mod)
             let saved_sc = __mem_alloc(__bit_shl(s_act + 1, 3))
             if s_act > 0 { __mem_copy(saved_sc, gget(s, 184), __bit_shl(s_act, 3)) }
 
-            gset(s, 1232, i64_get(fp, 96))
+            gset(s, 1232, s_mod)
             mut ok_lam = true
             let raw_r = i64_get(fp, 32)
             if raw_r != 0 {
@@ -3930,7 +3934,7 @@ pub fn sem_check(s: i64) -> bool {
 
     i = 0
     while i < gget(s, 112) {
-        if i64_get(gget(s, 1752), __bit_shl(i, 3)) != 0 { i = i + 1; continue }
+        if i64_get(gget(s, 1752), __bit_shl(i, 3)) != 0 || i64_get(gget(s, 1760), __bit_shl(i, 3)) != 0 { i = i + 1; continue }
         let fp = fn_at(s, i)
         gset(s, 1232, i64_get(fp, 96))
         gset(s, 472, i)

@@ -1,0 +1,251 @@
+// AVON Standard Library — std.http (v0.7.0)
+// Minimal HTTP/1.1 client & server built on std.net and function pointers.
+
+import std.net
+
+pub struct HttpRequest {
+    method: str,
+    path: str,
+    version: str,
+    headers: Vec<(str, str)>,
+    body: str,
+}
+
+impl HttpRequest {
+    pub fn header(&self, name: str) -> Option<str> {
+        let n = self.headers.len()
+        mut i: i64 = 0
+        while i < n {
+            let h = self.headers[i]
+            if h.0 == name { return Some(h.1) }
+            i = i + 1
+        }
+        return None
+    }
+}
+
+pub struct HttpResponse {
+    status: i32,
+    reason: str,
+    headers: Vec<(str, str)>,
+    body: str,
+}
+
+impl HttpResponse {
+    pub fn text(status: i32, reason: str, body: str) -> HttpResponse {
+        mut hs: Vec<(str, str)> = Vec::new()
+        hs.push(("Content-Type", "text/plain"))
+        return HttpResponse { status: status, reason: reason, headers: hs, body: body }
+    }
+
+    pub fn ok(body: str) -> HttpResponse {
+        return HttpResponse::text(200, "OK", body)
+    }
+
+    pub fn header(&self, name: str) -> Option<str> {
+        let n = self.headers.len()
+        mut i: i64 = 0
+        while i < n {
+            let h = self.headers[i]
+            if h.0 == name { return Some(h.1) }
+            i = i + 1
+        }
+        return None
+    }
+
+    pub fn to_wire(&self) -> str {
+        let blen = self.body.len()
+        mut out = f"HTTP/1.1 {self.status} {self.reason}\r\nContent-Length: {blen}\r\nConnection: close\r\n"
+        let n = self.headers.len()
+        mut i: i64 = 0
+        while i < n {
+            let h = self.headers[i]
+            out = f"{out}{h.0}: {h.1}\r\n"
+            i = i + 1
+        }
+        return f"{out}\r\n{self.body}"
+    }
+}
+
+fn find_substr(s: str, needle: str, start: i64) -> i64 {
+    let n = s.len() as i64
+    let m = needle.len() as i64
+    if m == 0 { return start }
+    mut i = start
+    while i + m <= n {
+        mut ok = true
+        mut j: i64 = 0
+        while j < m {
+            if s.byte_at(i + j) != needle.byte_at(j) {
+                ok = false
+                break
+            }
+            j = j + 1
+        }
+        if ok { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn trim_spaces(s: str) -> str {
+    let n = s.len() as i64
+    mut a: i64 = 0
+    while a < n && (s.byte_at(a) == 32 || s.byte_at(a) == 9) { a = a + 1 }
+    mut b = n
+    while b > a && (s.byte_at(b - 1) == 32 || s.byte_at(b - 1) == 9 || s.byte_at(b - 1) == 13) { b = b - 1 }
+    return s.slice(a, b)
+}
+
+fn parse_i32_simple(s: str) -> Result<i32, str> {
+    let n = s.len() as i64
+    if n == 0 { return Error("empty integer") }
+    mut v: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        let ch = s.byte_at(i) as i64
+        if ch < 48 || ch > 57 { return Error("invalid integer") }
+        v = v * 10 + (ch - 48)
+        i = i + 1
+    }
+    return Ok(v as i32)
+}
+
+pub fn parse_request(raw: str) -> Result<HttpRequest, str> {
+    let hdr_end = find_substr(raw, "\r\n\r\n", 0)
+    mut head = raw
+    mut body = ""
+    if hdr_end >= 0 {
+        head = raw.slice(0, hdr_end)
+        body = raw.slice(hdr_end + 4, raw.len() as i64)
+    }
+    let line_end = find_substr(head, "\r\n", 0)
+    mut first_line = head
+    mut pos: i64 = head.len() as i64
+    if line_end >= 0 {
+        first_line = head.slice(0, line_end)
+        pos = line_end + 2
+    }
+    let sp1 = find_substr(first_line, " ", 0)
+    if sp1 < 0 { return Error("malformed HTTP request line") }
+    let sp2 = find_substr(first_line, " ", sp1 + 1)
+    if sp2 < 0 { return Error("malformed HTTP request line") }
+    let method = first_line.slice(0, sp1)
+    let path = first_line.slice(sp1 + 1, sp2)
+    let version = first_line.slice(sp2 + 1, first_line.len() as i64)
+    mut headers: Vec<(str, str)> = Vec::new()
+    let hlen = head.len() as i64
+    while pos < hlen {
+        mut nxt = find_substr(head, "\r\n", pos)
+        if nxt < 0 { nxt = hlen }
+        let ln = head.slice(pos, nxt)
+        let colon = find_substr(ln, ":", 0)
+        if colon > 0 {
+            let k = trim_spaces(ln.slice(0, colon))
+            let v = trim_spaces(ln.slice(colon + 1, ln.len() as i64))
+            headers.push((k, v))
+        }
+        pos = nxt + 2
+    }
+    return Ok(HttpRequest { method: method, path: path, version: version, headers: headers, body: body })
+}
+
+pub fn parse_response(raw: str) -> Result<HttpResponse, str> {
+    let hdr_end = find_substr(raw, "\r\n\r\n", 0)
+    mut head = raw
+    mut body = ""
+    if hdr_end >= 0 {
+        head = raw.slice(0, hdr_end)
+        body = raw.slice(hdr_end + 4, raw.len() as i64)
+    }
+    let line_end = find_substr(head, "\r\n", 0)
+    mut first_line = head
+    mut pos: i64 = head.len() as i64
+    if line_end >= 0 {
+        first_line = head.slice(0, line_end)
+        pos = line_end + 2
+    }
+    let sp1 = find_substr(first_line, " ", 0)
+    if sp1 < 0 { return Error("malformed HTTP status line") }
+    let sp2 = find_substr(first_line, " ", sp1 + 1)
+    mut code_s = ""
+    mut reason = ""
+    if sp2 < 0 {
+        code_s = first_line.slice(sp1 + 1, first_line.len() as i64)
+    } else {
+        code_s = first_line.slice(sp1 + 1, sp2)
+        reason = first_line.slice(sp2 + 1, first_line.len() as i64)
+    }
+    let status = parse_i32_simple(code_s)?
+    mut headers: Vec<(str, str)> = Vec::new()
+    let hlen = head.len() as i64
+    while pos < hlen {
+        mut nxt = find_substr(head, "\r\n", pos)
+        if nxt < 0 { nxt = hlen }
+        let ln = head.slice(pos, nxt)
+        let colon = find_substr(ln, ":", 0)
+        if colon > 0 {
+            let k = trim_spaces(ln.slice(0, colon))
+            let v = trim_spaces(ln.slice(colon + 1, ln.len() as i64))
+            headers.push((k, v))
+        }
+        pos = nxt + 2
+    }
+    return Ok(HttpResponse { status: status, reason: reason, headers: headers, body: body })
+}
+
+fn read_all_http(stream: &TcpStream) -> Result<str, str> {
+    mut acc = ""
+    loop {
+        let chunk = stream.read_str(4096)?
+        if chunk.len() == 0 { break }
+        acc = str_concat(acc, chunk)
+    }
+    return Ok(acc)
+}
+
+pub fn http_get(addr: SocketAddr, host: str, path: str) -> Result<HttpResponse, str> {
+    let stream = TcpStream::connect(addr)?
+    let req = f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    let _w = stream.write_all(req)?
+    let raw = read_all_http(&stream)?
+    return parse_response(raw)
+}
+
+pub fn http_post(addr: SocketAddr, host: str, path: str, content_type: str, body: str) -> Result<HttpResponse, str> {
+    let stream = TcpStream::connect(addr)?
+    let blen = body.len()
+    let req = f"POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: {content_type}\r\nContent-Length: {blen}\r\nConnection: close\r\n\r\n{body}"
+    let _w = stream.write_all(req)?
+    let raw = read_all_http(&stream)?
+    return parse_response(raw)
+}
+
+pub struct HttpServer {
+    listener: TcpListener,
+}
+
+impl HttpServer {
+    pub fn bind(addr: SocketAddr) -> Result<HttpServer, str> {
+        let l = TcpListener::bind(addr)?
+        return Ok(HttpServer { listener: l })
+    }
+
+    pub fn local_port(&self) -> i32 {
+        return self.listener.local_port()
+    }
+
+    pub fn serve_one(&self, handler: fn(&HttpRequest) -> HttpResponse) -> Result<i64, str> {
+        let stream = self.listener.accept()?
+        let raw = stream.read_str(8192)?
+        let req = parse_request(raw)?
+        let resp = handler(&req)
+        let wire = resp.to_wire()
+        let _w = stream.write_all(wire)?
+        return Ok(0)
+    }
+
+    pub fn close(&mut self) {
+        self.listener.close()
+    }
+}

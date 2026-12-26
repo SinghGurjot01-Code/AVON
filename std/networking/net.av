@@ -1,0 +1,287 @@
+// AVON Standard Library — std.net (v0.7.0)
+// Native TCP & UDP sockets (Windows Winsock2 / Linux syscalls) with Drop RAII.
+
+pub struct Ipv4Addr {
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+}
+
+impl Ipv4Addr {
+    pub fn new(a: u8, b: u8, c: u8, d: u8) -> Ipv4Addr {
+        return Ipv4Addr { a: a, b: b, c: c, d: d }
+    }
+
+    pub fn localhost() -> Ipv4Addr {
+        return Ipv4Addr { a: 127, b: 0, c: 0, d: 1 }
+    }
+
+    pub fn any() -> Ipv4Addr {
+        return Ipv4Addr { a: 0, b: 0, c: 0, d: 0 }
+    }
+
+    pub fn to_u32(&self) -> i64 {
+        let b0 = self.a as i64
+        let b1 = (self.b as i64) << 8
+        let b2 = (self.c as i64) << 16
+        let b3 = (self.d as i64) << 24
+        return b0 | b1 | b2 | b3
+    }
+
+    pub fn from_u32(v: i64) -> Ipv4Addr {
+        return Ipv4Addr {
+            a: (v & 255) as u8,
+            b: ((v >> 8) & 255) as u8,
+            c: ((v >> 16) & 255) as u8,
+            d: ((v >> 24) & 255) as u8,
+        }
+    }
+
+    pub fn to_str(&self) -> str {
+        return f"{self.a}.{self.b}.{self.c}.{self.d}"
+    }
+
+    pub fn parse(s: str) -> Result<Ipv4Addr, str> {
+        let n = s.len() as i64
+        if n == 0 { return Error("empty IPv4 address") }
+        mut parts: [i64; 4] = [0, 0, 0, 0]
+        mut idx: i64 = 0
+        mut cur: i64 = 0
+        mut digits: i64 = 0
+        mut i: i64 = 0
+        while i < n {
+            let ch = s.byte_at(i) as i64
+            if ch == 46 {
+                if digits == 0 || idx >= 3 { return Error("invalid IPv4 address") }
+                parts[idx] = cur
+                idx = idx + 1
+                cur = 0
+                digits = 0
+            } else if ch >= 48 && ch <= 57 {
+                cur = cur * 10 + (ch - 48)
+                if cur > 255 { return Error("IPv4 octet out of range") }
+                digits = digits + 1
+            } else {
+                return Error("invalid character in IPv4 address")
+            }
+            i = i + 1
+        }
+        if idx != 3 || digits == 0 { return Error("invalid IPv4 address") }
+        parts[3] = cur
+        return Ok(Ipv4Addr {
+            a: parts[0] as u8,
+            b: parts[1] as u8,
+            c: parts[2] as u8,
+            d: parts[3] as u8,
+        })
+    }
+}
+
+pub struct SocketAddr {
+    ip: Ipv4Addr,
+    port: i32,
+}
+
+impl SocketAddr {
+    pub fn new(ip: Ipv4Addr, port: i32) -> SocketAddr {
+        return SocketAddr { ip: ip, port: port }
+    }
+
+    pub fn localhost(port: i32) -> SocketAddr {
+        return SocketAddr { ip: Ipv4Addr::localhost(), port: port }
+    }
+}
+
+pub struct TcpStream {
+    fd: i64,
+}
+
+impl TcpStream {
+    pub fn connect(addr: SocketAddr) -> Result<TcpStream, str> {
+        let fd = __net_tcp_connect(addr.ip.to_u32(), addr.port as i64)
+        if fd < 0 { return Error("TCP connect failed") }
+        return Ok(TcpStream { fd: fd })
+    }
+
+    pub fn write_all(&self, data: str) -> Result<i64, str> {
+        if self.fd < 0 { return Error("socket is closed") }
+        let ptr = __str_ptr(data)
+        let total = __str_len(data)
+        mut sent: i64 = 0
+        while sent < total {
+            let n = __net_send(self.fd, ptr + sent, total - sent)
+            if n <= 0 { return Error("TCP send failed") }
+            sent = sent + n
+        }
+        return Ok(sent)
+    }
+
+    pub fn write_bytes(&self, data: [u8]) -> Result<i64, str> {
+        if self.fd < 0 { return Error("socket is closed") }
+        let total = data.len() as i64
+        if total == 0 { return Ok(0) }
+        let buf = __mem_alloc(total)
+        mut i: i64 = 0
+        while i < total {
+            __mem_store_u8(buf, i, data[i] as i64)
+            i = i + 1
+        }
+        mut sent: i64 = 0
+        while sent < total {
+            let n = __net_send(self.fd, buf + sent, total - sent)
+            if n <= 0 {
+                __mem_free(buf)
+                return Error("TCP send failed")
+            }
+            sent = sent + n
+        }
+        __mem_free(buf)
+        return Ok(sent)
+    }
+
+    pub fn read_str(&self, max_bytes: i64) -> Result<str, str> {
+        if self.fd < 0 { return Error("socket is closed") }
+        mut cap = max_bytes
+        if cap <= 0 { cap = 4096 }
+        let buf = __mem_alloc(cap)
+        let n = __net_recv(self.fd, buf, cap)
+        if n < 0 {
+            __mem_free(buf)
+            return Error("TCP recv failed")
+        }
+        if n == 0 {
+            __mem_free(buf)
+            return Ok("")
+        }
+        return Ok(__str_from_parts(buf, n))
+    }
+
+    pub fn read_bytes(&self, max_bytes: i64) -> Result<Vec<u8>, str> {
+        if self.fd < 0 { return Error("socket is closed") }
+        mut cap = max_bytes
+        if cap <= 0 { cap = 4096 }
+        let buf = __mem_alloc(cap)
+        let n = __net_recv(self.fd, buf, cap)
+        if n < 0 {
+            __mem_free(buf)
+            return Error("TCP recv failed")
+        }
+        mut out: Vec<u8> = Vec::with_capacity(n)
+        mut i: i64 = 0
+        while i < n {
+            out.push(__mem_load_u8(buf, i) as u8)
+            i = i + 1
+        }
+        __mem_free(buf)
+        return Ok(out)
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __net_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for TcpStream {
+    fn drop(&mut self) {
+        self.close()
+    }
+}
+
+pub struct TcpListener {
+    fd: i64,
+}
+
+impl TcpListener {
+    pub fn bind(addr: SocketAddr) -> Result<TcpListener, str> {
+        let fd = __net_tcp_listen(addr.ip.to_u32(), addr.port as i64)
+        if fd < 0 { return Error("TCP bind/listen failed") }
+        return Ok(TcpListener { fd: fd })
+    }
+
+    pub fn local_port(&self) -> i32 {
+        if self.fd < 0 { return -1 }
+        return __net_sock_port(self.fd) as i32
+    }
+
+    pub fn accept(&self) -> Result<TcpStream, str> {
+        if self.fd < 0 { return Error("listener is closed") }
+        let cfd = __net_tcp_accept(self.fd)
+        if cfd < 0 { return Error("TCP accept failed") }
+        return Ok(TcpStream { fd: cfd })
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __net_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for TcpListener {
+    fn drop(&mut self) {
+        self.close()
+    }
+}
+
+pub struct UdpSocket {
+    fd: i64,
+}
+
+impl UdpSocket {
+    pub fn bind(addr: SocketAddr) -> Result<UdpSocket, str> {
+        let fd = __net_udp_bind(addr.ip.to_u32(), addr.port as i64)
+        if fd < 0 { return Error("UDP bind failed") }
+        return Ok(UdpSocket { fd: fd })
+    }
+
+    pub fn local_port(&self) -> i32 {
+        if self.fd < 0 { return -1 }
+        return __net_sock_port(self.fd) as i32
+    }
+
+    pub fn send_to(&self, data: str, target: SocketAddr) -> Result<i64, str> {
+        if self.fd < 0 { return Error("UDP socket is closed") }
+        let ip_port = (target.ip.to_u32() << 16) | ((target.port as i64) & 65535)
+        let n = __net_udp_sendto(self.fd, __str_ptr(data), __str_len(data), ip_port)
+        if n < 0 { return Error("UDP sendto failed") }
+        return Ok(n)
+    }
+
+    pub fn recv_from(&self, max_bytes: i64) -> Result<(str, SocketAddr), str> {
+        if self.fd < 0 { return Error("UDP socket is closed") }
+        mut cap = max_bytes
+        if cap <= 0 { cap = 4096 }
+        let buf = __mem_alloc(cap)
+        let addr_out = __mem_alloc(8)
+        __mem_store_i64(addr_out, 0, 0)
+        let n = __net_udp_recvfrom(self.fd, buf, cap, addr_out)
+        let packed = __mem_load_i64(addr_out, 0)
+        __mem_free(addr_out)
+        if n < 0 {
+            __mem_free(buf)
+            return Error("UDP recvfrom failed")
+        }
+        let ip = Ipv4Addr::from_u32((packed >> 16) & 4294967295)
+        let port = (packed & 65535) as i32
+        let msg = __str_from_parts(buf, n)
+        return Ok((msg, SocketAddr::new(ip, port)))
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __net_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for UdpSocket {
+    fn drop(&mut self) {
+        self.close()
+    }
+}

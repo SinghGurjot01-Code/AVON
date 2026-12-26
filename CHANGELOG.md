@@ -3,6 +3,27 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.7.0] — 2026-12-26 (Networking `std.net`/`std.http`, Concurrency `std.thread`/`std.sync` & Audited OS-Backed `std.crypto`)
+
+### Added
+- **Cross-Platform Atomics, Threading, Networking & Crypto Intrinsics (`#35..#53`, Windows PE32+ & Linux ELF64):**
+  - Hardware atomics (`__atomic_cas`, `__atomic_load`, `__atomic_store`, `__atomic_fetch_add`) with zero OS imports.
+  - Native OS threads (`__thread_spawn`, `__thread_join`): Windows `CreateThread`/`WaitForSingleObject`/`CloseHandle` and Linux `mmap` + `clone(CLONE_THREAD)` + `futex` + `munmap`.
+  - Native TCP & UDP sockets (`#41..#50`): Windows Winsock2 (`ws2_32.dll` resolved via conditional `LoadLibraryA`/`GetProcAddress`, preserving compact 3-import and 24-import PE32+ binaries) and direct Linux syscalls (`socket`, `bind`, `listen`, `accept`, `connect`, `sendto`, `recvfrom`, `setsockopt`, `getsockname`, `close`).
+  - Audited OS-backed cryptography (`#51..#53`): Windows CNG (`bcrypt.dll`: `BCryptGenRandom`, `BCryptHash` for SHA-256 & HMAC-SHA256) and Linux `getrandom(2)` + kernel `AF_ALG` crypto sockets (with documented FIPS 180-4 / RFC 2104 fallback when `AF_ALG` is unavailable).
+  - Enabled `fn(...) -> ... as i64` casts in `semantic.av`, fixed lambda Pass 2 ordering for `&Struct` parameters, and fixed `lower_zero_moved` for `Some`/`Ok`/`Error` wrapping owned `Vec`/`Box`/`Drop` values in `ir.av`.
+- **Pure-AVON Standard Library Modules:**
+  - [std/sync/sync.av](std/sync/sync.av) (`import std.sync`): `AtomicI64`, `Mutex<T>` + RAII `MutexGuard<T>` (`Drop`), and thread-safe MPSC `Channel<T>` (`Sender<T>`, `Receiver<T>`, `channel<T>()`).
+  - [std/concurrency/thread.av](std/concurrency/thread.av) (`import std.thread`): `spawn`, `spawn_arg`, `JoinHandle` (with `Drop` auto-join), `yield_now`, `sleep_ms`.
+  - [std/networking/net.av](std/networking/net.av) (`import std.net`): `Ipv4Addr`, `SocketAddr`, `TcpStream`, `TcpListener`, `UdpSocket` (all with `Drop` RAII close).
+  - [std/networking/http.av](std/networking/http.av) (`import std.http`): `HttpRequest`, `HttpResponse`, `parse_request`, `parse_response`, `http_get`, `http_post`, and `HttpServer` (`serve_one` taking `fn(&HttpRequest) -> HttpResponse`).
+  - [std/crypto/crypto.av](std/crypto/crypto.av) (`import std.crypto`): `random_bytes`, `random_u64`, `sha256`, `sha256_bytes`, `sha256_hex`, `hmac_sha256`, `hmac_sha256_hex`, `hex_encode`, `constant_time_eq`, `constant_time_eq_str`.
+- **Showcase, CI & Tests:**
+  - Added [examples/basics/net_http_threads_crypto.av](examples/basics/net_http_threads_crypto.av) and wired it into live Windows + Ubuntu CI parity execution ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+  - Expanded `tools/test/run_tests.py` to **253/253 passed** (`113/113` on `av1`).
+- **Verified `v0.7.0` 3-generation Stage 3 modular self-hosting fixpoint:**
+  - `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,231,360 B`, SHA-256 `D152114CFFEFDBB6C04204E759944099E0EB4004D561F2C32F79F3B57367E0D3`
+
 ## [0.6.5] — 2026-12-26 (User-Defined `Drop` RAII, Function Pointers & Lambdas, `unsafe { expr }`, Generic `Map<K, V>` & `Set<T>`)
 
 ### Added

@@ -727,6 +727,7 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
                 if !ir_emit(s, 35, vt2, __bit_or(__bit_shl(16, 32), 15), vt) { return -1 }
             }
             if !ir_emit(s, 39, pty, __bit_or(__bit_shl(ptr_t, 32), 8), vt2) { return -1 }
+            lower_zero_moved(s, aex, pty)
         }
         return res
     }

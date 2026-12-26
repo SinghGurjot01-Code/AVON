@@ -172,7 +172,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V065 = "avon 0.6.5" in _ver_out
+    IS_V070 = "avon 0.7." in _ver_out
+    IS_V065 = IS_V070 or ("avon 0.6.5" in _ver_out)
     IS_V060 = IS_V065 or ("avon 0.6." in _ver_out)
     IS_V050 = IS_V060 or ("avon 0.5." in _ver_out)
     IS_V040 = IS_V050 or ("avon 0.4." in _ver_out)
@@ -186,7 +187,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V060:
+        if IS_V070:
+            exp_ver = "avon 0.7."
+        elif IS_V060:
             exp_ver = "avon 0.6."
         elif IS_V050:
             exp_ver = "avon 0.5."
@@ -3348,6 +3351,261 @@ fn main() {
                             test("v065/unsafe_expr_form", t_v065_unsafe_expr_form)
                             test("v065/generic_map_and_set_hash_eq", t_v065_generic_map_and_set_hash_eq)
                             test("v065/example_drop_fnptr_map_set", t_v065_example_and_linux_elf64)
+
+                            if IS_V070:
+                                def t_v070_std_sync_atomics_mutex_channel():
+                                    src = os.path.join(OUT_DIR, "v070_sync.av")
+                                    with open(src, "w", encoding="utf-8") as f:
+                                        f.write("""import std.sync
+import std.thread
+
+fn atomic_worker(p: i64) {
+    let a = AtomicI64::from_raw(p)
+    mut i: i64 = 0
+    while i < 500 {
+        a.fetch_add(1)
+        i = i + 1
+    }
+}
+
+fn mutex_worker(h: i64) {
+    let m: Mutex<i64> = Mutex::<i64>::from_raw(h)
+    mut i: i64 = 0
+    while i < 200 {
+        mut g = m.lock()
+        let v = g.get()
+        g.set(v + 2)
+        i = i + 1
+    }
+}
+
+fn chan_worker(h: i64) {
+    let tx: Sender<i32> = Sender::<i32>::from_raw(h)
+    mut i: i32 = 1
+    while i <= 5 {
+        tx.send(i * 10).unwrap()
+        i = i + 1
+    }
+    tx.close()
+}
+
+fn main() {
+    let a = AtomicI64::new(0)
+    mut t1 = spawn_arg(a.raw_ptr(), atomic_worker).unwrap()
+    mut t2 = spawn_arg(a.raw_ptr(), atomic_worker).unwrap()
+    mut t3 = spawn_arg(a.raw_ptr(), atomic_worker).unwrap()
+    mut t4 = spawn_arg(a.raw_ptr(), atomic_worker).unwrap()
+    t1.join().unwrap()
+    t2.join().unwrap()
+    t3.join().unwrap()
+    t4.join().unwrap()
+    print(a.load())
+    print(a.compare_exchange(2000, 2042))
+    print(a.load())
+
+    let m: Mutex<i64> = Mutex::<i64>::new(0)
+    mut m1 = spawn_arg(m.raw_handle(), mutex_worker).unwrap()
+    mut m2 = spawn_arg(m.raw_handle(), mutex_worker).unwrap()
+    m1.join().unwrap()
+    m2.join().unwrap()
+    print(m.lock().get())
+
+    let ch = channel::<i32>()
+    let tx = ch.0
+    let rx = ch.1
+    mut tc = spawn_arg(tx.raw_handle(), chan_worker).unwrap()
+    mut sum: i32 = 0
+    mut i: i32 = 0
+    while i < 5 {
+        sum = sum + rx.recv().unwrap()
+        i = i + 1
+    }
+    tc.join().unwrap()
+    print(sum)
+    print(rx.recv().is_err())
+}
+""")
+                                    _, e, _ = compile_and_run(src, "v070_sync_ok")
+                                    assert e.returncode == 0, e.stderr
+                                    assert e.stdout == "2000\ntrue\n2042\n800\n150\ntrue\n", repr(e.stdout)
+                                    return "AtomicI64 (4x500 contention + CAS), Mutex<i64> RAII, MPSC Channel<i32> ok"
+
+                                def t_v070_std_thread_spawn_join_and_drop():
+                                    src = os.path.join(OUT_DIR, "v070_thread.av")
+                                    with open(src, "w", encoding="utf-8") as f:
+                                        f.write("""import std.thread
+import std.sync
+
+fn set_flag(p: i64) {
+    sleep_ms(10)
+    let a = AtomicI64::from_raw(p)
+    a.store(77)
+}
+
+fn main() {
+    let a = AtomicI64::new(0)
+    {
+        let _auto_join = spawn_arg(a.raw_ptr(), set_flag).unwrap()
+    }
+    print(a.load())
+
+    mut h = spawn(|| { yield_now() }).unwrap()
+    print(h.is_active())
+    h.join().unwrap()
+    print(h.is_active())
+    print(h.join().is_err())
+}
+""")
+                                    _, e, _ = compile_and_run(src, "v070_thread_ok")
+                                    assert e.returncode == 0, e.stderr
+                                    assert e.stdout == "77\ntrue\nfalse\ntrue\n", repr(e.stdout)
+                                    return "std.thread spawn, spawn_arg, join, Drop auto-join ok"
+
+                                def t_v070_std_net_tcp_and_udp_loopback():
+                                    src = os.path.join(OUT_DIR, "v070_net.av")
+                                    with open(src, "w", encoding="utf-8") as f:
+                                        f.write("""import std.net
+import std.thread
+
+fn tcp_echo_server(l_raw: i64) {
+    let lp = l_raw as *mut TcpListener
+    let lref = unsafe { &*lp }
+    let stream = lref.accept().unwrap()
+    let msg = stream.read_str(256).unwrap()
+    stream.write_all(f"echo:{msg}").unwrap()
+}
+
+fn main() {
+    let ip = Ipv4Addr::parse("127.0.0.1").unwrap()
+    print(ip.to_str())
+    print(Ipv4Addr::parse("999.0.0.1").is_err())
+    print(Ipv4Addr::parse("1.2.3").is_err())
+
+    let listener = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap()
+    let port = listener.local_port()
+    let lbox = Box::new(listener)
+    let lraw = lbox.into_raw()
+    mut ts = spawn_arg(lraw as i64, tcp_echo_server).unwrap()
+    let client = TcpStream::connect(SocketAddr::localhost(port)).unwrap()
+    client.write_all("avon-tcp").unwrap()
+    let reply = client.read_str(256).unwrap()
+    ts.join().unwrap()
+    mut lref = unsafe { &mut *lraw }
+    lref.close()
+    __mem_free(lraw as i64)
+    print(reply)
+
+    let u1 = UdpSocket::bind(SocketAddr::localhost(0)).unwrap()
+    let u2 = UdpSocket::bind(SocketAddr::localhost(0)).unwrap()
+    u1.send_to("avon-udp", SocketAddr::localhost(u2.local_port())).unwrap()
+    let got = u2.recv_from(128).unwrap()
+    print(got.0)
+    print(got.1.port == u1.local_port())
+}
+""")
+                                    _, e, _ = compile_and_run(src, "v070_net_ok")
+                                    assert e.returncode == 0, e.stderr
+                                    assert e.stdout == "127.0.0.1\ntrue\ntrue\necho:avon-tcp\navon-udp\ntrue\n", repr(e.stdout)
+                                    return "Ipv4Addr::parse + TcpListener/TcpStream echo + UdpSocket loopback ok"
+
+                                def t_v070_std_http_client_and_server():
+                                    src = os.path.join(OUT_DIR, "v070_http.av")
+                                    with open(src, "w", encoding="utf-8") as f:
+                                        f.write("""import std.net
+import std.http
+import std.thread
+
+fn serve_two(srv_raw: i64) {
+    let sp = srv_raw as *mut HttpServer
+    let sref = unsafe { &*sp }
+    let h: fn(&HttpRequest) -> HttpResponse = |req: &HttpRequest| -> HttpResponse {
+        let m = req.method
+        let p = req.path
+        let b = req.body
+        return HttpResponse::ok(f"{m}:{p}:{b}")
+    }
+    sref.serve_one(h).unwrap()
+    sref.serve_one(h).unwrap()
+}
+
+fn main() {
+    let srv = HttpServer::bind(SocketAddr::localhost(0)).unwrap()
+    let port = srv.local_port()
+    let sbox = Box::new(srv)
+    let sraw = sbox.into_raw()
+    mut ts = spawn_arg(sraw as i64, serve_two).unwrap()
+
+    let r1 = http_get(SocketAddr::localhost(port), "localhost", "/ping").unwrap()
+    print(r1.status)
+    print(r1.body)
+    print(r1.header("Content-Type").unwrap())
+
+    let r2 = http_post(SocketAddr::localhost(port), "localhost", "/submit", "text/plain", "payload42").unwrap()
+    print(r2.status)
+    print(r2.body)
+
+    ts.join().unwrap()
+    mut sref = unsafe { &mut *sraw }
+    sref.close()
+    __mem_free(sraw as i64)
+}
+""")
+                                    _, e, _ = compile_and_run(src, "v070_http_ok")
+                                    assert e.returncode == 0, e.stderr
+                                    assert e.stdout == "200\nGET:/ping:\ntext/plain\n200\nPOST:/submit:payload42\n", repr(e.stdout)
+                                    return "HttpServer::serve_one (lambda handler) + http_get + http_post ok"
+
+                                def t_v070_std_crypto_and_example_linux_elf64():
+                                    src = os.path.join(OUT_DIR, "v070_crypto.av")
+                                    with open(src, "w", encoding="utf-8") as f:
+                                        f.write("""import std.crypto
+
+fn main() {
+    print(sha256_hex("").unwrap())
+    print(sha256_hex("abc").unwrap())
+    print(hmac_sha256_hex("key", "The quick brown fox jumps over the lazy dog").unwrap())
+    let r1 = random_bytes(32).unwrap()
+    let r2 = random_bytes(32).unwrap()
+    print(r1.len() == 32)
+    print(constant_time_eq(r1.as_slice(), r2.as_slice()))
+    print(constant_time_eq(r1.as_slice(), r1.as_slice()))
+    let u = random_u64().unwrap()
+    print(u != 0)
+}
+""")
+                                    _, e, _ = compile_and_run(src, "v070_crypto_ok")
+                                    assert e.returncode == 0, e.stderr
+                                    expected = (
+                                        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n"
+                                        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+                                        "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\n"
+                                        "true\nfalse\ntrue\ntrue\n"
+                                    )
+                                    assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+
+                                    ex = os.path.join(ROOT, "examples", "basics", "net_http_threads_crypto.av")
+                                    _, ex_e, _ = compile_and_run(ex, "v070_example")
+                                    assert ex_e.returncode == 0, ex_e.stderr
+                                    ex_expected = (
+                                        "mutex_total=500\nchan=10,20,30\nudp=ping-udp\n"
+                                        "http=200:hello from AVON GET /v070\n"
+                                        "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+                                        "hmac=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\n"
+                                        "rand_len=16 rand_nz=true ct_eq=true\n"
+                                    )
+                                    assert ex_e.stdout == ex_expected, f"got {ex_e.stdout!r} want {ex_expected!r}"
+                                    out_elf = os.path.join(OUT_DIR, "v070_example_linux")
+                                    c = run([AV_EXE, "build", "--target", "linux-x64", ex, "-o", out_elf])
+                                    assert c.returncode == 0, c.stderr
+                                    elf = parse_elf64(out_elf)
+                                    assert elf["entry"] == 0x401000
+                                    return f"NIST SHA256 + RFC4231 HMAC + CSPRNG + example Win & Linux ELF64 ({elf['size']}B) ok"
+
+                                test("v070/std_sync_atomics_mutex_channel", t_v070_std_sync_atomics_mutex_channel)
+                                test("v070/std_thread_spawn_join_and_drop", t_v070_std_thread_spawn_join_and_drop)
+                                test("v070/std_net_tcp_and_udp_loopback", t_v070_std_net_tcp_and_udp_loopback)
+                                test("v070/std_http_client_and_server", t_v070_std_http_client_and_server)
+                                test("v070/std_crypto_and_example_linux_elf64", t_v070_std_crypto_and_example_linux_elf64)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
