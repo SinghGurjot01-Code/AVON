@@ -16,6 +16,24 @@ pub fn idata_add_imp(buf: i64, idata_rva: i64, iat_off: i64, idx: i64, cursor: i
     return nxt
 }
 
+pub fn pe_compute_checksum(pe: i64, pe_sz: i64) -> i64 {
+    mut sum: i64 = 0
+    mut off: i64 = 0
+    let lim = pe_sz - 1
+    while off < lim {
+        let w = __bit_or(u8_get(pe, off), __bit_shl(u8_get(pe, off + 1), 8))
+        sum = sum + w
+        sum = __bit_and(sum, 65535) + __bit_shr(sum, 16)
+        off = off + 2
+    }
+    if off < pe_sz {
+        sum = sum + u8_get(pe, off)
+        sum = __bit_and(sum, 65535) + __bit_shr(sum, 16)
+    }
+    sum = __bit_and(sum, 65535) + __bit_shr(sum, 16)
+    return __bit_and(sum + pe_sz, 4294967295)
+}
+
 pub fn pe_build(s: i64) -> bool {
     mut clen = gget(s, 400)
     if clen == 0 { clen = 1 }
@@ -191,5 +209,6 @@ pub fn pe_build(s: i64) -> bool {
 
     if gget(s, 400) > 0 { __mem_copy(pe + 1024, gget(s, 392), gget(s, 400)) }
     if gget(s, 288) > 0 { __mem_copy(pe + 1024 + t_raw, gget(s, 280), gget(s, 288)) }
+    u32_set(pe, 216, pe_compute_checksum(pe, pe_sz))
     return true
 }

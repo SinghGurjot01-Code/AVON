@@ -139,6 +139,41 @@ pub fn a64_epilogue(s: i64) {
     a64_ret(s)
 }
 
+pub fn a64_save_regs(s: i64, nregs: i64) {
+    mut r: i64 = 0
+    while r < nregs {
+        a64_stur(s, 19 + r, 29, -16 - r * 8)
+        r = r + 1
+    }
+}
+
+pub fn a64_epilogue_regs(s: i64, nregs: i64) {
+    mut r: i64 = 0
+    while r < nregs {
+        a64_ldur(s, 19 + r, 29, -16 - r * 8)
+        r = r + 1
+    }
+    a64_epilogue(s)
+}
+
+pub fn a64_load_loc(s: i64, reg_map: i64, rt: i64, id: i64) {
+    let r = reg_of_loc(reg_map, id)
+    if r >= 1 && r <= 4 {
+        a64_mov_reg(s, rt, 18 + r)
+    } else {
+        a64_load_x(s, rt, loc_off(s, id))
+    }
+}
+
+pub fn a64_store_loc(s: i64, reg_map: i64, rt: i64, id: i64) {
+    let r = reg_of_loc(reg_map, id)
+    if r >= 1 && r <= 4 {
+        a64_mov_reg(s, 18 + r, rt)
+    } else {
+        a64_store_x(s, rt, loc_off(s, id))
+    }
+}
+
 pub fn a64_copy_mem(s: i64, dst_off: i64, src_off: i64, nbytes: i64) {
     if nbytes <= 0 { return }
     let qcnt = nbytes / 8
@@ -1032,6 +1067,11 @@ pub fn codegen_arm64(s: i64) -> bool {
     // Emit each function
     let ir_args = gget(s, 248)
     let pm = gget(s, 296)
+    let reg_map = __mem_alloc(65536)
+    let imm_mode = __mem_alloc(65536)
+    let imm_val = __mem_alloc(524288)
+    let ra_ws = __mem_alloc(2359296)
+    mut cur_nregs: i64 = 0
     i = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
@@ -1041,9 +1081,11 @@ pub fn codegen_arm64(s: i64) -> bool {
             let fid = i64_get(p, 8)
             i64_set(gget(s, 368), __bit_shl(fid, 3), gget(s, 400))
             let fsz = setup_fn_frame(s, fid, i)
+            cur_nregs = analyze_fn_regs(s, fid, i, reg_map, imm_mode, imm_val, ra_ws)
             a64_w(s, 2847898621) // stp x29, x30, [sp, #-16]!
             a64_w(s, 2432697341) // mov x29, sp
             a64_sub_sp(s, fsz)
+            a64_save_regs(s, cur_nregs)
         } else if op == 41 {
             // Save hidden sret pointer (passed in x8 on AAPCS64)
             a64_store_x(s, 8, loc_off(s, i64_get(p, 8)))
@@ -1052,11 +1094,12 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 14, loc_off(s, i64_get(p, 16)))
             a64_lea_x(s, 13, loc_off(s, i64_get(p, 24)))
             a64_copy_ptr_to_ptr(s, ty_size(s, ty) / 8)
-            a64_epilogue(s)
+            a64_epilogue_regs(s, cur_nregs)
         } else if op == 25 {
             let pidx = i64_get(p, 16)
             let pty = i64_get(p, 24)
-            let doff = loc_off(s, i64_get(p, 8))
+            let did = i64_get(p, 8)
+            let doff = loc_off(s, did)
             if ty_is_float(pty) && pidx < 8 {
                 a64_w(s, __bit_or(__bit_or(2657484800, __bit_shl(pidx, 5)), 9)) // fmov x9, d<pidx>
             } else if pidx < 8 {
@@ -1078,7 +1121,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                     a64_copy_ptr_to_ptr(s, sz / 8)
                 }
             } else {
-                a64_store_x(s, 9, doff)
+                a64_store_loc(s, reg_map, 9, did)
             }
         } else if op == 26 || op == 54 {
             let dst = i64_get(p, 8)
@@ -1099,12 +1142,13 @@ pub fn codegen_arm64(s: i64) -> bool {
             mut a: i64 = 0
             while a < argc {
                 if a >= 8 {
-                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(arg_base + a, 3)))
+                    let aid = i64_get(ir_args, __bit_shl(arg_base + a, 3))
+                    let aoff = loc_off(s, aid)
                     mut pty: i64 = 5
                     if is_ind { pty = i64_get(pay_at(s, ty_fn_pstart(s, tag) + a), 0) }
                     else if !is_intr { pty = i64_get(param_at(s, i64_get(fn_at(s, fid), 16) + a), 16) }
                     else { pty = intr_param_ty(fid, a) }
-                    if ty_is_pair(s, pty) || ty_is_agg(s, pty) { a64_lea_x(s, 9, aoff) } else { a64_load_x(s, 9, aoff) }
+                    if ty_is_pair(s, pty) || ty_is_agg(s, pty) { a64_lea_x(s, 9, aoff) } else { a64_load_loc(s, reg_map, 9, aid) }
                     a64_str_uoff(s, 9, 31, (a - 8) * 8)
                 }
                 a = a + 1
@@ -1113,7 +1157,8 @@ pub fn codegen_arm64(s: i64) -> bool {
             a = 0
             while a < argc {
                 if a < 8 {
-                    let aoff = loc_off(s, i64_get(ir_args, __bit_shl(arg_base + a, 3)))
+                    let aid = i64_get(ir_args, __bit_shl(arg_base + a, 3))
+                    let aoff = loc_off(s, aid)
                     mut pty: i64 = 5
                     if is_ind { pty = i64_get(pay_at(s, ty_fn_pstart(s, tag) + a), 0) }
                     else if !is_intr { pty = i64_get(param_at(s, i64_get(fn_at(s, fid), 16) + a), 16) }
@@ -1124,14 +1169,14 @@ pub fn codegen_arm64(s: i64) -> bool {
                     } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) {
                         a64_lea_x(s, a, aoff)
                     } else {
-                        a64_load_x(s, a, aoff)
+                        a64_load_loc(s, reg_map, a, aid)
                     }
                 }
                 a = a + 1
             }
             if has_sret { a64_lea_x(s, 8, loc_off(s, dst)) }
             if is_ind {
-                a64_load_x(s, 11, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                a64_load_loc(s, reg_map, 11, i64_get(ir_args, __bit_shl(ir_as, 3)))
                 a64_blr(s, 11)
             } else if is_intr {
                 a64_bl(s, 16, fid)
@@ -1141,21 +1186,22 @@ pub fn codegen_arm64(s: i64) -> bool {
             if dst >= 0 && !has_sret {
                 let doff = loc_off(s, dst)
                 if ty_is_float(rty) { a64_w(s, 2657484800) } // fmov x0, d0
-                a64_store_x(s, 0, doff)
+                a64_store_loc(s, reg_map, 0, dst)
                 if ty_is_pair(s, rty) { a64_store_x(s, 1, doff - 8) }
             }
         } else if op == 53 {
             a64_adrp_add(s, 9, 14, i64_get(p, 16))
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 27 {
             let ty = i64_get(p, 8)
-            let soff = loc_off(s, i64_get(p, 16))
-            a64_load_x(s, 0, soff)
+            let sid = i64_get(p, 16)
+            let soff = loc_off(s, sid)
+            a64_load_loc(s, reg_map, 0, sid)
             if ty_is_float(ty) { a64_w(s, 2657550336) } // fmov d0, x0
             else if ty_is_pair(s, ty) { a64_load_x(s, 1, soff - 8) }
-            a64_epilogue(s)
+            a64_epilogue_regs(s, cur_nregs)
         } else if op == 4 {
-            a64_epilogue(s)
+            a64_epilogue_regs(s, cur_nregs)
         } else if op == 3 {
             let pid = i64_get(p, 16)
             a64_movz(s, 0, 1, 0)
@@ -1173,7 +1219,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_bl(s, 28, 0)
         } else if op == 8 {
             a64_mov_imm(s, 9, i64_get(p, 24))
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 16))
         } else if op == 9 {
             let pid = i64_get(p, 16)
             let doff = loc_off(s, i64_get(p, 8))
@@ -1183,13 +1229,15 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_store_x(s, 9, doff - 8)
         } else if op == 10 {
             let ty = __bit_and(__bit_shr(i64_get(p, 8), 16), 65535)
-            let soff = loc_off(s, i64_get(p, 24))
-            let doff = loc_off(s, i64_get(p, 16))
+            let sid = i64_get(p, 24)
+            let did = i64_get(p, 16)
+            let soff = loc_off(s, sid)
+            let doff = loc_off(s, did)
             if ty_is_agg(s, ty) {
                 a64_copy_mem(s, doff, soff, ty_size(s, ty))
             } else {
-                a64_load_x(s, 9, soff)
-                a64_store_x(s, 9, doff)
+                a64_load_loc(s, reg_map, 9, sid)
+                a64_store_loc(s, reg_map, 9, did)
                 if ty_is_pair(s, ty) {
                     a64_load_x(s, 9, soff - 8)
                     a64_store_x(s, 9, doff - 8)
@@ -1197,7 +1245,8 @@ pub fn codegen_arm64(s: i64) -> bool {
             }
         } else if op == 11 || op == 16 {
             let ty = i64_get(p, 8)
-            let loff = loc_off(s, i64_get(p, 16))
+            let sid = i64_get(p, 16)
+            let loff = loc_off(s, sid)
             if ty == 14 {
                 a64_movz(s, 0, 1, 0)
                 a64_load_x(s, 1, loff)
@@ -1210,7 +1259,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_movz(s, 2, 1, 0)
                 a64_emit_syscall_write(s)
             } else {
-                a64_load_x(s, 0, loff)
+                a64_load_loc(s, reg_map, 0, sid)
                 if ty == 12 { a64_bl(s, 7, 0) }
                 else if ty == 13 { a64_bl(s, 8, 0) }
                 else if ty_is_unsigned(ty) { a64_bl(s, 5, 0) }
@@ -1225,33 +1274,37 @@ pub fn codegen_arm64(s: i64) -> bool {
             else { a64_bl(s, 6, 0) }
         } else if op == 13 {
             a64_mov_imm(s, 9, i64_get(p, 24))
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 14 {
             let ty = i64_get(p, 24)
-            let soff = loc_off(s, i64_get(p, 16))
-            let doff = loc_off(s, i64_get(p, 8))
+            let sid = i64_get(p, 16)
+            let did = i64_get(p, 8)
+            let soff = loc_off(s, sid)
+            let doff = loc_off(s, did)
             if ty_is_agg(s, ty) { a64_copy_mem(s, doff, soff, ty_size(s, ty)) }
             else {
-                a64_load_x(s, 9, soff)
-                a64_store_x(s, 9, doff)
+                a64_load_loc(s, reg_map, 9, sid)
+                a64_store_loc(s, reg_map, 9, did)
                 if ty_is_pair(s, ty) { a64_load_x(s, 9, soff - 8); a64_store_x(s, 9, doff - 8) }
             }
         } else if op == 15 {
             let ty = i64_get(p, 8)
-            let soff = loc_off(s, i64_get(p, 24))
-            let doff = loc_off(s, i64_get(p, 16))
+            let sid = i64_get(p, 24)
+            let did = i64_get(p, 16)
+            let soff = loc_off(s, sid)
+            let doff = loc_off(s, did)
             if ty_is_agg(s, ty) { a64_copy_mem(s, doff, soff, ty_size(s, ty)) }
             else {
-                a64_load_x(s, 9, soff)
-                a64_store_x(s, 9, doff)
+                a64_load_loc(s, reg_map, 9, sid)
+                a64_store_loc(s, reg_map, 9, did)
                 if ty_is_pair(s, ty) { a64_load_x(s, 9, soff - 8); a64_store_x(s, 9, doff - 8) }
             }
         } else if op == 24 || op == 40 {
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 16))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 28 {
             a64_lea_x(s, 9, loc_off(s, i64_get(p, 16)))
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 29 {
             let doff = loc_off(s, i64_get(p, 8))
             a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
@@ -1259,23 +1312,23 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
             a64_store_x(s, 9, doff - 8)
         } else if op == 30 {
-            let doff = loc_off(s, i64_get(p, 8))
+            let did = i64_get(p, 8)
+            let doff = loc_off(s, did)
             let meta = i64_get(p, 16)
             let ety = __bit_shr(meta, 32)
             let stride = __bit_and(meta, 65535)
             let ops = i64_get(p, 24)
             let poff = loc_off(s, __bit_shr(ops, 32))
-            let ioff = loc_off(s, __bit_and(ops, 4294967295))
             a64_load_x(s, 9, poff)      // ptr
             a64_load_x(s, 11, poff - 8) // len
-            a64_load_x(s, 10, ioff)     // idx
+            a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295)) // idx
             a64_w(s, 3943367007)        // cmp x10, x11 = 0xEB0B015F
             a64_bcond(s, 2, 29, 0)      // b.hs oob
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
             if stride == 1 {
                 a64_ldrb_uoff(s, 9, 9, 0)
-                a64_store_x(s, 9, doff)
+                a64_store_loc(s, reg_map, 9, did)
             } else if ty_is_agg(s, ety) {
                 a64_mov_reg(s, 13, 9)
                 a64_lea_x(s, 14, doff)
@@ -1287,7 +1340,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_store_x(s, 11, doff - 8)
             } else {
                 a64_ldr_uoff(s, 9, 9, 0)
-                a64_store_x(s, 9, doff)
+                a64_store_loc(s, reg_map, 9, did)
             }
         } else if op == 31 {
             let meta = i64_get(p, 8)
@@ -1295,11 +1348,11 @@ pub fn codegen_arm64(s: i64) -> bool {
             let stride = __bit_and(meta, 65535)
             let ops = i64_get(p, 16)
             let poff = loc_off(s, __bit_shr(ops, 32))
-            let ioff = loc_off(s, __bit_and(ops, 4294967295))
-            let voff = loc_off(s, i64_get(p, 24))
+            let vid = i64_get(p, 24)
+            let voff = loc_off(s, vid)
             a64_load_x(s, 9, poff)
             a64_load_x(s, 11, poff - 8)
-            a64_load_x(s, 10, ioff)
+            a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295))
             a64_w(s, 3943367007)
             a64_bcond(s, 2, 29, 0)
             a64_scale_x10(s, stride)
@@ -1309,7 +1362,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_mov_reg(s, 14, 9)
                 a64_copy_ptr_to_ptr(s, ty_size(s, ety) / 8)
             } else {
-                a64_load_x(s, 10, voff)
+                a64_load_loc(s, reg_map, 10, vid)
                 a64_str_uoff(s, 10, 9, 0)
                 if ty_is_pair(s, ety) {
                     a64_load_x(s, 10, voff - 8)
@@ -1317,20 +1370,20 @@ pub fn codegen_arm64(s: i64) -> bool {
                 }
             }
         } else if op == 37 {
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 16))
             let boff = i64_get(p, 24)
             if boff != 0 {
                 if boff <= 4095 { a64_add_imm(s, 9, 9, boff) }
                 else { a64_mov_imm(s, 10, boff); a64_add_reg(s, 9, 9, 10) }
             }
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 38 {
-            let doff = loc_off(s, i64_get(p, 8))
+            let did = i64_get(p, 8)
+            let doff = loc_off(s, did)
             let vty = i64_get(p, 16)
             let ops = i64_get(p, 24)
-            let poff = loc_off(s, __bit_shr(ops, 32))
             let boff = __bit_and(ops, 4294967295)
-            a64_load_x(s, 9, poff)
+            a64_load_loc(s, reg_map, 9, __bit_shr(ops, 32))
             if boff != 0 {
                 if boff <= 4095 { a64_add_imm(s, 9, 9, boff) }
                 else { a64_mov_imm(s, 10, boff); a64_add_reg(s, 9, 9, 10) }
@@ -1346,15 +1399,15 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_store_x(s, 11, doff - 8)
             } else {
                 a64_ldr_uoff(s, 9, 9, 0)
-                a64_store_x(s, 9, doff)
+                a64_store_loc(s, reg_map, 9, did)
             }
         } else if op == 39 {
             let vty = i64_get(p, 8)
             let ops = i64_get(p, 16)
-            let poff = loc_off(s, __bit_shr(ops, 32))
             let boff = __bit_and(ops, 4294967295)
-            let voff = loc_off(s, i64_get(p, 24))
-            a64_load_x(s, 9, poff)
+            let vid = i64_get(p, 24)
+            let voff = loc_off(s, vid)
+            a64_load_loc(s, reg_map, 9, __bit_shr(ops, 32))
             if boff != 0 {
                 if boff <= 4095 { a64_add_imm(s, 9, 9, boff) }
                 else { a64_mov_imm(s, 10, boff); a64_add_reg(s, 9, 9, 10) }
@@ -1364,7 +1417,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_mov_reg(s, 14, 9)
                 a64_copy_ptr_to_ptr(s, ty_size(s, vty) / 8)
             } else {
-                a64_load_x(s, 10, voff)
+                a64_load_loc(s, reg_map, 10, vid)
                 a64_str_uoff(s, 10, 9, 0)
                 if ty_is_pair(s, vty) {
                     a64_load_x(s, 10, voff - 8)
@@ -1372,19 +1425,18 @@ pub fn codegen_arm64(s: i64) -> bool {
                 }
             }
         } else if op == 43 {
-            let doff = loc_off(s, i64_get(p, 8))
+            let did = i64_get(p, 8)
             let stride = i64_get(p, 16)
             let ops = i64_get(p, 24)
             let poff = loc_off(s, __bit_shr(ops, 32))
-            let ioff = loc_off(s, __bit_and(ops, 4294967295))
             a64_load_x(s, 9, poff)
             a64_load_x(s, 11, poff - 8)
-            a64_load_x(s, 10, ioff)
+            a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295))
             a64_w(s, 3943367007)
             a64_bcond(s, 2, 29, 0)
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
-            a64_store_x(s, 9, doff)
+            a64_store_loc(s, reg_map, 9, did)
         } else if op == 44 {
             a64_mov_imm(s, 0, i64_get(p, 16))
             a64_bl(s, 37, 0)
@@ -1392,9 +1444,9 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_w(s, 4043309087) // cmp x0, #0
                 a64_bcond(s, 0, 49, 0)
             }
-            a64_store_x(s, 0, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 0, i64_get(p, 8))
         } else if op == 45 {
-            a64_load_x(s, 0, loc_off(s, i64_get(p, 16)))
+            a64_load_loc(s, reg_map, 0, i64_get(p, 16))
             a64_bl(s, 38, 0)
         } else if op == 48 {
             let doff = loc_off(s, i64_get(p, 8))
@@ -1405,7 +1457,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_store_x(s, 9, doff - 8)
             a64_store_x(s, 9, doff - 16)
             if ct >= 0 {
-                a64_load_x(s, 9, loc_off(s, ct))
+                a64_load_loc(s, reg_map, 9, ct)
                 a64_w(s, 4043309375) // cmp x9, #0
                 let j_le = gget(s, 400)
                 a64_w(s, 1409286157) // b.le skip
@@ -1433,7 +1485,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_movz(s, 9, 0, 0)
             a64_store_x(s, 9, off_s)
         } else if op == 46 {
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 16))
             a64_w(s, 4043309375)
             a64_bcond(s, 0, 39, 0)
         } else if op == 47 {
@@ -1441,19 +1493,17 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_bl(s, 41, 0)
         } else if op == 32 {
             a64_load_x(s, 9, loc_off(s, i64_get(p, 16)) - 8)
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 33 {
             let doff = loc_off(s, i64_get(p, 8))
             let meta = i64_get(p, 16)
             let poff = loc_off(s, __bit_shr(meta, 32))
             let stride = __bit_and(meta, 65535)
             let ops = i64_get(p, 24)
-            let soff = loc_off(s, __bit_shr(ops, 32))
-            let eoff = loc_off(s, __bit_and(ops, 4294967295))
             a64_load_x(s, 9, poff)      // ptr
             a64_load_x(s, 11, poff - 8) // len
-            a64_load_x(s, 10, soff)     // start
-            a64_load_x(s, 12, eoff)     // end
+            a64_load_loc(s, reg_map, 10, __bit_shr(ops, 32))       // start
+            a64_load_loc(s, reg_map, 12, __bit_and(ops, 4294967295)) // end
             a64_w(s, 3943432543)        // cmp x10, x12 = 0xEB0C015F
             a64_bcond(s, 8, 29, 0)      // b.hi oob
             a64_w(s, 3943367071)        // cmp x12, x11 = 0xEB0B019F
@@ -1464,19 +1514,20 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_store_x(s, 9, doff)
             a64_store_x(s, 12, doff - 8)
         } else if op == 34 {
-            let doff = loc_off(s, i64_get(p, 8))
+            let did = i64_get(p, 8)
+            let doff = loc_off(s, did)
             let sop = i64_get(p, 16)
             let ops = i64_get(p, 24)
             a64_lea_x(s, 0, loc_off(s, __bit_shr(ops, 32)))
             a64_lea_x(s, 1, loc_off(s, __bit_and(ops, 4294967295)))
-            if sop == 1 { a64_bl(s, 31, 0); a64_store_x(s, 0, doff) }
+            if sop == 1 { a64_bl(s, 31, 0); a64_store_loc(s, reg_map, 0, did) }
             else if sop == 2 {
                 a64_bl(s, 31, 0)
                 a64_w(s, 3523215360) // eor x0, x0, #1 = 0xD2000000
-                a64_store_x(s, 0, doff)
-            } else if sop == 3 { a64_bl(s, 32, 0); a64_store_x(s, 0, doff) }
-            else if sop == 4 { a64_bl(s, 33, 0); a64_store_x(s, 0, doff) }
-            else if sop == 5 { a64_bl(s, 34, 0); a64_store_x(s, 0, doff) }
+                a64_store_loc(s, reg_map, 0, did)
+            } else if sop == 3 { a64_bl(s, 32, 0); a64_store_loc(s, reg_map, 0, did) }
+            else if sop == 4 { a64_bl(s, 33, 0); a64_store_loc(s, reg_map, 0, did) }
+            else if sop == 5 { a64_bl(s, 34, 0); a64_store_loc(s, reg_map, 0, did) }
             else if sop == 6 {
                 a64_bl(s, 35, 0)
                 a64_store_x(s, 0, doff)
@@ -1486,7 +1537,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             let meta = i64_get(p, 16)
             let dty = __bit_shr(meta, 32)
             let sty = __bit_and(meta, 65535)
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 24))
             if sty == 16 && dty == 15 {
                 a64_w(s, 2657550624) // fmov d0, x9 = 0x9E670120
                 a64_w(s, 509755392)  // fcvt s0, d0 = 0x1E624000
@@ -1518,14 +1569,14 @@ pub fn codegen_arm64(s: i64) -> bool {
                 else { a64_w(s, 2654470153) }                   // fcvtzs x9, s0
                 a64_ext_x9(s, dty)
             }
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 17 {
             let meta = i64_get(p, 16)
             let bop = __bit_shr(meta, 32)
             let ty = __bit_and(meta, 65535)
             let ops = i64_get(p, 24)
-            a64_load_x(s, 9, loc_off(s, __bit_shr(ops, 32)))
-            a64_load_x(s, 10, loc_off(s, __bit_and(ops, 4294967295)))
+            a64_load_loc(s, reg_map, 9, __bit_shr(ops, 32))
+            a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295))
             let uns = ty_is_unsigned(ty)
             if ty_is_float(ty) {
                 let is_f64 = ty == 16
@@ -1653,11 +1704,11 @@ pub fn codegen_arm64(s: i64) -> bool {
                 else if bop == 11 { if uns || ty == 13 { cc = 2 } else { cc = 10 } }
                 a64_w(s, __bit_or(__bit_or(2594113504, __bit_shl(__bit_xor(cc, 1), 12)), 9))
             }
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 18 {
             let uop = __bit_shr(i64_get(p, 16), 32)
             let ty = __bit_and(i64_get(p, 16), 65535)
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 24))
             if uop == 1 {
                 if ty == 16 {
                     a64_w(s, 2657550624) // fmov d0, x9
@@ -1683,22 +1734,22 @@ pub fn codegen_arm64(s: i64) -> bool {
             } else {
                 a64_w(s, 3523215657) // eor x9, x9, #1 = 0xD2000129
             }
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 19 {
             let dty = __bit_shr(i64_get(p, 16), 32)
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 24)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 24))
             a64_ext_x9(s, dty)
-            a64_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 20 {
             i64_set(gget(s, 352), __bit_shl(i64_get(p, 8), 3), gget(s, 400))
         } else if op == 21 {
             a64_b(s, 11, i64_get(p, 8))
         } else if op == 22 {
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 16))
             a64_w(s, 4043309375) // cmp x9, #0
             a64_bcond(s, 0, 11, i64_get(p, 8))
         } else if op == 23 {
-            a64_load_x(s, 9, loc_off(s, i64_get(p, 16)))
+            a64_load_loc(s, reg_map, 9, i64_get(p, 16))
             a64_w(s, 4043309375)
             a64_bcond(s, 1, 11, i64_get(p, 8))
         }

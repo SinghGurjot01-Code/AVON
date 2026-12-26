@@ -4399,6 +4399,79 @@ fn main() {
                                                     test("v120/opt_leaf_inline_and_diff_debug_release", t_v120_opt_leaf_inline_and_diff_debug_release)
                                                     test("v120/opt_copy_prop_store_fusion_dse_safety", t_v120_opt_copy_prop_store_fusion_dse_safety)
 
+                                                    def t_v120_pe_checksum_and_arm64_regalloc():
+                                                        import ctypes
+                                                        import struct
+                                                        hello_src = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+                                                        hello_exe = os.path.join(OUT_DIR, "v120_hello_chk.exe")
+                                                        rc = run([AV_EXE, "build", hello_src, "-o", hello_exe])
+                                                        assert rc.returncode == 0, rc.stderr
+                                                        if sys.platform == "win32":
+                                                            imagehlp = ctypes.windll.imagehlp
+                                                            imagehlp.CheckSumMappedFile.argtypes = [
+                                                                ctypes.c_void_p,
+                                                                ctypes.c_uint32,
+                                                                ctypes.POINTER(ctypes.c_uint32),
+                                                                ctypes.POINTER(ctypes.c_uint32),
+                                                            ]
+                                                            imagehlp.CheckSumMappedFile.restype = ctypes.c_void_p
+                                                            for pe_path in (AV_EXE, hello_exe):
+                                                                with open(pe_path, "rb") as f:
+                                                                    raw = f.read()
+                                                                buf = ctypes.create_string_buffer(raw, len(raw))
+                                                                hdr_sum = ctypes.c_uint32(0)
+                                                                chk_sum = ctypes.c_uint32(0)
+                                                                res = imagehlp.CheckSumMappedFile(
+                                                                    buf, len(raw), ctypes.byref(hdr_sum), ctypes.byref(chk_sum)
+                                                                )
+                                                                assert res != 0, f"CheckSumMappedFile failed for {pe_path}"
+                                                                hdr_field = struct.unpack_from("<I", raw, 216)[0]
+                                                                assert (
+                                                                    hdr_sum.value != 0
+                                                                    and hdr_sum.value == chk_sum.value
+                                                                    and hdr_sum.value == hdr_field
+                                                                ), (pe_path, hex(hdr_field), hex(hdr_sum.value), hex(chk_sum.value))
+
+                                                        arith_src = os.path.join(ROOT, "examples", "benchmarks", "suite", "arith50m.av")
+                                                        android_src = os.path.join(ROOT, "examples", "basics", "android_lib.av")
+                                                        stur_x19 = struct.pack("<I", 0xF81F03B3)
+                                                        ldur_x19 = struct.pack("<I", 0xF85F03B3)
+
+                                                        lin1 = os.path.join(OUT_DIR, "v120_arith_lin1")
+                                                        lin2 = os.path.join(OUT_DIR, "v120_arith_lin2")
+                                                        r1 = run([AV_EXE, "build", arith_src, "--target", "linux-arm64", "-o", lin1])
+                                                        r2 = run([AV_EXE, "build", arith_src, "--target", "linux-arm64", "-o", lin2])
+                                                        assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+                                                        b1 = open(lin1, "rb").read()
+                                                        b2 = open(lin2, "rb").read()
+                                                        assert b1 == b2, "linux-arm64 build not deterministic"
+                                                        assert b1[:4] == b"\x7fELF" and struct.unpack_from("<H", b1, 18)[0] == 183
+                                                        assert stur_x19 in b1 and ldur_x19 in b1, "linux-arm64 missing x19 save/restore"
+
+                                                        mac1 = os.path.join(OUT_DIR, "v120_arith_mac1")
+                                                        mac2 = os.path.join(OUT_DIR, "v120_arith_mac2")
+                                                        r1 = run([AV_EXE, "build", arith_src, "--target", "macos-arm64", "-o", mac1])
+                                                        r2 = run([AV_EXE, "build", arith_src, "--target", "macos-arm64", "-o", mac2])
+                                                        assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+                                                        m1 = open(mac1, "rb").read()
+                                                        m2 = open(mac2, "rb").read()
+                                                        assert m1 == m2, "macos-arm64 build not deterministic"
+                                                        assert m1[:4] == b"\xcf\xfa\xed\xfe"
+                                                        assert stur_x19 in m1 and ldur_x19 in m1, "macos-arm64 missing x19 save/restore"
+
+                                                        and1 = os.path.join(OUT_DIR, "v120_and1.so")
+                                                        and2 = os.path.join(OUT_DIR, "v120_and2.so")
+                                                        r1 = run([AV_EXE, "build", android_src, "--target", "android-arm64", "-o", and1])
+                                                        r2 = run([AV_EXE, "build", android_src, "--target", "android-arm64", "-o", and2])
+                                                        assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+                                                        a1 = open(and1, "rb").read()
+                                                        a2 = open(and2, "rb").read()
+                                                        assert a1 == a2, "android-arm64 build not deterministic"
+                                                        assert a1[:4] == b"\x7fELF" and struct.unpack_from("<H", a1, 16)[0] == 3 and struct.unpack_from("<H", a1, 18)[0] == 183
+                                                        return "imagehlp CheckSumMappedFile (av.exe + hello.exe) & ARM64 x19-x22 regalloc/determinism ok"
+
+                                                    test("v120/pe_checksum_and_arm64_regalloc", t_v120_pe_checksum_and_arm64_regalloc)
+
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
     for name, ok, detail in results:
