@@ -9,7 +9,7 @@ Official extension for the **AVON** programming language (`.av`) by **LaRoft** �
 - **Build Release Executable** (`Ctrl+Alt+B` / `Cmd+Alt+B`) compiles standalone native binaries via `av build --release`.
 - **Right-click menus** in both the Editor and Explorer sidebar: **Run File**, **Build Release Executable**, **Check File**, **Format File**.
 - **Project commands** via Command Palette: **Run Project (`av.toml`)**, **Run Tests**, **Package App** (`av package --installer` on Windows).
-- Uses VS Code's cross-platform `ProcessExecution` task runner — zero shell quoting bugs on PowerShell, CMD, Git Bash, Linux, or macOS.
+- Runs cleanly inside a reused **`AVON`** integrated terminal (`av run main.av` → output), matching the clean Python terminal experience across PowerShell, CMD, Git Bash, Linux, and macOS.
 
 ### Official AVON File Icons
 - Bundled **`AVON File Icons`** theme displays the AVON logo for `.av`, `av.toml`, and `av.lock` in the Explorer sidebar (dark and light variants) while keeping Seti UI icons for Python, JavaScript, TypeScript, Rust, C, JSON, Markdown, and other languages.

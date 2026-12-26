@@ -10,6 +10,69 @@ const RELEASES_URL = "https://github.com/SinghGurjot01-Code/AVON/releases/latest
 
 let client = null;
 let diagCollection = null;
+let avonTerminal = null;
+
+function isOnPath(binName) {
+  const pathEnv = process.env.PATH || "";
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    const cand = path.join(dir, binName);
+    if (fs.existsSync(cand)) return true;
+  }
+  return false;
+}
+
+function getCommandBinaryDisplay(binPath) {
+  const cfg = vscode.workspace.getConfiguration("avon");
+  const configured = (cfg.get("serverPath") || "").trim();
+  if (configured && fs.existsSync(configured)) return configured;
+
+  const binName = process.platform === "win32" ? "av.exe" : "av";
+  if (isOnPath(binName)) return "av";
+  return binPath;
+}
+
+function detectShellKind(terminal) {
+  const shellPath = (
+    (terminal && terminal.creationOptions && terminal.creationOptions.shellPath) ||
+    vscode.env.shell ||
+    ""
+  ).toLowerCase();
+  if (shellPath.includes("cmd.exe") || shellPath.endsWith("\\cmd") || shellPath === "cmd") {
+    return "cmd";
+  }
+  if (shellPath.includes("powershell") || shellPath.includes("pwsh")) {
+    return "powershell";
+  }
+  if (process.platform === "win32" && !shellPath.includes("bash") && !shellPath.includes("zsh") && !shellPath.includes("sh")) {
+    return "powershell";
+  }
+  return "posix";
+}
+
+function quoteArg(arg, shellKind) {
+  if (!/[\s"'$`&|;<>()^]/.test(arg)) return arg;
+  if (shellKind === "powershell") {
+    return `'${arg.replace(/'/g, "''")}'`;
+  }
+  if (shellKind === "cmd") {
+    return `"${arg.replace(/"/g, '""')}"`;
+  }
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+function formatCommand(binDisplay, args, shellKind) {
+  const quotedBin = quoteArg(binDisplay, shellKind);
+  const exe = shellKind === "powershell" && quotedBin !== binDisplay ? `& ${quotedBin}` : quotedBin;
+  return [exe, ...args.map((a) => quoteArg(a, shellKind))].join(" ");
+}
+
+function getOrCreateTerminal(cwd) {
+  if (!avonTerminal) {
+    avonTerminal = vscode.window.createTerminal({ name: "AVON", cwd });
+  }
+  return avonTerminal;
+}
 
 function resolveServerBinary() {
   const cfg = vscode.workspace.getConfiguration("avon");
@@ -94,26 +157,28 @@ async function saveIfNeeded(uri) {
   }
 }
 
-async function runAvonTask(label, args, cwd) {
+async function runAvonCommand(args, cwd) {
   const binPath = await requireCompilerBinary();
   if (!binPath) return;
 
-  const execution = new vscode.ProcessExecution(binPath, args, { cwd });
-  const task = new vscode.Task(
-    { type: "avon", command: args[0] || "run" },
-    vscode.TaskScope.Workspace,
-    label,
-    "AVON",
-    execution,
-    []
-  );
-  task.presentationOptions = {
-    reveal: vscode.TaskRevealKind.Always,
-    panel: vscode.TaskPanelKind.Shared,
-    clear: true,
-    focus: false
-  };
-  await vscode.tasks.executeTask(task);
+  const terminal = getOrCreateTerminal(cwd);
+  const shellKind = detectShellKind(terminal);
+  const binDisplay = getCommandBinaryDisplay(binPath);
+
+  const termCwd = (terminal.creationOptions && terminal.creationOptions.cwd) || cwd;
+  const displayArgs = args.map((arg) => {
+    if (arg && typeof arg === "string" && path.isAbsolute(arg) && termCwd) {
+      const rel = path.relative(termCwd, arg);
+      if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+        return rel;
+      }
+    }
+    return arg;
+  });
+
+  const cmd = formatCommand(binDisplay, displayArgs, shellKind);
+  terminal.show(true);
+  terminal.sendText(cmd, true);
 }
 
 class AvonLspClient {
@@ -332,7 +397,7 @@ function registerCommands(context) {
       }
       await saveIfNeeded(target);
       const cwd = path.dirname(target.fsPath);
-      await runAvonTask(`Run ${path.basename(target.fsPath)}`, ["run", target.fsPath], cwd);
+      await runAvonCommand(["run", target.fsPath], cwd);
     }),
     vscode.commands.registerCommand("avon.buildFile", async (uri) => {
       const target = getTargetUri(uri);
@@ -342,7 +407,7 @@ function registerCommands(context) {
       }
       await saveIfNeeded(target);
       const cwd = path.dirname(target.fsPath);
-      await runAvonTask(`Build ${path.basename(target.fsPath)} (--release)`, ["build", target.fsPath, "--release"], cwd);
+      await runAvonCommand(["build", target.fsPath, "--release"], cwd);
     }),
     vscode.commands.registerCommand("avon.checkFile", async (uri) => {
       const target = getTargetUri(uri);
@@ -352,7 +417,7 @@ function registerCommands(context) {
       }
       await saveIfNeeded(target);
       const cwd = path.dirname(target.fsPath);
-      await runAvonTask(`Check ${path.basename(target.fsPath)}`, ["check", target.fsPath], cwd);
+      await runAvonCommand(["check", target.fsPath], cwd);
     }),
     vscode.commands.registerCommand("avon.formatFile", async (uri) => {
       const target = getTargetUri(uri);
@@ -362,7 +427,7 @@ function registerCommands(context) {
       }
       await saveIfNeeded(target);
       const cwd = path.dirname(target.fsPath);
-      await runAvonTask(`Format ${path.basename(target.fsPath)}`, ["fmt", target.fsPath], cwd);
+      await runAvonCommand(["fmt", target.fsPath], cwd);
     }),
     vscode.commands.registerCommand("avon.runProject", async () => {
       const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
@@ -374,7 +439,7 @@ function registerCommands(context) {
         return;
       }
       await saveIfNeeded(null);
-      await runAvonTask("Run AVON Project", ["run"], root);
+      await runAvonCommand(["run"], root);
     }),
     vscode.commands.registerCommand("avon.testProject", async () => {
       const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
@@ -386,7 +451,7 @@ function registerCommands(context) {
         return;
       }
       await saveIfNeeded(null);
-      await runAvonTask("Test AVON Project", ["test"], root);
+      await runAvonCommand(["test"], root);
     }),
     vscode.commands.registerCommand("avon.packageApp", async () => {
       const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
@@ -399,7 +464,7 @@ function registerCommands(context) {
       }
       await saveIfNeeded(null);
       const args = process.platform === "win32" ? ["package", "--installer"] : ["package"];
-      await runAvonTask("Package AVON App", args, root);
+      await runAvonCommand(args, root);
     }),
     vscode.commands.registerCommand("avon.enableIcons", async () => {
       await vscode.workspace.getConfiguration("workbench").update("iconTheme", "avon-icons", vscode.ConfigurationTarget.Global);
@@ -427,6 +492,11 @@ function activate(context) {
   const timers = new Map();
 
   context.subscriptions.push(
+    vscode.window.onDidCloseTerminal((term) => {
+      if (term === avonTerminal) {
+        avonTerminal = null;
+      }
+    }),
     vscode.workspace.onDidOpenTextDocument((doc) => {
       if (doc.languageId === "avon" && client && client.ready) {
         client.didOpen(doc);

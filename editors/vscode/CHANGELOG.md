@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2
+- Switched the Run/Build/Check/Format runner from VS Code Tasks to a clean reused `"AVON"` integrated terminal (just like Python!), printing `av run main.av` and your output directly without `* Executing task: ...` or `press any key to close it` banners.
+
 ## 1.1.1
 - Fixed top-right **Run File (`▶`)** and **Build Release Executable** buttons by moving them from `editor/title/run` to `editor/title` (`navigation`) so they are always directly visible on `.av` tabs across all VS Code layouts.
 
