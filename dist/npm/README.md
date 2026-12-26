@@ -1,6 +1,8 @@
 # avon-lang
 
-Global npm distribution wrapper for the **AVON `v1.0.0`** native compiled programming language toolchain (`av` / `av.exe`) by LaRoft.
+Global npm distribution wrapper for the **AVON `v1.1.0`** native compiled programming language toolchain (`av` / `av.exe`) by LaRoft.
+
+**Official Website:** https://avon.laroft.site/
 
 ## Supported Host Platforms
 
@@ -16,4 +18,12 @@ npm install -g avon-lang
 av --version
 ```
 
-During installation, `scripts/install.js` downloads the official GitHub Release archive and `SHA256SUMS.txt` from [SinghGurjot01-Code/AVON](https://github.com/SinghGurjot01-Code/AVON), verifies the SHA-256 digest using Node's `crypto` module (refusing to extract unverified binaries), extracts `av` + `std/`, and on Windows registers the `.av` File Explorer icon, double-click editor, and VS Code extension (`av lsp`).
+During installation, `scripts/install.js` downloads the official GitHub Release archive and `SHA256SUMS.txt` from [SinghGurjot01-Code/AVON](https://github.com/SinghGurjot01-Code/AVON), verifies the SHA-256 digest using Node's `crypto` module (refusing to extract unverified binaries), extracts `av` + `std/`, and on Windows registers the `.av` File Explorer icon and open handler.
+
+## Optional VS Code Extension
+
+The npm installer does **not** modify your VS Code installation automatically. To add syntax highlighting, one-click Run/Build, file icons, and live `av lsp` diagnostics in Visual Studio Code, install the official Marketplace extension via VS Code's CLI:
+
+```bash
+code --install-extension LaRoft.avon-lang
+```

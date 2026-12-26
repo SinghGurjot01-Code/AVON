@@ -3,10 +3,11 @@
 
 #define MyAppName "AVON"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 #define MyAppPublisher "LaRoft"
-#define MyAppURL "https://github.com/SinghGurjot01-Code/AVON"
+#define MyAppURL "https://avon.laroft.site/"
+#define MyRepoURL "https://github.com/SinghGurjot01-Code/AVON"
 
 [Setup]
 AppId={{7E4A6C1B-9F22-4D84-B6D1-2026A70B1000}
@@ -15,8 +16,8 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}/issues
-AppUpdatesURL={#MyAppURL}/releases
+AppSupportURL={#MyRepoURL}/issues
+AppUpdatesURL={#MyRepoURL}/releases
 WizardStyle=modern
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -42,7 +43,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "addtopath"; Description: "Add AVON compiler (av.exe) to PATH"; GroupDescription: "System Integration:"
 Name: "fileassoc"; Description: "Register .av file icon, double-click editor, and 'Run with AVON' context menu"; GroupDescription: "System Integration:"
-Name: "vscodeext"; Description: "Install official AVON Language Support extension for VS Code (av lsp + syntax)"; GroupDescription: "Editor Integration:"
+Name: "vscodeext"; Description: "Install official AVON extension for VS Code via CLI (skips if VS Code is absent or extension is already installed)"; GroupDescription: "Editor Integration:"; Flags: unchecked
 
 [Files]
 Source: "..\build\compiler\av.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
@@ -138,20 +139,23 @@ end;
 
 procedure InstallVSCodeExtension();
 var
-  UserProfile, VsDir, SrcDir, Cmd: string;
+  AppDir, Cmd: string;
   ResultCode: Integer;
 begin
-  UserProfile := GetEnv('USERPROFILE');
-  if UserProfile = '' then Exit;
-  VsDir := UserProfile + '\.vscode';
-  if not DirExists(VsDir) then Exit;
-  SrcDir := ExpandConstant('{app}\editors\vscode');
-  if not DirExists(SrcDir) then Exit;
+  AppDir := ExpandConstant('{app}');
   Cmd := '-NoProfile -ExecutionPolicy Bypass -Command "' +
-    '$root = Join-Path $env:USERPROFILE ''.vscode\extensions''; ' +
-    'New-Item -ItemType Directory -Force -Path $root | Out-Null; ' +
-    'Get-ChildItem -Path $root -Directory -Filter ''laroft.avon-lang-*'' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force; ' +
-    'Copy-Item -Recurse -Force ''' + SrcDir + ''' (Join-Path $root ''laroft.avon-lang-{#MyAppVersion}'')"';
+    '$code = $null; ' +
+    'foreach ($c in @(' +
+      '(Join-Path $env:LOCALAPPDATA ''Programs\Microsoft VS Code\bin\code.cmd''), ' +
+      '(Join-Path $env:ProgramFiles ''Microsoft VS Code\bin\code.cmd''), ' +
+      '''code.cmd'', ''code'')) { ' +
+      'if ($c -and (Get-Command $c -ErrorAction SilentlyContinue)) { $code = $c; break } ' +
+    '}; ' +
+    'if (-not $code) { exit 0 }; ' +
+    '$installed = & $code --list-extensions 2>$null; ' +
+    'if ($installed -and ($installed -match ''(?i)^laroft\.avon-lang$'')) { exit 0 }; ' +
+    '$vsix = Get-ChildItem -Path ''' + AppDir + '\editors\vscode'' -Filter ''*.vsix'' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName; ' +
+    'if ($vsix) { & $code --install-extension $vsix 2>$null } else { & $code --install-extension LaRoft.avon-lang 2>$null }"';
   Exec('powershell.exe', Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 

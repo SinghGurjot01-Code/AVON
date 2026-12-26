@@ -3749,15 +3749,19 @@ fn main() {
 
                                     def t_v080_installer_open_command_and_vscode():
                                         ps1 = open(os.path.join(ROOT, "tools", "scripts", "install.ps1"), encoding="utf-8").read()
-                                        assert "shell\\open\\command" in ps1 and "DefaultIcon" in ps1 and "laroft.avon-lang-" in ps1
+                                        assert "shell\\open\\command" in ps1 and "DefaultIcon" in ps1
+                                        assert "LaRoft.avon-lang" in ps1 and "--install-extension" in ps1 and "-InstallVSCode" in ps1
                                         inst_js = open(os.path.join(ROOT, "dist", "npm", "scripts", "install.js"), encoding="utf-8").read()
-                                        assert "shell\\\\open\\\\command" in inst_js and "DefaultIcon" in inst_js and "laroft.avon-lang-" in inst_js
-                                        assert "linux-x86_64.tar.gz" in inst_js
+                                        assert "shell\\\\open\\\\command" in inst_js and "DefaultIcon" in inst_js
+                                        assert "LaRoft.avon-lang" in inst_js and "linux-x86_64.tar.gz" in inst_js
+                                        assert ".vscode" not in inst_js
+                                        r_inst = run(["node", "--check", os.path.join(ROOT, "dist", "npm", "scripts", "install.js")])
+                                        assert r_inst.returncode == 0, r_inst.stderr
                                         ext_js = os.path.join(ROOT, "editors", "vscode", "extension.js")
                                         assert os.path.isfile(ext_js)
                                         r = run(["node", "--check", ext_js])
                                         assert r.returncode == 0, r.stderr
-                                        return "install.ps1 + npm install.js (shell\\open\\command + Linux + VS Code) + extension.js syntax ok"
+                                        return "install.ps1 + npm install.js (shell\\open\\command + Linux + opt-in VS Code CLI) + syntax ok"
 
                                     test("v080/lsp_initialize_diagnostics_hover_definition", t_v080_lsp_initialize_diagnostics_hover_definition)
                                     test("v080/cross_compile_self_linux_elf64", t_v080_cross_compile_self_linux_elf64)

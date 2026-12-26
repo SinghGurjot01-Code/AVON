@@ -4,7 +4,6 @@ const crypto = require("crypto");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const https = require("https");
-const os = require("os");
 const path = require("path");
 
 const pkg = require("../package.json");
@@ -66,28 +65,6 @@ function detectWindowsOpenCommand() {
     }
   }
   return 'notepad.exe "%1"';
-}
-
-function installVsCodeExtension(rootDir) {
-  try {
-    const vscodeSrc = path.join(rootDir, "editors", "vscode");
-    const vscodeHome = path.join(os.homedir(), ".vscode");
-    if (!fs.existsSync(vscodeSrc) || !fs.existsSync(vscodeHome)) {
-      return;
-    }
-    const extRoot = path.join(vscodeHome, "extensions");
-    fs.mkdirSync(extRoot, { recursive: true });
-    for (const entry of fs.readdirSync(extRoot, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.startsWith("laroft.avon-lang-")) {
-        fs.rmSync(path.join(extRoot, entry.name), { recursive: true, force: true });
-      }
-    }
-    const extDst = path.join(extRoot, `laroft.avon-lang-${VERSION}`);
-    fs.cpSync(vscodeSrc, extDst, { recursive: true, force: true });
-    console.log(`[avon-lang] Installed VS Code extension: ${extDst}`);
-  } catch (_) {
-    // Non-fatal if VS Code extensions directory is not writable
-  }
 }
 
 async function main() {
@@ -184,9 +161,8 @@ async function main() {
     }
   }
 
-  installVsCodeExtension(rootDir);
-
   console.log(`[avon-lang] Installed AVON v${VERSION} native toolchain.`);
+  console.log(`[avon-lang] Optional VS Code extension: run "code --install-extension LaRoft.avon-lang"`);
 }
 
 main().catch((err) => {

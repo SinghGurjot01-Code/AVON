@@ -1,12 +1,16 @@
-# AVON v0.1.0 Tutorial — Getting Started
+# AVON Tutorial — Getting Started (`v1.1.0`)
 
 **Simple to write. Fast to run. Powerful when needed.**
 
-AVON compiles directly to standalone native Windows x86-64 PE32+ executables (`kernel32.dll` only, zero LLVM, zero CRT) using its own self-hosted compiler (`build\compiler\av.exe`).
+AVON compiles directly to standalone native executables with **zero LLVM** and **zero CRT/libc** using its own self-hosted compiler (`av` / `av.exe`), supporting Windows x86-64 and Linux x86-64 hosts plus 5 native cross-compilation targets (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`).
+
+See [docs/INSTALL.md](INSTALL.md) or [avon.laroft.site/download](https://avon.laroft.site/download) to install `av` first.
 
 ---
 
 ## 1. Hello World
+
+Create `hello.av`:
 
 ```avon
 fn main() {
@@ -14,12 +18,20 @@ fn main() {
 }
 ```
 
-Run it immediately or build a standalone `.exe`:
+Run it immediately or build a standalone release executable:
 
 ```powershell
-build\compiler\av.exe run examples\hello_world\hello.av
-build\compiler\av.exe build examples\hello_world\hello.av -o hello.exe
+av run hello.av
+av build hello.av -o hello.exe --release
 .\hello.exe
+```
+
+On Linux:
+
+```bash
+av run hello.av
+av build hello.av -o hello --release
+./hello
 ```
 
 ---
@@ -27,15 +39,19 @@ build\compiler\av.exe build examples\hello_world\hello.av -o hello.exe
 ## 2. Variables, Types & Checked Arithmetic
 
 - `let` declares an immutable binding; `mut` declares a mutable binding.
+- `const` declares a compile-time constant; `type` declares a type alias.
 - Primitives: `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`.
 - Lossless same-signedness widening (`i8 -> i64`, `u8 -> u64`, `f32 -> f64`) is implicit; all other conversions use explicit `as`.
-- Integer overflow and division by zero trap cleanly with exit code `101` in both default and `--release` builds.
+- Integer overflow and division by zero trap cleanly with exit code `101` in **both Debug and `--release` builds**.
 
 ```avon
+const BONUS: i32 = 50
+type Score = i32
+
 fn main() {
     let name = "AVON"
-    mut score: i32 = 100
-    score = score + 50
+    mut score: Score = 100
+    score = score + BONUS
     let ratio: f64 = 3.14
     let mask = (0xFF & 0x0F) << 4
     print(name)
@@ -49,7 +65,7 @@ fn main() {
 
 ## 3. Control Flow & Functions
 
-Conditions must be strictly `bool`. Loops support `while`, `loop`, `for i in a..b` (exclusive), `for i in a..=b` (inclusive, overflow-safe at `MAX`), and `for x in arr`.
+Conditions must be strictly `bool` (no truthy/falsy conversions). Loops support `while`, `loop`, `for i in a..b` (exclusive), `for i in a..=b` (inclusive, overflow-safe at `MAX`), and `for x in arr`.
 
 ```avon
 fn fib(n: i32) -> i32 {
@@ -66,11 +82,21 @@ fn main() {
 
 ---
 
-## 4. Strings, Arrays & Slices
+## 4. Strings, `f"..."` Interpolation, Arrays & Slices
 
-- `str` is a zero-allocation `{ ptr, len }` view supporting `==`, `!=`, `.len()`, `.byte_at(i)`, `.slice(start, end)`, `.starts_with()`, `.ends_with()`, `.contains()`.
-- Concatenation is explicit via `str_concat(a, b)` (never hidden behind `+`).
+- `str` is a zero-allocation UTF-8 `{ ptr, len }` view supporting `==`, `!=`, `.len()`, `.byte_at(i)`, `.slice(start, end)`, `.starts_with()`, `.ends_with()`, `.contains()`.
+- Interpolated format strings `f"Hello {name}, score={score}"` format strings, integers, floats, booleans, and chars cleanly (`{{` / `}}` for literal braces).
+- Explicit concatenation uses `str_concat(a, b)` (never hidden behind `+`).
 - Fixed arrays `[T; N]` and repeat literals `[0; 4]` coerce implicitly to slices `[T]`, with hardware bounds checks trapping to exit `101`.
+
+```avon
+fn main() {
+    let nums = [10, 20, 30]
+    for n in nums {
+        print(f"item = {n}")
+    }
+}
+```
 
 ---
 
@@ -96,7 +122,7 @@ fn area(s: Shape) -> f64 {
 
 ---
 
-## 6. Error Handling (`Option`, `Result`, `?`) & Owned Heap (`Box<T>`)
+## 6. Error Handling (`Option`, `Result`, `?`) & Owned Heap (`Box<T>`, `Vec<T>`)
 
 ```avon
 fn divide(a: f64, b: f64) -> Result<f64, str> {
@@ -110,42 +136,31 @@ fn scaled_div(a: f64, b: f64) -> Result<f64, str> {
 }
 ```
 
-`Box::new(val)` allocates on the heap via `VirtualAlloc`, supports `.get()`, `.set(v)` (on `mut`), and `.free()` (`VirtualFree`). Moving or freeing a `Box<T>` makes subsequent reads a compile-time `E080` error.
+`Box::new(val)` and `Vec::<T>::new()` allocate on the heap with single ownership, compile-time move tracking (`E080`), and deterministic RAII cleanup on scope exit. Use `Box::try_new(val)` for fallible allocation returning `Result<Box<T>, str>`.
 
 ---
 
-## 7. Modules, Standard Library & `av.toml`
+## 7. Borrowing (`&T`, `&mut T`), `Drop` & `unsafe`
 
-Create `av.toml`:
+- Shared immutable borrows (`&T`) and exclusive mutable borrows (`&mut T`) are checked at compile time (`E090`–`E095`) to prevent aliasing bugs and dangling references.
+- Implement `impl Drop for MyType { fn drop(&mut self) { ... } }` for deterministic scope-exit cleanup.
+- Raw pointers (`*const T`, `*mut T`) and low-level dereferences require explicit `unsafe { ... }` blocks or `unsafe fn` (`E110`).
 
-```toml
-[package]
-name = "my_app"
-version = "0.1.0"
-entry = "src/main.av"
-```
-
-Import pure-AVON standard library modules (`std.io`, `std.math`, `std.string`, `std.array`) or local files (`import helpers`), marking exported declarations with `pub`.
-
-```powershell
-av check
-av run
-av build --release
-av test
-av clean
-```
+See [examples/basics/borrowing_and_memory.av](../examples/basics/borrowing_and_memory.av) and [examples/basics/drop_fnptr_map_set.av](../examples/basics/drop_fnptr_map_set.av).
 
 ---
 
-## 10. `impl` Methods & User-Defined Generics (`v0.3.0`)
+## 8. `impl` Methods, Generics & Traits
 
-Define associated functions and methods on any `struct` or `enum` with `impl`, and parameterize types and functions with `<T, ...>`:
+Define methods with `impl`, parameterize types/functions with `<T, ...>`, and constrain generics with `trait` bounds (`<T: Describable>`):
 
 ```avon
 import std.io
-import std.env
-import std.time
 import std.collections
+
+trait Describable {
+    fn describe(&self) -> str
+}
 
 struct Pair<A, B> {
     first: A,
@@ -158,23 +173,66 @@ impl<A, B> Pair<A, B> {
     }
 }
 
-fn identity<T>(x: T) -> T {
-    return x
-}
-
 fn main() {
-    let p = Pair::<str, i32>::new("AVON", 30)
-    println(identity(p.first))
+    let p = Pair::<str, i32>::new("AVON", 110)
+    println(f"{p.first} {p.second}")
 
     mut st = Stack::<i32>::new()
     st.push(100)
     print(st.pop().unwrap())
-
-    let cwd = current_dir().unwrap()
-    let t0 = now_ms()
-    sleep_ms(10)
-    print(elapsed_ms(t0) >= 0)
 }
 ```
 
-See [examples/basics/generics_impl_env_time.av](../examples/basics/generics_impl_env_time.av) and [editors/vscode/README.md](../editors/vscode/README.md) for VS Code syntax highlighting and snippets.
+See [examples/basics/traits_consts_fstrings.av](../examples/basics/traits_consts_fstrings.av) and [examples/basics/generics_impl_env_time.av](../examples/basics/generics_impl_env_time.av).
+
+---
+
+## 9. Projects (`av.toml`), Standard Library & CLI Workflow
+
+Scaffold a new project:
+
+```powershell
+av new my_app
+cd my_app
+av run
+```
+
+Projects use `av.toml` (with optional `[dependencies]` and deterministic `av.lock`) and can import any of the **16 pure-AVON standard library modules** (`std.io`, `std.math`, `std.string`, `std.array`, `std.collections`, `std.fs`, `std.path`, `std.env`, `std.time`, `std.memory`, `std.process`, `std.net`, `std.http`, `std.thread`, `std.sync`, `std.crypto`) or local modules (`import helpers` with `pub` exports):
+
+```powershell
+av check                # Type-check without emitting a binary
+av run                  # Build and execute
+av build --release      # Optimized native binary
+av test                 # Discover and run tests
+av fmt .                # Format .av source files
+av doc src -o DOCS.md   # Generate Markdown API docs from /// comments
+av clean                # Remove build artifacts
+```
+
+Cross-compile natively without an external linker:
+
+```powershell
+av build src/main.av --target linux-x64 --release
+av build src/main.av --target linux-arm64 --release
+av build src/main.av --target macos-arm64 --release
+av build src/lib.av  --target android-arm64 --release
+```
+
+---
+
+## 10. App Packaging & VS Code Extension
+
+Bundle your project into a distributable release directory (and on Windows, optionally compile a standalone Inno Setup GUI installer):
+
+```powershell
+av package
+av package --installer
+```
+
+See [examples/packager_demo/](../examples/packager_demo/) for a complete `[installer]` manifest example.
+
+For Visual Studio Code (one-click `▶` Run/Build, live `av lsp` diagnostics, hover, go-to-definition, completion, snippets, and `.av` file icons), install the official Marketplace extension:
+
+```powershell
+code --install-extension LaRoft.avon-lang
+```

@@ -7,6 +7,7 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\AVON"),
     [switch]$NoPath,
     [switch]$NoFileAssoc,
+    [switch]$InstallVSCode,
     [switch]$NoVSCode
 )
 
@@ -158,23 +159,42 @@ public static class AvonShellNotify {
     Write-Host "[AVON] Registered .av Windows File Explorer icon: $FileIco"
 }
 
-# 4. Install VS Code AVON language extension (syntax highlighting, snippets & .av icon)
-$VsCodeSrc = Join-Path $InstallDir "editors\vscode"
-$VsCodeUserDir = Join-Path $env:USERPROFILE ".vscode"
-if (-not $NoVSCode -and (Test-Path $VsCodeSrc) -and (Test-Path $VsCodeUserDir)) {
-    $extRoot = Join-Path $VsCodeUserDir "extensions"
-    New-Item -ItemType Directory -Force -Path $extRoot | Out-Null
-    Get-ChildItem -Path $extRoot -Directory -Filter "laroft.avon-lang-*" -ErrorAction SilentlyContinue | ForEach-Object {
-        Remove-Item -Recurse -Force $_.FullName
+# 4. Optional VS Code extension installation (opt-in via -InstallVSCode; never overwrites existing installs)
+if ($InstallVSCode -and -not $NoVSCode) {
+    $codeCli = $null
+    foreach ($cand in @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\bin\code.cmd"),
+        (Join-Path $env:ProgramFiles "Microsoft VS Code\bin\code.cmd"),
+        "code.cmd",
+        "code"
+    )) {
+        if ($cand -and (Get-Command $cand -ErrorAction SilentlyContinue)) {
+            $codeCli = $cand
+            break
+        }
     }
-    $extDst = Join-Path $extRoot "laroft.avon-lang-$Version"
-    Copy-Item -Recurse -Force $VsCodeSrc $extDst
-    Write-Host "[AVON] Installed VS Code extension: $extDst"
+    if (-not $codeCli) {
+        Write-Host "[AVON] VS Code CLI not found; skipping extension install. Install later with: code --install-extension LaRoft.avon-lang"
+    } else {
+        $installed = & $codeCli --list-extensions 2>$null
+        if ($installed -and ($installed -match '(?i)^laroft\.avon-lang$')) {
+            Write-Host "[AVON] VS Code extension LaRoft.avon-lang is already installed; leaving existing install untouched."
+        } else {
+            $vsix = Get-ChildItem -Path (Join-Path $InstallDir "editors\vscode") -Filter "*.vsix" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if ($vsix) {
+                & $codeCli --install-extension $vsix
+                Write-Host "[AVON] Installed VS Code extension from VSIX: $vsix"
+            } else {
+                & $codeCli --install-extension LaRoft.avon-lang
+                Write-Host "[AVON] Installed VS Code extension from Marketplace: LaRoft.avon-lang"
+            }
+        }
+    }
 }
 
 Write-Host ""
 Write-Host "[AVON] Global installation complete!"
 Write-Host "  Compiler : $BinDir\av.exe"
 Write-Host "  Verify   : open a new terminal and run 'av --version'"
-Write-Host "  VS Code  : reload VS Code window (Ctrl+Shift+P -> Developer: Reload Window)"
+Write-Host "  VS Code  : optional — run 'code --install-extension LaRoft.avon-lang'"
 Write-Host "  Uninstall: powershell -ExecutionPolicy Bypass -File `"$InstallDir\uninstall.ps1`""
