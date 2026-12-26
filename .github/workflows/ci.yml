@@ -242,7 +242,7 @@ jobs:
           echo "[AVON Linux] av run hello.av -> $out"
           test "$out" = "Hello, World!"
 
-          /tmp/av_linux_gen2 run tools/build/selfhost.av /tmp/av_linux_gen2
+          /tmp/av_linux_gen2 run tools/build/selfhost.av
 
           python3 - <<'PY'
           import json, subprocess
