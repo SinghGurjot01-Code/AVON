@@ -17,7 +17,7 @@
 | `build\compiler\av3_gen1.exe` | `av2.exe` | **1,313,792 B** | `7E8ED56DB87FCD063A5935CCD845A90A68CC489EE18183A4E2B231D1D2A1FEAA` | Stage 3 modular compiler (`compiler/main.av` + 11 modules incl. `lsp`) |
 | `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,313,792 B** | `7E8ED56DB87FCD063A5935CCD845A90A68CC489EE18183A4E2B231D1D2A1FEAA` | **Exact SHA-256 fixpoint (`gen1 == gen2 == gen3`)!** |
 | `build\compiler\av.exe` | `build_stage3.ps1` | **1,313,792 B** | `7E8ED56DB87FCD063A5935CCD845A90A68CC489EE18183A4E2B231D1D2A1FEAA` | **Canonical `v0.8.0` Windows self-hosted compiler** (zero LLVM, zero CRT) |
-| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,318,032 B** | Live-verified in Ubuntu CI | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint verified in CI, zero libc) |
+| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,318,032 B** | `D8969F9426E70EE0AAF6C520E44A4D172682343EF22DC3462C480DFCB089A7C4` | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint verified in Ubuntu CI, zero libc) |
 | `hello.exe` (Windows x64) | `av.exe` | **2,560 B** | `D6AC7C5A20B31D3F8FF54A2DF8FCFD6C84D656D7D9BFA118F1386536373142F7` | Compact 3-import PE32+ (`kernel32.dll` only) |
 | `hello` (Linux x64 ELF64) | `av.exe --target linux-x64` | **8,768 B** | Deterministic | Static `ET_EXEC` `EM_X86_64`, 3 `PT_LOAD`, direct Linux syscalls, zero libc |
 
