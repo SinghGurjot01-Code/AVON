@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 1.2.0
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://avon.laroft.site/
+PackageName: AVON
+PackageUrl: https://avon.laroft.site/
+License: MIT OR Apache-2.0
+ShortDescription: Self-hosted v1.2.0 native compiled programming language by LaRoft with compiler warnings, leaf inlining, PE32+ CheckSum, and ARM64 register allocation.
+Description: AVON v1.2.0 is an open-source, statically typed, ahead-of-time native compiled programming language featuring a 17-module pure-AVON self-hosted compiler (compiler/*.av), custom zero-LLVM x86-64 and ARM64 (aarch64) backends targeting windows-x64 (with imagehlp-verified PE32+ CheckSum), linux-x64, linux-arm64, macos-arm64 (built-in SHA-256 ad-hoc LC_CODE_SIGNATURE), and android-arm64 (.so), compiler warnings (W001-W003) with --deny-warnings and LSP warning severity, safety-preserving A-IR optimizer passes (leaf-function inlining, scalar copy propagation, direct-store fusion, local dead-store elimination, -21.6% compiler size while preserving checked overflow and bounds traps), x86-64 r12-r15 and ARM64 x19-x22 register allocation, built-in av package [--installer] app bundler, 16 pure-AVON standard library modules, verified reproducible Windows and Linux self-hosting fixpoints, av.toml dependencies with av.lock, av doc, av lsp, and formatter.
+ReleaseNotesUrl: https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.2.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
