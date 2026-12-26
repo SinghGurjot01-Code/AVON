@@ -4296,6 +4296,109 @@ fn main() {
                                                     test("v120/diag_type_mismatch_expected_found", t_v120_diag_type_mismatch_expected_found)
                                                     test("v120/lsp_warning_severity_2", t_v120_lsp_warning_severity_2)
 
+                                                    def t_v120_opt_leaf_inline_and_diff_debug_release():
+                                                        src = os.path.join(OUT_DIR, "v120_inline.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("""fn sq(x: i64) -> i64 {
+    return x * x
+}
+
+fn abs_i64(x: i64) -> i64 {
+    if x < 0 { return -x }
+    return x
+}
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    return v
+}
+
+fn main() {
+    mut acc: i64 = 0
+    mut i: i64 = -50
+    while i <= 50 {
+        let a = abs_i64(i)
+        let c = clamp_i64(a, 5, 30)
+        acc = acc + sq(c)
+        i = i + 1
+    }
+    print(acc)
+}
+""")
+                                                        _, e_dbg, _ = compile_and_run(src, "v120_inline_dbg")
+                                                        c_rel, e_rel, _ = compile_and_run(src, "v120_inline_rel", ["--release", "--emit-ir"])
+                                                        assert e_dbg.returncode == 0 and e_rel.returncode == 0, (e_dbg.stderr, e_rel.stderr)
+                                                        assert e_dbg.stdout == e_rel.stdout, (e_dbg.stdout, e_rel.stdout)
+                                                        expected = sum(min(max(abs(i), 5), 30) ** 2 for i in range(-50, 51))
+                                                        assert e_rel.stdout == f"{expected}\n", repr(e_rel.stdout)
+                                                        assert "CALL" not in c_rel.stdout, f"expected leaf calls to be inlined:\n{c_rel.stdout}"
+
+                                                        # Overflow trap MUST still fire inside an inlined leaf helper!
+                                                        ovf = os.path.join(OUT_DIR, "v120_inline_ovf.av")
+                                                        with open(ovf, "w", encoding="utf-8") as f:
+                                                            f.write("fn mul10(x: i64) -> i64 { return x * 10 }\nfn main() { print(mul10(1000000000000000000)) }\n")
+                                                        _, e_ovf_d, _ = compile_and_run(ovf, "v120_inl_ovf_d")
+                                                        _, e_ovf_r, _ = compile_and_run(ovf, "v120_inl_ovf_r", ["--release"])
+                                                        assert e_ovf_d.returncode == 101 and e_ovf_r.returncode == 101, (e_ovf_d.returncode, e_ovf_r.returncode)
+                                                        assert "overflow" in e_ovf_r.stderr, e_ovf_r.stderr
+                                                        return "leaf inlining (sq/abs/clamp) + Debug==Release parity + inlined overflow trap ok"
+
+                                                    def t_v120_opt_copy_prop_store_fusion_dse_safety():
+                                                        src = os.path.join(OUT_DIR, "v120_opt_safety.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("""fn bump_ref(p: &mut i64) {
+    *p = *p + 7
+}
+
+fn work(n: i64) -> i64 {
+    // 1. Read-before-overwrite safety (copy prop MUST NOT alias 'old' to mutated 'x')
+    mut x: i64 = 10
+    let old = x
+    x = x + 5
+    let r1 = old * 100 + x
+
+    // 2. Local dead-store elimination (unread stores overwritten in same block)
+    mut d: i64 = 1
+    d = 2
+    d = 3
+
+    // 3. addr_taken (&mut) must NOT be broken by copy prop or DSE
+    mut a: i64 = 100
+    bump_ref(&mut a)
+    let r3 = a
+
+    // 4. Tight loop exercising copy prop + direct-store fusion + float arithmetic
+    mut acc: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        acc = (acc + ((i * 3) ^ (i >> 2))) & 2147483647
+        i = i + 1
+    }
+    mut fl: f64 = 1.5
+    fl = fl + 2.5
+    let fi = fl as i64
+    return r1 + d + r3 + acc + fi
+}
+
+fn main() {
+    print(work(5000))
+}
+""")
+                                                        _, e_dbg, _ = compile_and_run(src, "v120_opt_s_dbg")
+                                                        _, e_rel, _ = compile_and_run(src, "v120_opt_s_rel", ["--release"])
+                                                        assert e_dbg.returncode == 0 and e_rel.returncode == 0, (e_dbg.stderr, e_rel.stderr)
+                                                        assert e_dbg.stdout == e_rel.stdout, (e_dbg.stdout, e_rel.stdout)
+                                                        acc = 0
+                                                        for i in range(5000):
+                                                            acc = (acc + ((i * 3) ^ (i >> 2))) & 2147483647
+                                                        expected = (10 * 100 + 15) + 3 + 107 + acc + 4
+                                                        assert e_rel.stdout == f"{expected}\n", repr(e_rel.stdout)
+                                                        return "copy-prop read-before-overwrite, DSE, &mut safety, floats & Debug==Release ok"
+
+                                                    test("v120/opt_leaf_inline_and_diff_debug_release", t_v120_opt_leaf_inline_and_diff_debug_release)
+                                                    test("v120/opt_copy_prop_store_fusion_dse_safety", t_v120_opt_copy_prop_store_fusion_dse_safety)
+
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
     for name, ok, detail in results:

@@ -279,6 +279,7 @@ pub fn state_init() -> i64 {
     gset(s, 1880, 0)                      // deny_warnings (--deny-warnings)
     gset(s, 1888, __mem_alloc(131072))    // ptr_sym_flags (16384 * 8B: 1=read, 2=mut, 4=nowarn)
     mem_zero(gget(s, 1888), 131072)
+    gset(s, 1896, 0)                      // opt_inlined (Pass 0 leaf inlining idempotency flag)
     return s
 }
 
