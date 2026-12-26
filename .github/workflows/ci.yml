@@ -193,7 +193,9 @@ jobs:
 
           .\build\compiler\av.exe build --target android-arm64 examples\basics\android_lib.av -o "$OutArm\libandroid_lib.so"
           if ($LASTEXITCODE -ne 0) { throw "android-arm64 .so build failed" }
-          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + 8 macos-arm64 + libandroid_lib.so"
+          .\build\compiler\av.exe build --target linux-arm64 examples\basics\arm64_stdlib_smoke.av -o "$OutArm\arm64_stdlib_smoke"
+          if ($LASTEXITCODE -ne 0) { throw "linux-arm64 arm64_stdlib_smoke build failed" }
+          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + arm64_stdlib_smoke + 8 macos-arm64 + libandroid_lib.so"
 
       - name: Upload Linux/Android ARM64 binaries
         uses: actions/upload-artifact@v4
@@ -350,7 +352,7 @@ jobs:
           set -euo pipefail
           chmod +x arm64_ci/hello arm64_ci/variables_and_types arm64_ci/expressions \
             arm64_ci/control_flow arm64_ci/functions arm64_ci/floats_strings_arrays \
-            arm64_ci/data_structures arm64_ci/memory_and_errors
+            arm64_ci/data_structures arm64_ci/memory_and_errors arm64_ci/arm64_stdlib_smoke
 
           file_out=$(file arm64_ci/hello)
           echo "$file_out"
@@ -373,6 +375,12 @@ jobs:
             diff -u "arm64_ci/expected/$name.txt" "/tmp/out_arm64_$name.txt"
             echo "[PASS] linux-arm64 $name (exact parity with Windows PE32+)"
           done
+          echo "=== Running arm64_ci/arm64_stdlib_smoke (atomics + fs + time) ==="
+          rm -f /tmp/avon_arm64_smoke.txt
+          ./arm64_ci/arm64_stdlib_smoke > /tmp/out_arm64_stdlib.txt
+          printf "10\ntrue\n42\ntrue\narm64_ok\ntrue\ntrue\n" > /tmp/exp_arm64_stdlib.txt
+          diff -u /tmp/exp_arm64_stdlib.txt /tmp/out_arm64_stdlib.txt
+          echo "[PASS] linux-arm64 arm64_stdlib_smoke (AtomicI64 + std.fs + std.time)"
 
       - name: Live-load android-arm64 .so via dlopen/dlsym (ctypes.CDLL)
         run: |

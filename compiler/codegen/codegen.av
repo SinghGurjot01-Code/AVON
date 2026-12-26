@@ -793,6 +793,19 @@ pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
     eb(s, 204)
 }
 
+pub fn append_pool_bytes_nul(s: i64, p: i64, n: i64) -> i64 {
+    let off = gget(s, 288)
+    let pool = gget(s, 280)
+    if off + n + 2 > 2097152 {
+        diag_err(s, "E013", "string pool capacity exceeded")
+        return 0
+    }
+    if n > 0 { __mem_copy(pool + off, p, n) }
+    u8_set(pool, off + n, 0)
+    gset(s, 288, off + n + 1)
+    return off
+}
+
 pub fn emit_intr_stubs(s: i64) {
     let need = gget(s, 672)
     let offs = gget(s, 680)
@@ -2154,6 +2167,35 @@ pub fn codegen_x64(s: i64) -> bool {
         add_fix(s, b + 139, b + 143, 3, 0)
     }
     emit_intr_stubs(s)
+    if gget(s, 1912) != 0 && gget(s, 1536) == 0 {
+        gset(s, 584, 1)
+        gset(s, 1768, 1)
+        let fcnt_ext = gget(s, 112)
+        let src_ext = gget(s, 0)
+        let raw_ext = gget(s, 40)
+        mut ef: i64 = 0
+        while ef < fcnt_ext {
+            let efp = fn_at(s, ef)
+            if i64_get(efp, 48) == -2 {
+                let elp = extern_lib_at(s, ef)
+                let lib_rdoff = append_pool_bytes_nul(s, raw_ext + i64_get(elp, 0), i64_get(elp, 8))
+                let sym_rdoff = append_pool_bytes_nul(s, src_ext + i64_get(efp, 0), i64_get(efp, 8))
+                i64_set(gget(s, 368), __bit_shl(ef, 3), gget(s, 400))
+                // Win64 C ABI dynamic-resolution tail-call thunk: preserves rcx/rdx/r8/r9, xmm0..3 & stack args
+                ehex(s, "554889E54881EC8000000048894DF8488955F04C8945E84C894DE066480F7E45D866480F7E4DD066480F7E55C866480F7E5DC0")
+                ehex(s, "488D0D")
+                erip(s, 63, lib_rdoff)
+                ehex(s, "FF15")
+                erip(s, 61, 0)
+                ehex(s, "4889C1488D15")
+                erip(s, 63, sym_rdoff)
+                ehex(s, "FF15")
+                erip(s, 62, 0)
+                ehex(s, "488B4DF8488B55F04C8B45E84C8B4DE066480F6E45D866480F6E4DD066480F6E55C866480F6E5DC04889EC5DFFE0")
+            }
+            ef = ef + 1
+        }
+    }
     if gget(s, 1536) == 1 {
         emit_linux_trampolines(s)
     }
@@ -2242,6 +2284,7 @@ pub fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 57 { tgt = 4096 + gget(s, 1672) }
         else if kind == 58 { tgt = 4096 + gget(s, 1688) }
         else if kind == 59 { tgt = 4096 + gget(s, 1704) }
+        else if kind == 63 { tgt = rdata_rva + idx }
         u32_set(code, off, w64_sub(tgt, 4096 + nxt))
         i = i + 1
     }

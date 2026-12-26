@@ -45,8 +45,8 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 | --- | --- | --- | --- |
 | **v1.2.0** | **Compiler Excellence** | **Completed** | Staged docs & opt-in VS Code packaging (Stage 1); `W001`–`W003` warnings, `--deny-warnings`, `E021` type notes & `av lsp` warning severity (Stage 2); safety-preserving A-IR optimizer passes — leaf-function inlining (`--release`), scalar copy propagation, direct-store fusion & local DSE — shrinking `av.exe` by **-21.6%** (`1,462,784 B -> 1,146,368 B`) while keeping checked overflow/bounds traps enabled (Stage 3); PE32+ `OptionalHeader.CheckSum` (`imagehlp`-verified) & ARM64 `x19`–`x22` register caching (Stage 4); live 4-platform CI + GitHub Release (`388/388` tests). |
 | **v1.3.0** | **Language Maturity** | **Completed** | Actionable trait & generic bound diagnostics (`E100`–`E103` notes/help), `match` `|` or-patterns & `if` guards with sound exhaustiveness, `Option<T>`/`Result<T, E>` typed error helpers (`expect`, `ok_or`, `ok`, `unwrap_err`, `unwrap_or_else`, `map`, `map_err`), shared `compiler/fmt/fmt.av` (18th module), `av lsp` `references`/`rename`/`formatting` wired into VS Code (`392/392` tests, SHA-256 fixpoint `1,187,328 B`). |
-| **v1.4.0** | **Cross-Platform Foundation** | **Planned** | C ABI / FFI (`extern "C"`), multi-target `av.toml` profiles, macOS `.app` & Linux `.deb` app packaging in `av package`, expanded ARM64 stdlib parity, and audited cross-target CI. |
-| **v1.5.0** | **AVON Core & Freestanding** | **Planned** | Core/std/platform separation, `--freestanding` no-runtime compilation mode, explicit allocator interfaces (stack/static/arena/pool), and compile-time target capability diagnostics. |
+| **v1.4.0** | **Cross-Platform Foundation** | **Completed** | C ABI / FFI (`extern "C" "<library>"` Win64 dynamic tail-call thunks + `extern "C" fn` exports + `E114` target capability guard) & pure-AVON `std.ffi`, multi-target `av.toml` `[target.<triple>]` / `[profile.<name>]` / `--profile`, `av package --target` macOS `.app` & Linux `.deb` packaging, and ARM64 hardware atomics (`ldaxr`/`stlxr`) + Linux ARM64 `std.fs`/`std.time` parity tested live on `ubuntu-24.04-arm` (`396/396` tests, SHA-256 fixpoint `1,222,144 B`). |
+| **v1.5.0** | **AVON Core & Freestanding** | **Next** | Core/std/platform separation, `--freestanding` no-runtime compilation mode, explicit allocator interfaces (stack/static/arena/pool), and compile-time target capability diagnostics. |
 | **v1.6.0** | **AVON Pi** | **Planned** | Mature Linux ARM64/ARM32 Raspberry Pi profiles, cross-compilation workflows, and hardware-validated GPIO, SPI, I2C, and UART libraries. |
 | **v1.7.0** | **AVON Embedded** | **Planned** | Bare-metal ARM Cortex-M code generation, linker scripts, startup/interrupt integration, static/pool memory helpers, HAL/BSP, firmware generation — validated on real MCU hardware before declaring support. |
 | **v1.8.0** | **AVON Mobile & Web** | **Planned** | Android NDK/APK integration workflows, iOS target & Xcode/SDK framework packaging (macOS-hosted), and WebAssembly (`wasm32`) backend + JS interop (only claimed once live execution tests pass). |
@@ -56,13 +56,13 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 
 ---
 
-## Current Target Support Classification (`v1.3.0`)
+## Current Target Support Classification (`v1.4.0`)
 
 | Target | Classification | Verification Status |
 | --- | --- | --- |
-| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, full `392/392` test suite & `windows-latest` CI. |
+| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, `extern "C"` Win64 FFI, full `396/396` test suite & `windows-latest` CI. |
 | `linux-x64` (static ELF64) | **Supported** | Native host compiler, verified Linux-on-Linux fixpoint, full syscall parity & `ubuntu-latest` CI. |
-| `linux-arm64` (static ELF64) | **Supported (subset)** | Cross-compiled by `av`, executed natively on `ubuntu-24.04-arm` CI (core language + subset of stdlib). |
+| `linux-arm64` (static ELF64) | **Supported (subset)** | Cross-compiled by `av`, executed natively on `ubuntu-24.04-arm` CI (core language + `AtomicI64` + `std.fs`/`std.time`). |
 | `macos-arm64` (Mach-O + CodeSig) | **Supported (subset)** | Cross-compiled by `av` with built-in SHA-256 ad-hoc `LC_CODE_SIGNATURE`, executed natively on `macos-15` CI. |
 | `android-arm64` (PIC `.so`) | **Supported (library)** | Cross-compiled by `av`, live-loaded via `dlopen`/`dlsym` (`ctypes.CDLL`) on `aarch64` CI. |
 | `windows-arm64`, `linux-arm32`, Cortex-M, `wasm32`, `ios-arm64` | **Planned** | Not implemented yet; requires dedicated backend and hardware/runtime verification. |
@@ -75,4 +75,4 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 - **Stage 0:** Minimal temporary Intel x86-64 assembler (`bootstrap/stage0/asm64.py`) — contains zero `.av` logic.
 - **Stage 1:** Compact `av1` seed compiler in Intel x86-64 assembly (`bootstrap/assembly/`), preserved and regression-tested (`113/113`).
 - **Stage 2:** Single-file AVON seed (`bootstrap/stage2/av2.av`); all `compiler/**/*.av` files stay 100% Stage 2 compatible.
-- **Stage 3/4/5:** 17-module pure-AVON compiler (`compiler/**/*.av`) with verified byte-for-byte Windows and Linux SHA-256 fixpoints.
+- **Stage 3/4/5:** 18-module pure-AVON compiler (`compiler/**/*.av`) with verified byte-for-byte Windows and Linux SHA-256 fixpoints.

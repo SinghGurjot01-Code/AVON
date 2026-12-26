@@ -2782,6 +2782,9 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 } else if str_eq_buf(src + s1_off, s1_len, "crypto") {
                     let sub = "crypto/crypto.av"
                     __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
+                } else if str_eq_buf(src + s1_off, s1_len, "ffi") {
+                    let sub = "ffi/ffi.av"
+                    __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
                 } else {
                     __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
                     u8_set(sbuf, slen, 47); slen = slen + 1
@@ -3297,6 +3300,144 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             is_uns_fn = 1
             tok_adv(s)
             skip_nl(s)
+        }
+        if cur_kind(s) == 70 {
+            // extern "C" fn ...  OR  extern "C" "<library>" { fn ... }
+            tok_adv(s)
+            skip_nl(s)
+            let abit = cur_tok(s)
+            if i64_get(abit, 0) != 3 || !str_eq_buf(gget(s, 40) + i64_get(abit, 32), i64_get(abit, 24), "C") {
+                diag_at(s, "E006", "expected \"C\" ABI string after 'extern'", i64_get(abit, 8), i64_get(abit, 16))
+                return false
+            }
+            tok_adv(s)
+            skip_nl(s)
+            if cur_kind(s) == 3 {
+                // extern "C" "<library>" { [pub] fn name(params...) [-> ret] ... }
+                let libt = cur_tok(s)
+                let lib_off = i64_get(libt, 32)
+                let lib_len = i64_get(libt, 24)
+                tok_adv(s)
+                skip_nl(s)
+                if cur_kind(s) != 6 {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E006", "expected '{' after extern library name", i64_get(t2, 8), i64_get(t2, 16))
+                    return false
+                }
+                tok_adv(s)
+                loop {
+                    skip_nl(s)
+                    if cur_kind(s) == 7 { tok_adv(s); break }
+                    if cur_kind(s) == 0 {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E006", "expected '}' to close extern block", i64_get(t2, 8), i64_get(t2, 16))
+                        return false
+                    }
+                    mut epub = is_pub
+                    if cur_kind(s) == 63 { epub = 1; tok_adv(s); skip_nl(s) }
+                    if cur_kind(s) != 2 {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E005", "expected 'fn' declaration inside extern block", i64_get(t2, 8), i64_get(t2, 16))
+                        return false
+                    }
+                    tok_adv(s)
+                    let fnt = cur_tok(s)
+                    if i64_get(fnt, 0) != 1 {
+                        diag_at(s, "E006", "expected function name in extern block", i64_get(fnt, 8), i64_get(fnt, 16))
+                        return false
+                    }
+                    let fln = i64_get(fnt, 8)
+                    let fcl = i64_get(fnt, 16)
+                    let flen = i64_get(fnt, 24)
+                    let foff = i64_get(fnt, 32)
+                    tok_adv(s)
+                    if cur_kind(s) != 4 {
+                        let t2 = cur_tok(s)
+                        diag_at(s, "E006", "expected '(' after extern function name", i64_get(t2, 8), i64_get(t2, 16))
+                        return false
+                    }
+                    tok_adv(s)
+                    let pstart = gget(s, 128)
+                    mut pcnt: i64 = 0
+                    skip_nl(s)
+                    if cur_kind(s) != 5 {
+                        loop {
+                            skip_nl(s)
+                            let pt = cur_tok(s)
+                            if i64_get(pt, 0) != 1 {
+                                diag_at(s, "E006", "expected parameter name in extern function", i64_get(pt, 8), i64_get(pt, 16))
+                                return false
+                            }
+                            let poff = i64_get(pt, 32)
+                            let plen = i64_get(pt, 24)
+                            let pln = i64_get(pt, 8)
+                            let pcl = i64_get(pt, 16)
+                            tok_adv(s)
+                            if cur_kind(s) != 16 {
+                                let t2 = cur_tok(s)
+                                diag_at(s, "E006", "expected ':' after extern parameter name", i64_get(t2, 8), i64_get(t2, 16))
+                                return false
+                            }
+                            tok_adv(s)
+                            let pty = parse_type_tok(s)
+                            if pty == 0 { return false }
+                            let pi = gget(s, 128)
+                            if pi >= 8192 { diag_err(s, "E013", "parameter table exceeded"); return false }
+                            let pp = gget(s, 120) + __bit_shl(pi, 6)
+                            i64_set(pp, 0, poff)
+                            i64_set(pp, 8, plen)
+                            i64_set(pp, 16, pty)
+                            i64_set(pp, 24, pln)
+                            i64_set(pp, 32, pcl)
+                            i64_set(pp, 40, 0)
+                            gset(s, 128, pi + 1)
+                            pcnt = pcnt + 1
+                            skip_nl(s)
+                            if cur_kind(s) == 43 { tok_adv(s); skip_nl(s); if cur_kind(s) == 5 { break } }
+                            else if cur_kind(s) == 5 { break }
+                            else {
+                                let t2 = cur_tok(s)
+                                diag_at(s, "E006", "expected ',' or ')' in extern parameter list", i64_get(t2, 8), i64_get(t2, 16))
+                                return false
+                            }
+                        }
+                    }
+                    tok_adv(s)
+                    mut ret_ty: i64 = 1
+                    if cur_kind(s) == 44 {
+                        tok_adv(s)
+                        ret_ty = parse_type_tok(s)
+                        if ret_ty == 0 { return false }
+                    }
+                    if cur_kind(s) == 8 { tok_adv(s) }
+                    let fid = gget(s, 112)
+                    if fid >= 2048 { diag_err(s, "E013", "function table exceeded"); return false }
+                    let fp = gget(s, 104) + __bit_shl(fid, 7)
+                    i64_set(fp, 0, foff)
+                    i64_set(fp, 8, flen)
+                    i64_set(fp, 16, pstart)
+                    i64_set(fp, 24, pcnt)
+                    i64_set(fp, 32, ret_ty)
+                    i64_set(fp, 40, -1)
+                    i64_set(fp, 48, -2)
+                    i64_set(fp, 56, fln)
+                    i64_set(fp, 64, fcl)
+                    i64_set(fp, 72, 0)
+                    i64_set(fp, 80, 0)
+                    i64_set(fp, 88, 0)
+                    i64_set(fp, 96, mid)
+                    i64_set(fp, 104, epub)
+                    i64_set(fp, 112, 0)
+                    i64_set(fp, 120, 0)
+                    i64_set(gget(s, 1720), __bit_shl(fid, 3), 1)
+                    let elp = extern_lib_at(s, fid)
+                    i64_set(elp, 0, lib_off)
+                    i64_set(elp, 8, lib_len)
+                    gset(s, 1912, 1)
+                    gset(s, 112, fid + 1)
+                }
+                continue
+            }
         }
         let td2 = cur_tok(s)
         if i64_get(td2, 0) != 2 {

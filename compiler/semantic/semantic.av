@@ -4089,10 +4089,16 @@ pub fn sem_check(s: i64) -> bool {
         tii = tii + 1
     }
 
+    if gget(s, 1912) != 0 && gget(s, 1536) != 0 {
+        diag_err(s, "E114", "extern \"C\" dynamic library imports are currently supported on windows-x64 (use 'pub extern \"C\" fn' for C-exported functions on other targets)")
+        return false
+    }
+
     i = 0
     while i < gget(s, 112) {
         if i64_get(gget(s, 1752), __bit_shl(i, 3)) != 0 || i64_get(gget(s, 1760), __bit_shl(i, 3)) != 0 { i = i + 1; continue }
         let fp = fn_at(s, i)
+        if i64_get(fp, 48) == -2 { i = i + 1; continue }
         gset(s, 1232, i64_get(fp, 96))
         gset(s, 472, i)
         gset(s, 480, i64_get(fp, 32))

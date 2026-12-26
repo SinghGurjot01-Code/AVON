@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V130 = "avon 1.3." in _ver_out
+    IS_V140 = "avon 1.4." in _ver_out
+    IS_V130 = IS_V140 or ("avon 1.3." in _ver_out)
     IS_V120 = IS_V130 or ("avon 1.2." in _ver_out)
     IS_V110 = IS_V120 or ("avon 1.1." in _ver_out)
     IS_V100 = IS_V110 or ("avon 1.0." in _ver_out)
@@ -195,7 +196,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V130:
+        if IS_V140:
+            exp_ver = "avon 1.4."
+        elif IS_V130:
             exp_ver = "avon 1.3."
         elif IS_V120:
             exp_ver = "avon 1.2."
@@ -4103,7 +4106,7 @@ fn main() {
 
                                                 def t_v100_toolchain_and_installer_gate():
                                                     rv = run([AV_EXE, "--version"])
-                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout or "avon 1.2." in rv.stdout or "avon 1.3." in rv.stdout), rv.stdout
+                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout or "avon 1.2." in rv.stdout or "avon 1.3." in rv.stdout or "avon 1.4." in rv.stdout), rv.stdout
                                                     rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
                                                     assert rd.returncode == 0, rd.stderr
                                                     rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
@@ -4684,6 +4687,134 @@ fn main() {
                                                         test("v130/match_or_patterns_and_guards", t_v130_match_or_patterns_and_guards)
                                                         test("v130/option_result_typed_helpers", t_v130_option_result_typed_helpers)
                                                         test("v130/lsp_references_rename_formatting", t_v130_lsp_references_rename_formatting)
+
+                                                    def t_v140_extern_c_ffi_and_std_ffi():
+                                                        src = os.path.join(OUT_DIR, "v140_ffi.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("""import std.ffi
+
+extern "C" "kernel32.dll" {
+    fn GetCurrentProcessId() -> u32
+    fn GetTickCount64() -> u64
+}
+
+extern "C" "msvcrt.dll" {
+    fn abs(x: i32) -> i32
+    fn strlen(s: *const u8) -> usize
+}
+
+pub extern "C" fn avon_c_exported(a: i64, b: i64) -> i64 {
+    return a * 10 + b
+}
+
+fn main() {
+    mut buf: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let ptr = (&mut buf[0]) as *mut u8
+    let wn = str_to_cstr("HelloFFI", ptr, 32)
+    unsafe {
+        let pid = GetCurrentProcessId()
+        let tick = GetTickCount64()
+        let av = abs(-42)
+        let cl = strlen(ptr as *const u8)
+        let cl2 = cstr_len(ptr as *const u8)
+        let view = cstr_to_str(ptr as *const u8)
+        print(pid > 0)
+        print(tick > 0)
+        print(av)
+        print(wn)
+        print(cl)
+        print(cl2)
+        print(view)
+    }
+    print(avon_c_exported(4, 2))
+}
+""")
+                                                        _, e, _ = compile_and_run(src, "v140_ffi")
+                                                        assert e.returncode == 0, e.stderr
+                                                        assert e.stdout == "true\ntrue\n42\n8\n8\n8\nHelloFFI\n42\n", repr(e.stdout)
+
+                                                        # Negative 1: calling extern "C" outside unsafe -> E110
+                                                        n1 = os.path.join(OUT_DIR, "v140_ffi_neg1.av")
+                                                        with open(n1, "w", encoding="utf-8") as f:
+                                                            f.write('extern "C" "kernel32.dll" {\n    fn GetCurrentProcessId() -> u32\n}\nfn main() { print(GetCurrentProcessId()) }\n')
+                                                        rn1 = run([AV_EXE, "check", n1])
+                                                        assert rn1.returncode != 0 and "E110" in rn1.stderr, rn1.stderr
+
+                                                        # Negative 2: extern "C" dynamic lib on static linux-x64 -> E114
+                                                        rn2 = run([AV_EXE, "build", "--target", "linux-x64", src, "-o", os.path.join(OUT_DIR, "v140_ffi_lin")])
+                                                        assert rn2.returncode != 0 and "E114" in rn2.stderr, rn2.stderr
+                                                        return "Win64 extern \"C\" (kernel32/msvcrt) + std.ffi + E110/E114 checks ok"
+
+                                                    def t_v140_multitarget_av_toml_profiles():
+                                                        pdir = os.path.join(OUT_DIR, "_v140_profiles")
+                                                        os.makedirs(os.path.join(pdir, "src"), exist_ok=True)
+                                                        with open(os.path.join(pdir, "src", "main.av"), "w", encoding="utf-8") as f:
+                                                            f.write('fn main() { print("default_win") }\n')
+                                                        with open(os.path.join(pdir, "src", "arm.av"), "w", encoding="utf-8") as f:
+                                                            f.write('fn main() { print("arm_profile") }\n')
+                                                        with open(os.path.join(pdir, "av.toml"), "w", encoding="utf-8") as f:
+                                                            f.write("""[package]
+name = "prof_demo"
+version = "0.1.0"
+entry = "src/main.av"
+
+[profile.pi]
+target = "linux-arm64"
+entry = "src/arm.av"
+output = "out_pi_bin"
+release = true
+deny_warnings = true
+""")
+                                                        r1 = run([AV_EXE, "build", "--profile", "pi"], cwd=pdir)
+                                                        assert r1.returncode == 0, r1.stderr + r1.stdout
+                                                        pi_bin = os.path.join(pdir, "out_pi_bin")
+                                                        assert os.path.isfile(pi_bin), "profile output not created"
+                                                        raw = open(pi_bin, "rb").read()
+                                                        assert raw[:4] == b"\x7fELF" and struct.unpack_from("<H", raw, 18)[0] == 183
+                                                        return "av.toml [profile.pi] target/entry/output/release/deny_warnings ok"
+
+                                                    def t_v140_av_package_macos_app_and_linux_deb():
+                                                        demo = os.path.join(ROOT, "examples", "packager_demo")
+                                                        out_m = os.path.join(OUT_DIR, "v140_pkg_mac")
+                                                        out_d = os.path.join(OUT_DIR, "v140_pkg_deb")
+                                                        if os.path.exists(out_m): shutil.rmtree(out_m)
+                                                        if os.path.exists(out_d): shutil.rmtree(out_d)
+                                                        rm = run([AV_EXE, "package", "--target", "macos-arm64", "--version", "1.4.0", "-o", out_m], cwd=demo)
+                                                        assert rm.returncode == 0, rm.stderr + rm.stdout
+                                                        plist = os.path.join(out_m, "hello_app.app", "Contents", "Info.plist")
+                                                        mbin = os.path.join(out_m, "hello_app.app", "Contents", "MacOS", "hello_app")
+                                                        assert os.path.isfile(plist) and os.path.isfile(mbin)
+                                                        assert "CFBundleExecutable" in open(plist, encoding="utf-8").read()
+                                                        assert open(mbin, "rb").read()[:4] == b"\xcf\xfa\xed\xfe"
+
+                                                        rd = run([AV_EXE, "package", "--target", "linux-arm64", "--version", "1.4.0", "-o", out_d], cwd=demo)
+                                                        assert rd.returncode == 0, rd.stderr + rd.stdout
+                                                        ctrl = os.path.join(out_d, "hello_app_1.4.0_arm64", "DEBIAN", "control")
+                                                        dbin = os.path.join(out_d, "hello_app_1.4.0_arm64", "usr", "bin", "hello_app")
+                                                        assert os.path.isfile(ctrl) and os.path.isfile(dbin)
+                                                        assert "Architecture: arm64" in open(ctrl, encoding="utf-8").read()
+                                                        assert open(dbin, "rb").read()[:4] == b"\x7fELF"
+                                                        return "av package --target macos-arm64 (.app) & --target linux-arm64 (.deb) ok"
+
+                                                    def t_v140_arm64_stdlib_parity_build():
+                                                        src = os.path.join(ROOT, "examples", "basics", "arm64_stdlib_smoke.av")
+                                                        o1 = os.path.join(OUT_DIR, "v140_arm64_std1")
+                                                        o2 = os.path.join(OUT_DIR, "v140_arm64_std2")
+                                                        r1 = run([AV_EXE, "build", "--target", "linux-arm64", src, "-o", o1])
+                                                        r2 = run([AV_EXE, "build", "--target", "linux-arm64", src, "-o", o2])
+                                                        assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+                                                        b1 = open(o1, "rb").read()
+                                                        b2 = open(o2, "rb").read()
+                                                        assert b1 == b2 and b1[:4] == b"\x7fELF"
+                                                        assert struct.pack("<I", 0xC85FFC03) in b1, "missing AArch64 ldaxr"
+                                                        assert struct.pack("<I", 0xC8DFFC00) in b1, "missing AArch64 ldar"
+                                                        return f"linux-arm64 arm64_stdlib_smoke deterministic ({len(b1)}B) with AArch64 atomics+fs+time ok"
+
+                                                    if IS_V140:
+                                                        test("v140/extern_c_ffi_and_std_ffi", t_v140_extern_c_ffi_and_std_ffi)
+                                                        test("v140/multitarget_av_toml_profiles", t_v140_multitarget_av_toml_profiles)
+                                                        test("v140/av_package_macos_app_and_linux_deb", t_v140_av_package_macos_app_and_linux_deb)
+                                                        test("v140/arm64_stdlib_parity_build", t_v140_arm64_stdlib_parity_build)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

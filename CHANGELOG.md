@@ -3,6 +3,25 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.4.0] — 2026-12-27 (Cross-Platform Foundation — `extern "C"` FFI, `std.ffi`, Multi-Target `av.toml` Profiles, macOS `.app` / Linux `.deb` Packaging & ARM64 Stdlib Parity)
+
+### Added
+- **C ABI / FFI (`extern "C"`) & `std.ffi` ([compiler/lexer/lexer.av](compiler/lexer/lexer.av), [compiler/parser/parser.av](compiler/parser/parser.av), [compiler/semantic/semantic.av](compiler/semantic/semantic.av), [compiler/codegen/codegen.av](compiler/codegen/codegen.av), [std/ffi/ffi.av](std/ffi/ffi.av)):**
+  - Added `extern "C" "<library>" { [pub] fn name(...) -> T }` import blocks (automatically marked `unsafe`, dynamically resolved via Win64 `LoadLibraryA` + `GetProcAddress` tail-call thunks preserving `rcx..r9`, `xmm0..3`, and stack arguments) and `[pub] [unsafe] extern "C" fn ...` export syntax.
+  - Added compile-time target capability guard `E114` when `extern "C" "<library>"` dynamic imports are used on non-Windows static targets.
+  - Added pure-AVON 17th standard library module `std.ffi` (`cstr_len`, `cstr_to_str`, `str_to_cstr`) with exact byte-stride `__mem_load_u8`/`__mem_store_u8` operations, plus `av lsp` `std.ffi` completion.
+- **Multi-Target `av.toml` Profiles (`[target.<triple>]`, `[profile.<name>]`, `--profile <name>`, [compiler/main.av](compiler/main.av)):**
+  - `av build` and `av run` now read `[target.<triple>]` and `[profile.<name>]` sections (`target`, `release`, `deny_warnings`) from `av.toml`, with CLI flags (`--target`, `--release`, `--deny-warnings`) taking precedence.
+- **macOS `.app` & Linux `.deb` Packaging (`av package --target <triple>`, [compiler/package/package.av](compiler/package/package.av)):**
+  - Extended `av package` with `--target <windows-x64|linux-x64|linux-arm64|macos-arm64>` to generate native macOS `.app` application bundles (`Contents/MacOS/<name>` + `Contents/Info.plist`) and Debian `.deb` package directory trees (`DEBIAN/control` + `usr/bin/<name>`).
+- **ARM64 Stdlib & Hardware Atomic Parity ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av), [examples/basics/arm64_stdlib_smoke.av](examples/basics/arm64_stdlib_smoke.av), [.github/workflows/ci.yml](.github/workflows/ci.yml)):**
+  - Implemented native AArch64 hardware atomics (`ldaxr`/`stlxr`/`ldar`/`stlr`/`clrex` for `AtomicI64`) across all ARM64 targets (`linux-arm64`, `macos-arm64`, `android-arm64`).
+  - Implemented Linux ARM64 syscalls for `std.fs` (`__file_read`, `__file_write`, `__file_delete`, `__dir_create`, `__dir_remove`) and `std.time` (`__time_now_ms`, `__time_sleep_ms`), verified live on real `ubuntu-24.04-arm` hardware in CI.
+- **Tests & Verified `v1.4.0` Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **396/396 passed** (`283/283` Stage 3 + `113/113` Stage 1), adding `v140/extern_c_ffi_and_std_ffi`, `v140/multitarget_av_toml_profiles`, `v140/av_package_macos_app_and_linux_deb`, and `v140/arm64_stdlib_parity_build`.
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,222,144 B`, SHA-256 `63802B8CF281C92ED5DBE4417A0A406D38D38082AD00746C696990EB36EF12C7` (`0` warnings under `--deny-warnings`).
+  - Native Linux x64 host binary `av`: `1,225,088 B`, SHA-256 `45DC19005ADF6C393C5A1B8533311E6B3A0113FF544428B820CC6A1C77058219`.
+
 ## [1.3.0] — 2026-12-27 (Language Maturity — Trait Diagnostics, Match Or-Patterns/Guards, Typed Error Helpers & Richer `av lsp`)
 
 ### Added

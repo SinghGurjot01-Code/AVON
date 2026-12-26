@@ -1,9 +1,9 @@
-﻿# AVON v1.3.0 Release Packager (Windows x86-64)
+﻿# AVON v1.4.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "1.3.0"
+$Version = "1.4.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage3.ps1 first."
@@ -84,16 +84,16 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 @'
-# AVON v__VERSION__ — Language Maturity
+# AVON v__VERSION__ — Cross-Platform Foundation
 
 **AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 18-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
 
 ## Highlights
-- **Actionable Trait & Generic Constraint Diagnostics:** Upgraded `E100` (missing trait method), `E101` (trait signature mismatch), `E102` (unknown trait), and `E103` (unsatisfied trait bound) with concrete type/trait/method `note:` and `help:` guidance.
-- **Pattern-Matching Ergonomics:** Added `|` or-patterns (`1 | 2 | 3 =>`, `Color::Red | Color::Blue =>`) and `if` match guards (`Some(x) if x > 10 =>`) with sound exhaustiveness checking.
-- **Typed Error Helpers on `Option<T>` & `Result<T, E>`:** Added `expect`, `ok_or`, `unwrap_or_else`, `map` on `Option<T>` and `expect`, `unwrap_err`, `ok`, `unwrap_or_else`, `map`, `map_err` on `Result<T, E>` across both x86-64 and ARM64 backends.
-- **Richer `av lsp` & VS Code Integration:** Extracted shared `compiler/fmt/fmt.av` (18th compiler module) and added `textDocument/references`, `textDocument/rename`, and `textDocument/formatting` in `av lsp` and `LaRoft.avon-lang` (`1.3.0`).
-- **Verified Fixpoints & Tests:** `392/392` automated tests (`279/279` Stage 3 + `113/113` Stage 1), 0 warnings under `av check --deny-warnings compiler/main.av`.
+- **C ABI / FFI (`extern "C"` & `std.ffi`):** Added `extern "C" "<library>" { fn ... }` dynamic library imports (zero-linker Win64 C ABI tail-call thunks preserving `rcx..r9`, `xmm0..3` & stack args, requiring `unsafe { ... }` via `E110`, compile-time `E114` guard on static targets), `pub extern "C" fn` C-exported functions, and `std.ffi` (`cstr_len`, `cstr_to_str`, `str_to_cstr`).
+- **Multi-Target `av.toml` Profiles:** Added `[target.<triple>]` and `[profile.<name>]` sections plus `--profile <name>` CLI flag with clean CLI override precedence.
+- **macOS `.app` & Linux `.deb` Packaging in `av package`:** Added `av package --target macos-arm64` (`.app/Contents/Info.plist` + Mach-O) and `av package --target linux-x64|linux-arm64` (`DEBIAN/control` + `usr/bin/<name>` ELF64 staging).
+- **Expanded ARM64 Stdlib Parity:** Added native AArch64 hardware atomics (`ldaxr`/`stlxr`/`ldar`/`stlr`) and Linux ARM64 filesystem + time syscalls (`openat`/`read`/`write`/`close`/`unlinkat`/`mkdirat`/`clock_gettime`/`nanosleep`), live-verified on `ubuntu-24.04-arm` hardware CI.
+- **Verified Fixpoints & Tests:** `396/396` automated tests (`283/283` Stage 3 + `113/113` Stage 1), 0 warnings under `av check --deny-warnings compiler/main.av`.
 
 ## Verified Windows Checksums (SHA-256)
 - `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`

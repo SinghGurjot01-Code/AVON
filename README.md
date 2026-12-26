@@ -20,10 +20,10 @@
 <p align="center">
   <a href="https://avon.laroft.site/"><img alt="Website avon.laroft.site" src="https://img.shields.io/badge/website-avon.laroft.site-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=LaRoft.avon-lang"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-LaRoft.avon--lang-007ACC?style=flat-square"></a>
-  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.3.0"><img alt="Release v1.3.0" src="https://img.shields.io/badge/release-v1.3.0-0D0E12?style=flat-square"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.4.0"><img alt="Release v1.4.0" src="https://img.shields.io/badge/release-v1.4.0-0D0E12?style=flat-square"></a>
   <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-392%2F392%20passing-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-396%2F396%20passing-2EA043?style=flat-square">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
   <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so-0D0E12?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
@@ -42,7 +42,7 @@
 
 ## Why AVON?
 
-Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **17 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on both Windows and Linux.
+Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **18 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on both Windows and Linux.
 
 - **Clean, readable syntax:** No semicolons required, `let`/`mut` bindings, type inference, `f"..."` interpolation, `struct`/`enum`/exhaustive `match`, traits, generics, `Option<T>`/`Result<T, E>`/`?`, lexical borrowing, and deterministic RAII `Drop`.
 - **Zero LLVM & zero CRT/libc:** Custom x86-64 and ARM64 (`aarch64`) machine-code generators + native PE32+, ELF64, ELF64 `.so`, and Apple Silicon Mach-O writers (with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
@@ -89,8 +89,8 @@ fn main() {
 ## Installation
 
 ### Windows (Recommended — Official GUI Setup Wizard)
-Download **`avon-v1.3.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.3.0):
-- Installs `av.exe`, 16-module `std/`, docs, and examples (per-user by default, no admin required)
+Download **`avon-v1.4.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.4.0):
+- Installs `av.exe`, 17-module `std/`, docs, and examples (per-user by default, no admin required)
 - Adds `av` to `PATH`, registers `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu
 - Optional opt-in checkbox to install the official **VS Code extension** (`LaRoft.avon-lang`) via the VS Code CLI (never overwrites existing installs and never requires VS Code)
 

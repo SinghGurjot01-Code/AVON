@@ -1,0 +1,37 @@
+// AVON Standard Library — std.ffi (C ABI & Foreign Function Interface helpers)
+
+/// Returns the byte length of a NUL-terminated C string pointer.
+pub unsafe fn cstr_len(ptr: *const u8) -> usize {
+    if ptr.is_null() {
+        return 0
+    }
+    mut n: usize = 0
+    while __mem_load_u8(ptr as i64, n as i64) != 0 {
+        n = n + 1
+    }
+    return n
+}
+
+/// Converts a NUL-terminated C string pointer into an AVON `str` slice view (zero-copy).
+pub unsafe fn cstr_to_str(ptr: *const u8) -> str {
+    let n = cstr_len(ptr)
+    return __str_from_parts(ptr as i64, n as i64)
+}
+
+/// Copies an AVON `str` into a caller-provided byte buffer with a trailing NUL terminator.
+/// Returns the number of bytes written excluding the NUL terminator.
+pub fn str_to_cstr(text: str, dst: *mut u8, cap: usize) -> usize {
+    if cap == 0 || dst.is_null() {
+        return 0
+    }
+    let slen = text.len()
+    mut n = slen
+    if n >= cap {
+        n = cap - 1
+    }
+    if n > 0 {
+        __mem_copy(dst as i64, __str_ptr(text), n as i64)
+    }
+    __mem_store_u8(dst as i64, n as i64, 0)
+    return n
+}

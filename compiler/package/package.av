@@ -177,6 +177,8 @@ pub fn cmd_package(s: i64, argc: i64) -> bool {
     mut ver_ovr_n: i64 = 0
     mut out_dir_p: i64 = 0
     mut out_dir_n: i64 = 0
+    mut tgt_ovr_p: i64 = 0
+    mut tgt_ovr_n: i64 = 0
     let arena = __mem_alloc(65536)
     let ap_p = __mem_alloc(8)
     i64_set(ap_p, 0, 0)
@@ -186,6 +188,19 @@ pub fn cmd_package(s: i64, argc: i64) -> bool {
         let alen = __arg_copy(ai, tmp, 1020)
         if str_eq_buf(tmp, alen, "--installer") {
             build_installer = true
+        } else if str_eq_buf(tmp, alen, "--target") {
+            ai = ai + 1
+            if ai >= argc {
+                diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64, linux-arm64, macos-arm64)")
+                return false
+            }
+            let tl = __arg_copy(ai, tmp, 1020)
+            if !str_eq_buf(tmp, tl, "windows-x64") && !str_eq_buf(tmp, tl, "linux-x64") && !str_eq_buf(tmp, tl, "linux-arm64") && !str_eq_buf(tmp, tl, "macos-arm64") {
+                diag_err(s, "E001", "unsupported package target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64)")
+                return false
+            }
+            tgt_ovr_p = pk_dup(arena, ap_p, tmp, tl)
+            tgt_ovr_n = tl
         } else if str_eq_buf(tmp, alen, "--version") {
             ai = ai + 1
             if ai >= argc {
@@ -205,7 +220,7 @@ pub fn cmd_package(s: i64, argc: i64) -> bool {
             out_dir_p = pk_dup(arena, ap_p, tmp, ol)
             out_dir_n = ol
         } else {
-            diag_err(s, "E001", "unknown flag passed to 'av package' (supported: --installer, --version <v>, -o <dir>)")
+            diag_err(s, "E001", "unknown flag passed to 'av package' (supported: --target <t>, --installer, --version <v>, -o <dir>)")
             return false
         }
         ai = ai + 1
@@ -314,6 +329,147 @@ pub fn cmd_package(s: i64, argc: i64) -> bool {
     // Prepare output directories
     pk_ensure_dir(out_dir_p, out_dir_n)
     let is_lin = host_is_linux()
+    let av_exe = __mem_alloc(1024)
+    let av_n = __arg_copy(0, av_exe, 1020)
+
+    // macOS .app bundle packaging (--target macos-arm64)
+    if tgt_ovr_n > 0 && str_eq_buf(tgt_ovr_p, tgt_ovr_n, "macos-arm64") {
+        let app_dir = __mem_alloc(1024)
+        let adp = __mem_alloc(8)
+        i64_set(adp, 0, 0)
+        pk_put_b(app_dir, adp, 1020, out_dir_p, out_dir_n)
+        pk_put_s(app_dir, adp, 1020, "/")
+        pk_put_b(app_dir, adp, 1020, name_p, name_n)
+        pk_put_s(app_dir, adp, 1020, ".app")
+        let app_n = i64_get(adp, 0)
+        let cnt_dir = __mem_alloc(1024)
+        let cnt_n = pk_join2(cnt_dir, app_dir, app_n, "Contents")
+        let mac_dir = __mem_alloc(1024)
+        let mac_n = pk_join2(mac_dir, cnt_dir, cnt_n, "MacOS")
+        pk_ensure_dir(mac_dir, mac_n)
+        let out_bin = __mem_alloc(1024)
+        let out_bn = pk_join_b(out_bin, mac_dir, mac_n, name_p, name_n)
+
+        let bcmd = __mem_alloc(4096)
+        let bcp = __mem_alloc(8)
+        i64_set(bcp, 0, 0)
+        pk_put_s(bcmd, bcp, 4090, "\"")
+        pk_put_b(bcmd, bcp, 4090, av_exe, av_n)
+        pk_put_s(bcmd, bcp, 4090, "\" build --release --target macos-arm64 \"")
+        pk_put_b(bcmd, bcp, 4090, entry_p, entry_n)
+        pk_put_s(bcmd, bcp, 4090, "\" -o \"")
+        pk_put_b(bcmd, bcp, 4090, out_bin, out_bn)
+        pk_put_s(bcmd, bcp, 4090, "\"")
+        if pk_run_cmd_str(bcmd, i64_get(bcp, 0)) != 0 {
+            diag_err(s, "E009", "failed to cross-compile macos-arm64 binary during 'av package'")
+            return false
+        }
+
+        let plist = __mem_alloc(4096)
+        let pp = __mem_alloc(8)
+        i64_set(pp, 0, 0)
+        pk_put_s(plist, pp, 4090, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleName</key>\n  <string>")
+        pk_put_b(plist, pp, 4090, name_p, name_n)
+        pk_put_s(plist, pp, 4090, "</string>\n  <key>CFBundleDisplayName</key>\n  <string>")
+        pk_put_b(plist, pp, 4090, name_p, name_n)
+        pk_put_s(plist, pp, 4090, "</string>\n  <key>CFBundleIdentifier</key>\n  <string>com.")
+        pk_put_b(plist, pp, 4090, pub_p, pub_n)
+        pk_put_s(plist, pp, 4090, ".")
+        pk_put_b(plist, pp, 4090, name_p, name_n)
+        pk_put_s(plist, pp, 4090, "</string>\n  <key>CFBundleVersion</key>\n  <string>")
+        pk_put_b(plist, pp, 4090, ver_p, ver_n)
+        pk_put_s(plist, pp, 4090, "</string>\n  <key>CFBundleShortVersionString</key>\n  <string>")
+        pk_put_b(plist, pp, 4090, ver_p, ver_n)
+        pk_put_s(plist, pp, 4090, "</string>\n  <key>CFBundleExecutable</key>\n  <string>")
+        pk_put_b(plist, pp, 4090, name_p, name_n)
+        pk_put_s(plist, pp, 4090, "</string>\n  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n  <key>LSMinimumSystemVersion</key>\n  <string>12.0</string>\n</dict>\n</plist>\n")
+        let plist_path = __mem_alloc(1024)
+        let plist_pn = pk_join2(plist_path, cnt_dir, cnt_n, "Info.plist")
+        if __file_write(plist_path, plist_pn, plist, i64_get(pp, 0)) < 0 {
+            diag_err(s, "E009", "failed to write macOS Info.plist")
+            return false
+        }
+        put_str(0, "Packaged macOS .app bundle -> ")
+        put_bytes(0, app_dir, app_n)
+        put_nl(0)
+        return true
+    }
+
+    // Linux .deb package tree staging (--target linux-x64 or --target linux-arm64)
+    if tgt_ovr_n > 0 && (str_eq_buf(tgt_ovr_p, tgt_ovr_n, "linux-x64") || str_eq_buf(tgt_ovr_p, tgt_ovr_n, "linux-arm64")) {
+        let is_arm = str_eq_buf(tgt_ovr_p, tgt_ovr_n, "linux-arm64")
+        let deb_dir = __mem_alloc(1024)
+        let ddp = __mem_alloc(8)
+        i64_set(ddp, 0, 0)
+        pk_put_b(deb_dir, ddp, 1020, out_dir_p, out_dir_n)
+        pk_put_s(deb_dir, ddp, 1020, "/")
+        pk_put_b(deb_dir, ddp, 1020, name_p, name_n)
+        pk_put_s(deb_dir, ddp, 1020, "_")
+        pk_put_b(deb_dir, ddp, 1020, ver_p, ver_n)
+        if is_arm { pk_put_s(deb_dir, ddp, 1020, "_arm64") } else { pk_put_s(deb_dir, ddp, 1020, "_amd64") }
+        let deb_n = i64_get(ddp, 0)
+        let d_meta = __mem_alloc(1024)
+        let d_mn = pk_join2(d_meta, deb_dir, deb_n, "DEBIAN")
+        let d_bin = __mem_alloc(1024)
+        let d_bn = pk_join2(d_bin, deb_dir, deb_n, "usr/bin")
+        pk_ensure_dir(d_meta, d_mn)
+        pk_ensure_dir(d_bin, d_bn)
+        let out_bin = __mem_alloc(1024)
+        let out_bn = pk_join_b(out_bin, d_bin, d_bn, name_p, name_n)
+
+        let bcmd = __mem_alloc(4096)
+        let bcp = __mem_alloc(8)
+        i64_set(bcp, 0, 0)
+        pk_put_s(bcmd, bcp, 4090, "\"")
+        pk_put_b(bcmd, bcp, 4090, av_exe, av_n)
+        pk_put_s(bcmd, bcp, 4090, "\" build --release --target ")
+        pk_put_b(bcmd, bcp, 4090, tgt_ovr_p, tgt_ovr_n)
+        pk_put_s(bcmd, bcp, 4090, " \"")
+        pk_put_b(bcmd, bcp, 4090, entry_p, entry_n)
+        pk_put_s(bcmd, bcp, 4090, "\" -o \"")
+        pk_put_b(bcmd, bcp, 4090, out_bin, out_bn)
+        pk_put_s(bcmd, bcp, 4090, "\"")
+        if pk_run_cmd_str(bcmd, i64_get(bcp, 0)) != 0 {
+            diag_err(s, "E009", "failed to cross-compile Linux binary during 'av package'")
+            return false
+        }
+
+        let ctrl = __mem_alloc(4096)
+        let cp = __mem_alloc(8)
+        i64_set(cp, 0, 0)
+        pk_put_s(ctrl, cp, 4090, "Package: ")
+        pk_put_b(ctrl, cp, 4090, name_p, name_n)
+        pk_put_s(ctrl, cp, 4090, "\nVersion: ")
+        pk_put_b(ctrl, cp, 4090, ver_p, ver_n)
+        pk_put_s(ctrl, cp, 4090, "\nSection: utils\nPriority: optional\nArchitecture: ")
+        if is_arm { pk_put_s(ctrl, cp, 4090, "arm64") } else { pk_put_s(ctrl, cp, 4090, "amd64") }
+        pk_put_s(ctrl, cp, 4090, "\nMaintainer: ")
+        pk_put_b(ctrl, cp, 4090, pub_p, pub_n)
+        pk_put_s(ctrl, cp, 4090, "\nDescription: ")
+        if desc_n > 0 { pk_put_b(ctrl, cp, 4090, desc_p, desc_n) }
+        else { pk_put_b(ctrl, cp, 4090, name_p, name_n); pk_put_s(ctrl, cp, 4090, " native AVON application") }
+        pk_put_s(ctrl, cp, 4090, "\n")
+        let ctrl_path = __mem_alloc(1024)
+        let ctrl_pn = pk_join2(ctrl_path, d_meta, d_mn, "control")
+        if __file_write(ctrl_path, ctrl_pn, ctrl, i64_get(cp, 0)) < 0 {
+            diag_err(s, "E009", "failed to write DEBIAN/control")
+            return false
+        }
+        put_str(0, "Staged Linux .deb package tree -> ")
+        put_bytes(0, deb_dir, deb_n)
+        put_nl(0)
+        if build_installer && is_lin {
+            let dcmd = __mem_alloc(4096)
+            let dcp = __mem_alloc(8)
+            i64_set(dcp, 0, 0)
+            pk_put_s(dcmd, dcp, 4090, "dpkg-deb --build \"")
+            pk_put_b(dcmd, dcp, 4090, deb_dir, deb_n)
+            pk_put_s(dcmd, dcp, 4090, "\"")
+            pk_run_cmd_str(dcmd, i64_get(dcp, 0))
+        }
+        return true
+    }
+
     let stage_dir = __mem_alloc(1024)
     let sp_p = __mem_alloc(8)
     i64_set(sp_p, 0, 0)
@@ -330,8 +486,6 @@ pub fn cmd_package(s: i64, argc: i64) -> bool {
     pk_ensure_dir(bin_dir, bin_dn)
 
     // Build --release binary using current av executable (arg 0)
-    let av_exe = __mem_alloc(1024)
-    let av_n = __arg_copy(0, av_exe, 1020)
     let out_bin = __mem_alloc(1024)
     mut out_bn: i64 = 0
     if is_lin {

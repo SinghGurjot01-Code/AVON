@@ -911,9 +911,27 @@ pub fn a64_emit_rt_panic(s: i64) {
     a64_emit_syscall_exit(s)
 }
 
+pub fn a64_copy_cstr_to_x9(s: i64) {
+    // Copies (x0=ptr, x1=len) to NUL-terminated buffer at x9 (clamps len to 4095), clobbers x4, x15
+    a64_movz(s, 15, 0, 0)
+    let lp = gget(s, 400)
+    a64_w(s, 3942711807) // cmp x15, x1
+    let jdone = gget(s, 400)
+    a64_w(s, 1409286154) // b.ge done
+    a64_w(s, 946825220)  // ldrb w4, [x0, x15]
+    a64_w(s, 942631204)  // strb w4, [x9, x15]
+    a64_add_imm(s, 15, 15, 1)
+    let bk = gget(s, 400)
+    a64_w(s, __bit_or(335544320, __bit_and(__bit_shr(lp - bk, 2), 67108863)))
+    let dn = gget(s, 400)
+    u32_set(gget(s, 392), jdone, __bit_or(1409286154, __bit_shl(__bit_and(__bit_shr(dn - jdone, 2), 524287), 5)))
+    a64_w(s, 942631231)  // strb wzr, [x9, x15]
+}
+
 pub fn a64_emit_intr_stubs(s: i64) {
     let need = gget(s, 672)
     let offs = gget(s, 680)
+    let is_lin_a64 = gget(s, 1536) == 2
     mut id: i64 = 1
     while id <= 53 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
@@ -945,15 +963,176 @@ pub fn a64_emit_intr_stubs(s: i64) {
             else if id == 11 { a64_w(s, 3389063168); a64_ret(s) }     // eor x0, x0, x1
             else if id == 12 { a64_w(s, 2596347904); a64_ret(s) }     // lsl x0, x0, x1
             else if id == 13 { a64_w(s, 2596348928); a64_ret(s) }     // lsr x0, x0, x1
-            else if id == 20 {
+            else if id == 17 && is_lin_a64 {
+                // __file_read(x0=path, x1=plen, x2=buf, x3=cap) -> x0 (bytes or -1)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4128)
+                a64_str_uoff(s, 2, 31, 0)  // buf
+                a64_str_uoff(s, 3, 31, 8)  // cap
+                a64_add_imm(s, 9, 31, 32)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)      // AT_FDCWD = -100
+                a64_add_imm(s, 1, 31, 32)
+                a64_movz(s, 2, 0, 0)       // O_RDONLY
+                a64_movz(s, 3, 0, 0)
+                a64_movz(s, 8, 56, 0)      // openat
+                a64_w(s, 3556769793)
+                a64_w(s, 4043309087)       // cmp x0, #0
+                let jerr = gget(s, 400)
+                a64_w(s, 1409286155)       // b.lt err
+                a64_str_uoff(s, 0, 31, 16) // fd
+                a64_ldr_uoff(s, 1, 31, 0)  // buf
+                a64_ldr_uoff(s, 2, 31, 8)  // cap
+                a64_movz(s, 8, 63, 0)      // read
+                a64_w(s, 3556769793)
+                a64_str_uoff(s, 0, 31, 24) // nread
+                a64_ldr_uoff(s, 0, 31, 16) // fd
+                a64_movz(s, 8, 57, 0)      // close
+                a64_w(s, 3556769793)
+                a64_ldr_uoff(s, 0, 31, 24)
+                a64_epilogue(s)
+                let er_t = gget(s, 400)
+                u32_set(gget(s, 392), jerr, __bit_or(1409286155, __bit_shl(__bit_and(__bit_shr(er_t - jerr, 2), 524287), 5)))
+                a64_movn(s, 0, 0, 0)
+                a64_epilogue(s)
+            } else if id == 18 && is_lin_a64 {
+                // __file_write(x0=path, x1=plen, x2=buf, x3=len) -> x0 (bytes or -1)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4128)
+                a64_str_uoff(s, 2, 31, 0)
+                a64_str_uoff(s, 3, 31, 8)
+                a64_add_imm(s, 9, 31, 32)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)
+                a64_add_imm(s, 1, 31, 32)
+                a64_movz(s, 2, 577, 0)     // O_WRONLY|O_CREAT|O_TRUNC
+                a64_movz(s, 3, 420, 0)     // 0644
+                a64_movz(s, 8, 56, 0)      // openat
+                a64_w(s, 3556769793)
+                a64_w(s, 4043309087)
+                let jerr = gget(s, 400)
+                a64_w(s, 1409286155)
+                a64_str_uoff(s, 0, 31, 16)
+                a64_ldr_uoff(s, 1, 31, 0)
+                a64_ldr_uoff(s, 2, 31, 8)
+                a64_movz(s, 8, 64, 0)      // write
+                a64_w(s, 3556769793)
+                a64_str_uoff(s, 0, 31, 24)
+                a64_ldr_uoff(s, 0, 31, 16)
+                a64_movz(s, 8, 57, 0)      // close
+                a64_w(s, 3556769793)
+                a64_ldr_uoff(s, 0, 31, 24)
+                a64_epilogue(s)
+                let er_t = gget(s, 400)
+                u32_set(gget(s, 392), jerr, __bit_or(1409286155, __bit_shl(__bit_and(__bit_shr(er_t - jerr, 2), 524287), 5)))
+                a64_movn(s, 0, 0, 0)
+                a64_epilogue(s)
+            } else if id == 19 && is_lin_a64 {
+                // __file_delete(x0=path, x1=plen) -> x0 (0 or -1)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4128)
+                a64_add_imm(s, 9, 31, 32)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)
+                a64_add_imm(s, 1, 31, 32)
+                a64_movz(s, 2, 0, 0)
+                a64_movz(s, 8, 35, 0)      // unlinkat
+                a64_w(s, 3556769793)
+                a64_epilogue(s)
+            } else if id == 20 {
                 // __print_buf(x0=is_err, x1=buf, x2=len)
                 a64_add_imm(s, 0, 0, 1) // 0->1 (stdout), 1->2 (stderr)
                 a64_emit_syscall_write(s)
                 a64_ret(s)
             } else if id == 22 { a64_emit_syscall_exit(s) }
-            else if id == 28 { a64_ret(s) } // __str_from_parts(x0=ptr, x1=len) -> (x0, x1)
-            else if id == 34 { a64_b(s, 38, 0) }
-            else { a64_movn(s, 0, 0, 0); a64_ret(s) }
+            else if id == 23 && is_lin_a64 {
+                // __dir_create(x0=path, x1=plen) -> x0
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4128)
+                a64_add_imm(s, 9, 31, 32)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)
+                a64_add_imm(s, 1, 31, 32)
+                a64_movz(s, 2, 493, 0)     // 0755
+                a64_movz(s, 8, 34, 0)      // mkdirat
+                a64_w(s, 3556769793)
+                a64_epilogue(s)
+            } else if id == 24 && is_lin_a64 {
+                // __dir_remove(x0=path, x1=plen) -> x0
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_sp(s, 4128)
+                a64_add_imm(s, 9, 31, 32)
+                a64_copy_cstr_to_x9(s)
+                a64_movn(s, 0, 99, 0)
+                a64_add_imm(s, 1, 31, 32)
+                a64_movz(s, 2, 512, 0)     // AT_REMOVEDIR
+                a64_movz(s, 8, 35, 0)      // unlinkat
+                a64_w(s, 3556769793)
+                a64_epilogue(s)
+            } else if id == 28 { a64_ret(s) } // __str_from_parts(x0=ptr, x1=len) -> (x0, x1)
+            else if id == 32 && is_lin_a64 {
+                // __time_now_ms() -> x0 (clock_gettime CLOCK_REALTIME)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_imm(s, 31, 31, 16)
+                a64_movz(s, 0, 0, 0)
+                a64_add_imm(s, 1, 31, 0)
+                a64_movz(s, 8, 113, 0)     // clock_gettime
+                a64_w(s, 3556769793)
+                a64_ldr_uoff(s, 0, 31, 0)  // tv_sec
+                a64_ldr_uoff(s, 1, 31, 8)  // tv_nsec
+                a64_mov_imm(s, 2, 1000)
+                a64_w(s, 2600631296)       // mul x0, x0, x2
+                a64_mov_imm(s, 2, 1000000)
+                a64_w(s, 2596407329)       // udiv x1, x1, x2
+                a64_add_reg(s, 0, 0, 1)
+                a64_epilogue(s)
+            } else if id == 33 && is_lin_a64 {
+                // __time_sleep_ms(x0=ms)
+                a64_w(s, 2847898621); a64_w(s, 2432697341)
+                a64_sub_imm(s, 31, 31, 16)
+                a64_mov_reg(s, 1, 0)
+                a64_mov_imm(s, 2, 1000)
+                a64_w(s, 2596407331)       // udiv x3, x1, x2 (sec)
+                a64_w(s, 2600633441)       // msub x1, x3, x2, x1 (rem ms)
+                a64_mov_imm(s, 5, 1000000)
+                a64_mov_reg(s, 4, 3)
+                a64_str_uoff(s, 4, 31, 0)  // tv_sec
+                a64_mov_reg(s, 3, 1)
+                a64_w(s, 2600828004)       // mul x4, x3, x5 (tv_nsec)
+                a64_str_uoff(s, 4, 31, 8)
+                a64_add_imm(s, 0, 31, 0)
+                a64_movz(s, 1, 0, 0)
+                a64_movz(s, 8, 101, 0)     // nanosleep
+                a64_w(s, 3556769793)
+                a64_epilogue(s)
+            } else if id == 34 { a64_b(s, 38, 0) }
+            else if id == 35 {
+                // __atomic_cas(x0=ptr, x1=expected, x2=desired) -> x0 (1 or 0)
+                a64_w(s, 3361733635)       // ldaxr x3, [x0]
+                a64_w(s, 3942711423)       // cmp x3, x1
+                a64_w(s, 1409286305)       // b.ne +20 (fail)
+                a64_w(s, 3355769858)       // stlxr w4, x2, [x0]
+                a64_w(s, 905969540)        // cbnz w4, -16 (loop)
+                a64_movz(s, 0, 1, 0)
+                a64_ret(s)
+                a64_w(s, 3573759839)       // clrex
+                a64_movz(s, 0, 0, 0)
+                a64_ret(s)
+            } else if id == 36 {
+                a64_w(s, 3370122240)       // ldar x0, [x0]
+                a64_ret(s)
+            } else if id == 37 {
+                a64_w(s, 3365927937)       // stlr x1, [x0]
+                a64_ret(s)
+            } else if id == 38 {
+                // __atomic_fetch_add(x0=ptr, x1=delta) -> x0 (old val)
+                a64_w(s, 3361733635)       // ldaxr x3, [x0]
+                a64_w(s, 2332098661)       // add x5, x3, x1
+                a64_w(s, 3355769861)       // stlxr w4, x5, [x0]
+                a64_w(s, 905969572)        // cbnz w4, -12 (loop)
+                a64_mov_reg(s, 0, 3)
+                a64_ret(s)
+            } else { a64_movn(s, 0, 0, 0); a64_ret(s) }
             i64_set(offs, __bit_shl(id, 3), b)
         }
         id = id + 1

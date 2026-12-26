@@ -2219,6 +2219,7 @@ pub fn ir_lower(s: i64) -> bool {
     mut i: i64 = 0
     while i < fcnt {
         let fp = fn_at(s, i)
+        if i64_get(fp, 48) == -2 { i = i + 1; continue }
         gset(s, 472, i)
         gset(s, 480, i64_get(fp, 32))
         gset(s, 520, i64_get(fp, 72))

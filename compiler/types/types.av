@@ -280,6 +280,10 @@ pub fn state_init() -> i64 {
     gset(s, 1888, __mem_alloc(131072))    // ptr_sym_flags (16384 * 8B: 1=read, 2=mut, 4=nowarn)
     mem_zero(gget(s, 1888), 131072)
     gset(s, 1896, 0)                      // opt_inlined (Pass 0 leaf inlining idempotency flag)
+    let ext_lib = __mem_alloc(32768)
+    mem_zero(ext_lib, 32768)
+    gset(s, 1904, ext_lib)                // ptr_extern_lib (2048 * 16B: [0]=raw_off, [8]=len)
+    gset(s, 1912, 0)                      // flag_has_extern (extern "C" "<lib>" imports present)
     return s
 }
 
@@ -620,6 +624,8 @@ pub fn diag_unknown_trait(s: i64, ln: i64, cl: i64, msg: str, tr_off: i64, tr_le
     put_bytes(1, src + tr_off, tr_len)
     put_str(1, "' is not defined or imported in this scope\n")
 }
+
+pub fn extern_lib_at(s: i64, fid: i64) -> i64 { return gget(s, 1904) + __bit_shl(fid, 4) }
 
 pub fn ty_is_signed(t: i64) -> bool { return t >= 2 && t <= 6 }
 

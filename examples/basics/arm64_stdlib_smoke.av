@@ -1,0 +1,24 @@
+// AVON v1.4.0 — ARM64 Stdlib Parity Smoke Test (Atomics, Filesystem, Time)
+import std.sync
+import std.fs
+import std.time
+
+fn main() {
+    let a = AtomicI64::new(10)
+    let old = a.fetch_add(5)
+    let sw = a.compare_exchange(15, 42)
+    print(old)
+    print(sw)
+    print(a.load())
+
+    let path = "/tmp/avon_arm64_smoke.txt"
+    let w = write_file(path, "arm64_ok")
+    print(w.is_ok())
+    let r = read_file(path)
+    print(r.unwrap())
+    let d = remove_file(path)
+    print(d.is_ok())
+
+    let t0 = now_ms()
+    print(t0 > 0)
+}
