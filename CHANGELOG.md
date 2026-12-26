@@ -3,6 +3,19 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.0.0] — 2026-12-26 (Stable Language Release — Frozen v1.0 Spec, Windows GUI Setup Wizard & Cross-Language Benchmarks)
+
+### Added
+- **Frozen `v1.0.0` Language Specification & Stability Guarantee:** Updated [docs/LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md), [docs/STANDARD_LIBRARY.md](docs/STANDARD_LIBRARY.md) (all 16 pure-AVON modules), [docs/INSTALL.md](docs/INSTALL.md), [editors/vscode/README.md](editors/vscode/README.md), and [README.md](README.md) to reflect the complete, verified `v1.0.0` language and toolchain.
+- **Official Windows GUI Setup Wizard ([installer/avon_setup.iss](installer/avon_setup.iss)):** Modern Inno Setup 6 installer (`avon-v1.0.0-windows-x86_64-setup.exe`, per-user by default with no admin required, directory picker, `LICENSE` screen, PATH / `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu / VS Code `av lsp` extension checkboxes, Add/Remove Programs uninstaller), wired into [tools/build/package_release.ps1](tools/build/package_release.ps1) and [.github/workflows/release.yml](.github/workflows/release.yml) and verified via silent install/run/uninstall smoke testing.
+- **Reproducible Cross-Language Benchmark Suite ([examples/benchmarks/suite/](examples/benchmarks/suite/), [tools/scripts/run_benchmarks.py](tools/scripts/run_benchmarks.py), [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):** 4 identical workloads (`fib(35)`, `sieve(100k)`, `arith(50M)`, `hello` cold-start & binary size) with exact output verification across AVON `1.0.0`, C (`gcc -O2`/`-O0`), Rust (`rustc -O`), Go, Java 21, Node.js 24, and Python 3.
+- **Release-Gate Tests (`v100/*`) & Verified `v1.0.0` Self-Hosting Fixpoint:**
+  - Added `v100/all_16_stdlib_modules` (all 16 `std.*` modules imported together with `--release`), `v100/all_5_targets_matrix` (all 5 native targets verified deterministic & zero-LLVM), and `v100/v1_toolchain_and_installer_gate` (`380/380` total tests: `267/267` Stage 3 + `113/113` Stage 1).
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,453,568 B`, SHA-256 `32C67F3132CAAD7D428001F737587019E3B7F5E8DE2AD64F7DCEE95B63573E63`.
+
+### Fixed
+- **Optimizer `--release` Multi-Pass String-Pool Idempotency ([compiler/optimizer/optimizer.av](compiler/optimizer/optimizer.av)):** Guarded Pass 1 string-pool deduplication & `s2p` remapping with `if gget(s, 304) == 0` so running `opt_run(s)` twice under `--release` never double-remaps string pool IDs (caught by `v100/all_16_stdlib_modules`).
+
 ## [0.9.5] — 2026-12-26 (Custom Zero-LLVM ARM64 Backend: Linux ARM64, macOS Apple Silicon Mach-O & Android ARM64 `.so`)
 
 ### Added

@@ -1,12 +1,12 @@
-﻿# AVON v0.9.5 Release Packager (Windows x86-64)
-# Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
+﻿# AVON v1.0.0 Release Packager (Windows x86-64)
+# Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.9.5"
+$Version = "1.0.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
-    throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
+    throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage3.ps1 first."
 }
 
 $VerOut = & $AvExe --version
@@ -48,30 +48,72 @@ Remove-Item -Recurse -Force $StageDir
 $ZipHash = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToUpper()
 $ZipSize = (Get-Item $ZipPath).Length
 
+# Build Official Windows GUI Setup Wizard (Inno Setup 6)
+$SetupName = "avon-v$Version-windows-x86_64-setup.exe"
+$SetupPath = Join-Path $RelDir $SetupName
+$IssPath = Join-Path $Root "installer\avon_setup.iss"
+$Iscc = $null
+$isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+if ($isccCmd) { $Iscc = $isccCmd.Source }
+if (-not $Iscc) {
+    foreach ($cand in @(
+        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        "C:\Program Files\Inno Setup 6\ISCC.exe",
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    )) {
+        if (Test-Path $cand) { $Iscc = $cand; break }
+    }
+}
+if (-not $Iscc) {
+    throw "Inno Setup 6 (ISCC.exe) not found! Cannot build $SetupName."
+}
+Write-Host "[AVON] Building GUI Setup Wizard via $Iscc ..."
+& $Iscc "/DMyAppVersion=$Version" $IssPath
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $SetupPath)) {
+    throw "ISCC.exe failed to build $SetupPath (exit=$LASTEXITCODE)"
+}
+$SetupHash = (Get-FileHash -Algorithm SHA256 $SetupPath).Hash.ToUpper()
+$SetupSize = (Get-Item $SetupPath).Length
+
 $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 @(
+    "$SetupHash  $SetupName"
     "$ZipHash  $ZipName"
     "$AvHash  bin/av.exe"
 ) | Set-Content -Encoding ASCII $SumsPath
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 @'
-# AVON v__VERSION__ — Windows x86-64 & Linux x86-64 Release
+# AVON v__VERSION__ — Stable Language Release
 
-**Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT/libc, verified self-hosting fixpoint on both Windows and Linux.
+**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — an independent, open-source, statically typed, AOT native compiled programming language with a **16-module pure-AVON self-hosted compiler**, **zero LLVM**, and **zero CRT/libc dependencies**.
+
+## Downloads
+- **Windows x86-64 GUI Setup Wizard (Recommended):** `__SETUP_NAME__` (directory picker, PATH, `.av` File Explorer icon, double-click editor, `"Run with AVON"` context menu, VS Code extension with `av lsp`, clean uninstaller)
+- **Windows x86-64 Portable ZIP:** `__ZIP_NAME__`
+- **Linux x86-64 Static Tarball:** `avon-v__VERSION__-linux-x86_64.tar.gz`
 
 ## Highlights
-- **Practical A-IR & x86-64 Optimizer:** Multi-pass constant propagation, bitwise/unary/arithmetic folding, safe algebraic identity simplification, constant branch folding, unreachable-code & dead pure-temp elimination (DCE), compact x86-64 immediate encoding, and safe adjacent-instruction `rax` register caching — shrinking the self-hosted compiler itself by **11.7%** (`1,437 KB -> 1,269 KB`) while preserving checked overflow traps.
-- **Project Dependencies (`av.toml` `[dependencies]` + `av.lock`):** Local path dependencies (`dep = { path = "../dep" }`) resolved cleanly by `import`, with deterministic auto-generated `av.lock`.
-- **Documentation Generator (`av doc`) & `av lsp` Code Completion:** Pure-AVON `av doc` extracts `pub` APIs and `///` doc comments into Markdown; `av lsp` now serves `textDocument/completion` (struct fields/methods, `std.*` modules, locals & keywords) wired straight into VS Code.
-- **Zero-Foreign-Tool Self-Hosting Tooling:** Pure-AVON `tools/build/selfhost.av` verifies the 2-stage SHA-256 self-hosting fixpoint natively in ~1.5s on both Windows and Linux with zero Python or PowerShell, plus recursive `av test [--release] <dir>` directory discovery.
+- **Frozen `v1.0.0` Language Specification & Stability Guarantee:** Static types (`i8..i64`, `u8..u64`, `isize`/`usize`, `f32`/`f64`, `bool`, `char`, `str`, `void`), `let`/`mut`, checked integer overflow traps in Debug & Release, structs/enums/tuples/exhaustive `match`, `Option<T>`/`Result<T, E>`/`?`, lexical borrowing & lifetimes, `Box<T>`/`Vec<T>`/`Arena`/`Rc<T>`, user-defined `Drop` RAII, traits & generic bounds, `const` & `type` aliases, `f"..."` interpolation, `unsafe` & raw pointers, function pointers & non-capturing lambdas.
+- **5 Native Targets (Zero LLVM, Zero External Assembler/Linker):**
+  - `--target windows-x64` (PE32+, `kernel32.dll` only)
+  - `--target linux-x64` (static zero-libc ELF64)
+  - `--target linux-arm64` (static zero-libc AArch64 ELF64 — live-verified on `ubuntu-24.04-arm`)
+  - `--target macos-arm64` (Apple Silicon Mach-O with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` — live-verified on `macos-15` with zero external `codesign`!)
+  - `--target android-arm64` (PIC AArch64 `.so` shared library — live-verified via `dlopen`/`dlsym`)
+- **16 Pure-AVON Standard Library Modules:** `std.io`, `std.math`, `std.string`, `std.array`, `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`), `std.fs`, `std.path`, `std.env`, `std.time`, `std.memory` (`Arena`, `Rc<T>`), `std.process`, `std.net`, `std.http`, `std.thread`, `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`), and OS-backed `std.crypto`.
+- **Complete Self-Hosted Developer Toolchain:** `av build`, `av run`, `av check`, `av test`, `av fmt`, `av doc`, `av new`, `av lsp` (live VS Code diagnostics, hover, go-to-definition & completion), `av.toml` path dependencies & `av.lock`.
+- **Reproducible Self-Hosting Fixpoints:** Verified `SHA256(gen2) == SHA256(gen3)` on both Windows x86-64 and Linux x86-64 (`380/380` automated tests passing across Stage 3 + Stage 1).
 
 ## Verified Windows Checksums (SHA-256)
+- `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`
 - `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`
 - `bin/av.exe` (__AV_SIZE__ bytes): `__AV_HASH__`
-(See `SHA256SUMS.txt` attached to this release for both Windows and Linux x86-64 checksums.)
-'@.Replace("__VERSION__", $Version).Replace("__ZIP_NAME__", $ZipName).Replace("__ZIP_SIZE__", "$ZipSize").Replace("__ZIP_HASH__", $ZipHash).Replace("__AV_SIZE__", "$AvSize").Replace("__AV_HASH__", $AvHash) | Set-Content -Encoding UTF8 $NotesPath
+(See `SHA256SUMS.txt` attached to this release for all Windows and Linux x86-64 checksums.)
+'@.Replace("__VERSION__", $Version).Replace("__SETUP_NAME__", $SetupName).Replace("__SETUP_SIZE__", "$SetupSize").Replace("__SETUP_HASH__", $SetupHash).Replace("__ZIP_NAME__", $ZipName).Replace("__ZIP_SIZE__", "$ZipSize").Replace("__ZIP_HASH__", $ZipHash).Replace("__AV_SIZE__", "$AvSize").Replace("__AV_HASH__", $AvHash) | Set-Content -Encoding UTF8 $NotesPath
 
+Write-Host "[AVON] Created: $SetupPath ($SetupSize bytes)"
 Write-Host "[AVON] Created: $ZipPath ($ZipSize bytes)"
-Write-Host "[AVON] ZIP SHA256: $ZipHash"
-Write-Host "[AVON] EXE SHA256: $AvHash"
+Write-Host "[AVON] SETUP SHA256: $SetupHash"
+Write-Host "[AVON] ZIP   SHA256: $ZipHash"
+Write-Host "[AVON] EXE   SHA256: $AvHash"

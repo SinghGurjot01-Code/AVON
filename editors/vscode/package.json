@@ -2,7 +2,7 @@
   "name": "avon-lang",
   "displayName": "AVON Language Support",
   "description": "Syntax highlighting, live diagnostics, hover, go-to-definition (av lsp), and snippets for the AVON programming language (.av).",
-  "version": "0.9.5",
+  "version": "1.0.0",
   "publisher": "laroft",
   "icon": "icons/avon-icon.png",
   "license": "MIT",

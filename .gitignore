@@ -14,6 +14,8 @@ build/binaries/*
 
 # Build release archives (reproducible via tools/build/package_release.ps1)
 dist/releases/*.zip
+dist/releases/*.exe
+dist/releases/RELEASE_NOTES_*.md
 
 # Local temporary test outputs
 tests/integration/.out/

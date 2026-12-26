@@ -6,141 +6,190 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/avon-logo-light.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/avon-logo.svg">
-    <img src="assets/avon-logo-auto.svg" alt="AVON logo" width="64">
+    <img src="assets/avon-logo-auto.svg" alt="AVON logo" width="68">
   </picture>
 </p>
 
 <h1 align="center">AVON</h1>
 
 <p align="center">
-  <strong>Simple to write. Fast to run. Powerful when needed.</strong>
+  <strong>Simple to write. Fast to run. Powerful when needed.</strong><br>
+  <em>An independent, open-source, statically typed, self-hosted native compiled programming language by LaRoft — zero LLVM, zero CRT/libc, zero external assembler or linker.</em>
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.9.5-0D0E12">
-  <img alt="Stage" src="https://img.shields.io/badge/stage-3%20modular%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-264%2F264%20passing-2EA043">
-  <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
-  <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
-  <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so-0D0E12">
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.0.0"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-0D0E12?style=flat-square"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-380%2F380%20passing-2EA043?style=flat-square">
+  <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
+  <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so-0D0E12?style=flat-square">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
 </p>
 
-AVON is an independent, open-source, statically typed, ahead-of-time (AOT) native compiled programming language designed for clean syntax, minimal boilerplate, native performance, and eventual complete self-hosting with **zero LLVM** and **zero permanent dependency on any other programming language**.
+---
 
-- **Source extension:** `.av`
-- **Compiler command:** `av`
-- **Current milestone:** **`v0.9.5` — Custom Zero-LLVM ARM64 (`aarch64`) Backend: Linux ARM64 ELF64, Apple Silicon macOS Mach-O (Built-in SHA-256 CodeSig) & Android ARM64 `.so` Shared Libraries** (`264/264` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`, live 4-platform hardware CI)
+## Why AVON?
 
-## Quick Start (`v0.9.5` Modular Self-Hosted `av`)
+Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **16 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on both Windows and Linux.
+
+- **Clean, readable syntax:** No semicolons required, `let`/`mut` bindings, type inference, `f"..."` interpolation, `struct`/`enum`/exhaustive `match`, traits, generics, `Option<T>`/`Result<T, E>`/`?`, lexical borrowing, and deterministic RAII `Drop`.
+- **Zero LLVM & zero CRT/libc:** Custom x86-64 and ARM64 (`aarch64`) machine-code generators + native PE32+, ELF64, ELF64 `.so`, and Apple Silicon Mach-O writers (with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
+- **Tiny, instant native binaries:** `2,560 bytes` for Hello World on Windows (`kernel32.dll` only), `8,752 bytes` static zero-libc ELF64 on Linux, compiling in ~16 ms.
+- **Safety by default:** Static typing, bounds checking, move tracking, lexical borrow checking, and **checked integer overflow traps in both Debug and `--release` builds** — with explicit `unsafe { ... }` and raw pointers when systems control is needed.
+
+---
+
+## Quick Taste
 
 ```avon
+import std.math
+
+trait Describe {
+    fn describe(&self) -> str
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Describe for Point {
+    fn describe(&self) -> str {
+        return f"Point({self.x}, {self.y})"
+    }
+}
+
+fn divide(a: i64, b: i64) -> Result<i64, str> {
+    if b == 0 { return Error("division by zero") }
+    return Ok(a / b)
+}
+
 fn main() {
-    print("Hello, World!")
+    let p = Point { x: 3, y: 4 }
+    let g = gcd(48, 18)
+    let q = divide(42, 6).unwrap()
+    print(f"{p.describe()} | gcd={g} | q={q}")
 }
 ```
 
-Compile, run, format, and scaffold projects using AVON's **self-hosted native compiler** (`av` on `PATH`, or `.\build\compiler\av.exe` when building from source — written in pure AVON, zero LLVM, zero CRT):
+---
 
+## Installation
+
+### Windows (Recommended — Official GUI Setup Wizard)
+Download **`avon-v1.0.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.0.0):
+- Installs `av.exe`, 16-module `std/`, docs, and examples (per-user by default, no admin required)
+- Adds `av` to `PATH`, registers `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu
+- Auto-installs the official **VS Code extension** (`av lsp` live diagnostics, hover, go-to-definition & code completion)
+
+### Portable ZIP / Linux / WinGet / npm
 ```powershell
-av new my_app
-av fmt --check .
-av run examples/hello_world/hello.av
+# Windows Package Manager
+winget install LaRoft.AVON
 
-# or build a standalone native Windows .exe (2,560 bytes, kernel32.dll only):
-av build examples/hello_world/hello.av -o hello.exe
-.\hello.exe
-
-# or cross-compile a standalone static Linux x86-64 ELF64 executable (zero libc, zero ld):
-av build --target linux-x64 examples/hello_world/hello.av -o hello
+# npm (Windows x64 & Linux x64 — SHA-256 verified)
+npm install -g avon-lang
 ```
 
-Output:
+```bash
+# Linux x86-64 static zero-libc tarball
+curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.0.0/avon-v1.0.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/avon && tar -xzf avon-v1.0.0-linux-x86_64.tar.gz -C ~/.local/avon
+export PATH="$HOME/.local/avon/bin:$PATH"
+```
+
+```powershell
+# Verify & run your first program
+av --version
+av new my_app
+cd my_app
+av run
+```
+
+See [docs/INSTALL.md](docs/INSTALL.md) for checksum verification and building from source.
+
+---
+
+## 5 Native Targets (Live-Verified Across 4 Real Hardware OS Runners)
+
+Every `av` compiler binary cross-compiles natively to all 5 targets with zero external assemblers, linkers, or SDKs:
+
+| Target Flag | Format & ABI | Runtime Dependencies | CI Hardware Verification |
+| --- | --- | --- | --- |
+| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`380/380` tests + fixpoint) |
+| `--target linux-x64` | Static ELF64 (SysV ABI) | **Zero** (direct Linux `syscall`) | Live on `ubuntu-latest` (14 examples + Linux-on-Linux fixpoint) |
+| `--target linux-arm64` | Static AArch64 ELF64 (AAPCS64) | **Zero** (direct `svc #0`) | Live on `ubuntu-24.04-arm` (8/8 parity binaries) |
+| `--target macos-arm64` | Apple Silicon Mach-O + built-in SHA-256 `LC_CODE_SIGNATURE` | `/usr/lib/libSystem.B.dylib` (`dyld`, zero external `codesign`) | Live on `macos-15` Apple Silicon (8/8 parity binaries) |
+| `--target android-arm64` | PIC AArch64 ELF64 `.so` (`ET_DYN`, `.dynsym`/SysV `.hash`) | **Zero** (`dlopen`/`dlsym`/JNI ready) | Live on `ubuntu-24.04-arm` (`ctypes.CDLL` export calls) |
+
+---
+
+## Honest Benchmarks
+
+Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact output verification across languages — see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for methodology, compiler versions, and honest engineering analysis.
+
+### Windows 11 x86-64 (Local Measurement)
+
+| Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **AVON 1.0.0 (`--release`)** | **172.8** | **22.1** | **448.1** | **14.3** | **2,560 B** | **16.2** |
+| Java 21 (HotSpot JIT) | 121.6 | 93.0 | 99.2 | 67.6 | N/A (VM/JIT) | 501.9 |
+| Node.js v24 (V8 JIT) | 151.1 | 59.1 | 279.3 | 55.5 | N/A (VM/JIT) | N/A |
+| Python 3.14 (CPython) | 1,353.2 | 74.2 | 9,803.5 | 40.9 | N/A (VM/JIT) | N/A |
+
+### Linux x86-64 (`ubuntu-latest` CI — AVON vs C, Rust, Go, Node.js, Python)
+
+*Updated directly from the live `ubuntu-latest` CI benchmark job — see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).*
+
+> **Transparency note:** AVON `v1.0.0` shines on binary size (`2.5 KB`), cold-start latency, compile speed, and beating Python/Node/Java on allocation-light native loops (`sieve(100k)`). On tight arithmetic loops (`arith(50M)`), AVON is honestly slower than `gcc -O2`, `rustc -O`, and optimizing JITs because AVON keeps **checked integer overflow traps enabled in `--release`** and currently uses stack-slot locals rather than full SSA graph-coloring register allocation.
+
+---
+
+## Language, Standard Library & Toolchain (`v1.0.0`)
+
+### Core Language Features
+- **Types:** `i8..i64`, `u8..u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, tuples, `struct`, payload `enum`, `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>`, `&T`/`&mut T`, `*const T`/`*mut T`, `fn(A) -> B`.
+- **Abstractions:** `impl` methods & associated functions, monomorphized generics (`struct`/`enum`/`fn`/`impl<T>`), `trait` with default methods & multi-trait bounds `<T: A + B>`, `const`, `type` aliases, `f"..."` string interpolation, non-capturing lambdas `|x: T| ...`.
+- **Safety & Memory:** Lexical borrow checker & lifetime validation (`E090`–`E095`), move tracking (`E080`), deterministic RAII `Drop` with move-safe runtime drop flags, explicit `unsafe { ... }` & `unsafe fn` (`E110`), checked overflow & bounds traps (`101`).
+
+### 16 Pure-AVON Standard Library Modules (`std/`)
+`std.io` · `std.math` · `std.string` · `std.array` · `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`) · `std.fs` · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc<T>`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`) · `std.crypto` (OS-backed CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG).
+
+### Developer Toolchain (`av`)
+| Command | Description |
+| --- | --- |
+| `av build [<file.av>] [--target ...] [--release] [-o <out>]` | Compile to native executable or `.so` |
+| `av run [<file.av>]` | Compile & execute immediately |
+| `av check [<file.av>]` | Type-check & borrow-check without emitting binary |
+| `av test [--release] [<file.av \| dir>]` | Recursive native test runner |
+| `av fmt [--check] [<file.av \| dir>]` | Canonical source formatter |
+| `av doc [<file.av \| dir>] [-o <out.md>]` | Extract `pub` APIs & `///` doc comments into Markdown |
+| `av new <name>` | Scaffold project with `av.toml` + `src/main.av` |
+| `av lsp` | Pure-AVON JSON-RPC 2.0 Language Server (diagnostics, hover, definition, completion) |
+| `av clean` | Remove temporary build artifacts |
+
+---
+
+## Compiler Architecture (16 Pure-AVON Modules, Zero LLVM)
 
 ```text
-Hello, World!
+.av source ─► Lexer ─► Parser ─► AST ─► Semantic + Type + Borrow Checker ─► A-IR
+                                                                              │
+Native Binary ◄─ PE32+ / ELF64 / Mach-O + SHA-256 CodeSig ◄─ x86-64 / ARM64 ◄─┴─ 4-Pass Optimizer
 ```
 
-See [docs/INSTALL.md](docs/INSTALL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), [docs/BORROWING.md](docs/BORROWING.md), [editors/vscode/README.md](editors/vscode/README.md), [examples/basics/generics_impl_env_time.av](examples/basics/generics_impl_env_time.av), and [examples/basics/borrowing_and_memory.av](examples/basics/borrowing_and_memory.av).
+- **Verified Self-Hosting Fixpoint:** `av1` (x86-64 asm seed) → `av2` (Stage 2 AVON) → `av3_gen1` → `av3_gen2 == av3_gen3` (**identical SHA-256** on both Windows `1,453,568 B` and Linux), plus pure-AVON verifier `tools/build/selfhost.av`.
 
-## Architectural Commitments
-
-1. **No permanent dependency on another language** — Bootstrap progresses from Stage 0 (minimal x86-64 assembler) -> Stage 1 (`av.exe` written in Intel x86-64 assembly) -> Stage 2 (expanded compiler) -> Stage 3 (compiler rewritten in AVON) -> Stage 4/5 (reproducible self-hosting).
-2. **No LLVM** — AVON owns its entire pipeline: Lexer, Parser, AST, Semantic Analysis, Type Checker, A-IR (AVON Intermediate Representation), Optimizer, x86-64 Machine-Code Generator, and PE32+ Native Executable Generator.
-3. **True native executables** — Generated `.exe` binaries import only `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`). There is no interpreter, VM, CRT dependency, or hidden transpilation.
-4. **Honest incrementalism** — Only implemented and tested features are reported as working.
-
-## Implemented vs. Planned (`v0.4.0`)
-
-| Feature | Status |
-| --- | --- |
-| `.av` source recognition, `VirtualAlloc` arenas, multi-line diagnostics (`E001`–`E095`) | Implemented (`v0.0.1`–`v0.2.0`) |
-| Variables (`let`/`mut`), primitives (`i8..i64`, `isize`, `u8..u64`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`), widening | Implemented (`v0.0.2`, `v0.0.6`) |
-| Expressions, precedence, bitwise (`& \| ^ << >> ~`), casts (`as`), short-circuit `&&`/`||`, checked traps (`101`) | Implemented (`v0.0.3`, `v0.0.6`) |
-| Control flow (`if`/`else if`/`else`, `while`, `loop`, `for ..` / `..=` / `for x in arr\|vec`, `break`, `continue`, shadowing) | Implemented (`v0.0.4`, `v0.0.6`, `v0.2.0`) |
-| Functions (Win64 `rcx..r9` + `xmm0..3` + stack + hidden `sret` aggregate return ABI, recursion, definite return) | Implemented (`v0.0.5`–`v0.0.7`) |
-| String ops (`==`, `!=`, `.len`, `.byte_at`, `.slice`, `.starts_with`, `.ends_with`, `.contains`, explicit `str_concat`) | Implemented (`v0.0.6`) |
-| Fixed arrays `[T; N]`, repeat `[v; N]`, slices `[T]`, `[T; N] -> [T]` coercion, mutation (`E064`), OOB traps (`101`) | Implemented (`v0.0.6`) |
-| `struct`, `enum` (unit & payload, `::`), tuples (`nested.0.1`), exhaustive `match` stmt/expr, forward refs, cycle check (`E077`) | Implemented (`v0.0.7`) |
-| `Option<T>`, `Result<T, E>`, `?` propagation, `Box<T>` (RAII auto-drop, OOM trap, `try_new`, `into_inner`, `as_ref`/`as_mut`), `panic`/`assert` | Implemented (`v0.0.8`, `v0.2.0`) |
-| Borrowing & lifetimes (`&T`, `&mut T`, `*r`, `*r = v`, auto-deref, borrow checker & lifetime validation `E090`–`E095`) | Implemented (`v0.2.0`) |
-| Owned generic `Vec<T>` (`Vector<T>`), multi-file `import`/`pub`, `std.io`/`math`/`string`/`array`/`fs`/`path`/`collections`/`env`/`time`, portable `std` | Implemented (`v0.0.9`–`v0.3.0`) |
-| `impl` methods & associated functions (`self`, `&self`, `&mut self`, `Self`, auto-deref, borrow/move checking) | Implemented (`v0.3.0`) |
-| User-defined generics (`struct Name<T>`, `enum Name<T>`, `fn f<T>`, `impl<T> Name<T>`, monomorphization, turbofish, inference) | Implemented (`v0.3.0`) |
-| VS Code `.av` extension (`editors/vscode/`: TextMate grammar, language config, snippets) | Implemented (`v0.3.0`) |
-| Modular Stage 3 self-hosted compiler (`compiler/*.av`, 11 modules), x86-64 codegen + `_chkstk`, PE32+ & static ELF64 writers | Implemented (`v0.4.0`, fixpoint verified) |
-| CLI: `av build [--target windows-x64\|linux-x64] [--release]`, `av run`, `av check`, `av test`, `av fmt [--check]`, `av new`, `av clean`, `--version`, `--help` | Implemented (`v0.0.1`–`v0.4.0`) |
-| Traits, `Arena`/`Rc<T>`/`unsafe`, networking/concurrency, ARM64/macOS/Android targets | Planned (`v0.5.0`–`v1.0.0`) |
-
-## Build & Test
-
-All commands run from the repository root using the scripts under `tools/`:
-
-```powershell
-# 1. Assemble Stage 1 x86-64 seed compiler into build/bootstrap/av.exe
-powershell -ExecutionPolicy Bypass -File .\tools\build\build_bootstrap.ps1
-
-# 2. Build & verify Stage 3 modular self-hosted fixpoint into build/compiler/av.exe
-powershell -ExecutionPolicy Bypass -File .\tools\build\build_stage3.ps1
-
-# 3. Run the full v0.4.0 automated test suite (232/232)
-$env:AV_COMPILER = ".\build\compiler\av.exe"
-python .\tools\test\run_tests.py
-```
-
-See [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) for the exact temporary role of `bootstrap/stage0/asm64.py` (used solely because no standalone assembler such as `nasm`/`fasm`/`ml64` is installed on the bootstrap host) and why `zig 0.16.0` is intentionally unused (it embeds LLVM).
-
-## Repository Layout
-
-| Directory | Purpose |
-| --- | --- |
-| `assets/` | Official AVON logo SVGs, badge icons, and hero banner ([assets/README.md](assets/README.md)) |
-| `docs/` | Formal language specification, syntax, architecture, compiler, memory, bootstrap, cross-platform, versioning |
-| `bootstrap/` | Stage 0 temporary x86-64 assembler (`stage0/`), Stage 1 compiler in x86-64 assembly (`assembly/`), Stage 1 handoff notes (`stage1/`) |
-| `compiler/` | Modular Stage 3 self-hosted compiler in pure AVON (`types`, `lexer`, `ast`, `parser`, `semantic`, `ir`, `optimizer`, `codegen`, `linker`, `main.av`) |
-| `runtime/` | Core runtime, memory, startup, and platform abstraction designs |
-| `std/` | Planned standard library modules (`io`, `math`, `strings`, `collections`, `filesystem`, `networking`, `concurrency`) |
-| `targets/` | Architecture and OS ABI specifications (`x86_64`, `arm64`, `windows`, `linux`, `macos`, `android`) |
-| `tests/` | Automated unit, compiler, runtime, integration, and regression tests |
-| `editors/` | Official VS Code extension for `.av` files ([editors/vscode/README.md](editors/vscode/README.md)) |
-| `examples/` | Verified `.av` example programs (`hello_world/`, `basics/`) |
-| `tools/` | Build, test, and utility scripts |
-| `build/` | Generated executables, listings, and intermediate build artifacts |
-| `projects/` | Space for user/ecosystem AVON projects |
+---
 
 ## Documentation
 
-- [Installation & Distribution](docs/INSTALL.md)
-- [Getting Started Tutorial](docs/TUTORIAL.md)
-- [Borrowing & Lifetimes](docs/BORROWING.md)
-- [Language Specification](docs/LANGUAGE_SPEC.md)
-- [Syntax Reference](docs/SYNTAX.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Compiler Design](docs/COMPILER_DESIGN.md)
-- [Memory Model](docs/MEMORY_MODEL.md)
-- [Bootstrap Strategy](docs/BOOTSTRAP.md)
-- [Cross-Platform Strategy](docs/CROSS_PLATFORM.md)
-- [Versioning Policy](docs/VERSIONING.md)
-- [Roadmap](ROADMAP.md) | [Changelog](CHANGELOG.md) | [Contributing](CONTRIBUTING.md) | [Project Status](PROJECT_STATUS.md)
+- [Installation Guide](docs/INSTALL.md) · [Getting Started Tutorial](docs/TUTORIAL.md) · [Honest Benchmarks](docs/BENCHMARKS.md)
+- [Frozen v1.0.0 Language Specification](docs/LANGUAGE_SPEC.md) · [Standard Library (16 Modules)](docs/STANDARD_LIBRARY.md) · [Borrowing & Lifetimes](docs/BORROWING.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Compiler Design](docs/COMPILER_DESIGN.md) · [Memory Model](docs/MEMORY_MODEL.md) · [Bootstrap Strategy](docs/BOOTSTRAP.md)
+- [Cross-Platform Strategy](docs/CROSS_PLATFORM.md) · [Versioning Policy](docs/VERSIONING.md) · [VS Code Extension](editors/vscode/README.md)
+- [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Project Status](PROJECT_STATUS.md)
 
 ## License
 

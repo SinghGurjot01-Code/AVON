@@ -1,19 +1,25 @@
-# AVON Language Support for VS Code
+# AVON Language Support for VS Code (`v1.0.0`)
 
-Official syntax highlighting, bracket/comment configuration, and snippets for the **AVON** programming language (`.av`).
+Official language support, syntax highlighting, snippets, and Language Server Protocol (`av lsp`) integration for the **AVON** programming language (`.av`).
 
 ## Features
 
-- Full TextMate grammar for AVON `v0.3.0`: keywords (`fn`, `let`, `mut`, `struct`, `enum`, `impl`, `match`, `import`, `pub`), `self`/`Self`, primitive and generic types (`i8`..`u64`, `f32`/`f64`, `str`, `Option`, `Result`, `Box`, `Vec`, `Stack`), numeric literals (decimal, `0x`, `0b`, floats), escapes, operators (`::`, `..=`, `->`, `=>`, `?`), and comments (`//`, `/* */`).
-- Auto-closing brackets, quotes, indentation rules, and comment toggling.
-- Snippets: `main`, `fn`, `struct`, `enum`, `impl`, `implg`, `match`, `for`.
+- **Live Language Server (`av lsp`):** Powered directly by AVON's pure-AVON compiler (`compiler/lsp/lsp.av`, zero external npm dependencies):
+  - Real-time diagnostics (red squiggles on open, edit, and save)
+  - Hover type signatures for functions, structs, enums, traits, and variables
+  - Go-to-definition (`F12`)
+  - Context-aware code completion (struct fields & methods after `.`, `std.*` modules after `import std.`, built-in methods on `str`/`Vec`/`Option`/`Result`, locals, functions, types & keywords)
+- **Full `v1.0.0` TextMate Grammar:** Keywords (`fn`, `let`, `mut`, `struct`, `enum`, `trait`, `impl`, `match`, `const`, `type`, `unsafe`, `import`, `pub`), `f"..."` interpolated strings, primitive & generic types, numeric literals (`0x`, `0b`, floats), escapes, operators (`::`, `..=`, `->`, `=>`, `?`), and comments.
+- **Snippets & Auto-Closing:** `main`, `fn`, `struct`, `enum`, `impl`, `implg`, `match`, `for`.
 
-## Local Installation (Sideload)
+## Configuration
 
-Copy this folder into your VS Code extensions directory and reload VS Code:
+- `avon.serverPath`: Optional custom path to `av.exe` / `av` (defaults to `av` on `PATH`).
+
+## Installation
+
+Automatically installed by the **AVON Windows GUI Setup Wizard** (`avon-v1.0.0-windows-x86_64-setup.exe`), `install.ps1`, or `npm install -g avon-lang`. To sideload manually:
 
 ```powershell
-Copy-Item -Recurse .\editors\vscode "$env:USERPROFILE\.vscode\extensions\laroft.avon-lang-0.3.0"
+Copy-Item -Recurse .\editors\vscode "$env:USERPROFILE\.vscode\extensions\laroft.avon-lang-1.0.0"
 ```
-
-Or package as a `.vsix` using `vsce package` inside `editors/vscode/`.

@@ -32,7 +32,7 @@ jobs:
       - name: Build Stage 3 modular self-hosted compiler & verify SHA-256 fixpoint
         run: .\tools\build\build_stage3.ps1
 
-      - name: Run Stage 3 test suite (264 tests)
+      - name: Run Stage 3 test suite (267 tests)
         run: |
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py
@@ -329,6 +329,10 @@ jobs:
           assert p.wait(timeout=5) == 0
           print("[PASS] Linux native av lsp (initialize, diagnostics, hover, shutdown/exit)")
           PY
+
+      - name: Run honest cross-language benchmarks on Ubuntu x86-64 (AVON vs C, Rust, Go, Node, Python)
+        run: |
+          python3 tools/scripts/run_benchmarks.py --av /tmp/av_linux_gen2 --runs 5 --hello-runs 15
 
   linux-arm64-exec:
     name: Linux ARM64 & Android .so (Live aarch64 Hardware Execution)

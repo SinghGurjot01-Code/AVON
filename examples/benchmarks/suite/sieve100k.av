@@ -1,0 +1,35 @@
+// Benchmark 2: Sieve of Eratosthenes — primes <= 100000 (= 9592)
+fn sieve(n: i64) -> i64 {
+    mut is_prime: Vec<i64> = Vec::with_capacity(n + 1)
+    mut i: i64 = 0
+    while i <= n {
+        is_prime.push(1)
+        i = i + 1
+    }
+    is_prime[0] = 0
+    is_prime[1] = 0
+    mut p: i64 = 2
+    while p * p <= n {
+        if is_prime[p] == 1 {
+            mut m: i64 = p * p
+            while m <= n {
+                is_prime[m] = 0
+                m = m + p
+            }
+        }
+        p = p + 1
+    }
+    mut count: i64 = 0
+    mut k: i64 = 2
+    while k <= n {
+        if is_prime[k] == 1 {
+            count = count + 1
+        }
+        k = k + 1
+    }
+    return count
+}
+
+fn main() {
+    print(sieve(100000))
+}

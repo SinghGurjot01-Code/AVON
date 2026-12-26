@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V095 = "avon 0.9.5" in _ver_out
+    IS_V100 = "avon 1.0." in _ver_out
+    IS_V095 = IS_V100 or ("avon 0.9.5" in _ver_out)
     IS_V090 = IS_V095 or ("avon 0.9." in _ver_out)
     IS_V080 = IS_V090 or ("avon 0.8." in _ver_out)
     IS_V070 = IS_V080 or ("avon 0.7." in _ver_out)
@@ -191,7 +192,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V090:
+        if IS_V100:
+            exp_ver = "avon 1.0."
+        elif IS_V090:
             exp_ver = "avon 0.9."
         elif IS_V080:
             exp_ver = "avon 0.8."
@@ -4009,6 +4012,105 @@ fn main() {
                                             test("v095/linux_arm64_elf64_headers", t_v095_linux_arm64_elf64_headers)
                                             test("v095/macos_arm64_macho_and_codesig", t_v095_macos_arm64_macho_and_codesig)
                                             test("v095/android_arm64_so_dynsym_exports", t_v095_android_arm64_so_dynsym_exports)
+
+                                            if IS_V100:
+                                                def t_v100_all_16_stdlib_modules():
+                                                    src = os.path.join(OUT_DIR, "v100_all_std.av")
+                                                    with open(src, "w", encoding="utf-8") as f:
+                                                        f.write("""import std.io
+import std.math
+import std.string
+import std.array
+import std.collections
+import std.fs
+import std.path
+import std.env
+import std.time
+import std.memory
+import std.process
+import std.net
+import std.http
+import std.thread
+import std.sync
+import std.crypto
+
+fn main() {
+    let m = gcd(48, 18)
+    let s = concat("AV", "ON")
+    let arr: [i32; 3] = [10, 20, 30]
+    let total = sum_i32(arr)
+    mut map = Map::<str, i64>::new()
+    map.insert("k", 42)
+    let p = join("a", "b.av")
+    let d_ok = exists("examples/hello_world/hello.av")
+    let t0 = now_ms()
+    mut ar = Arena::new(64)
+    let ap = ar.alloc_i64(7)
+    mut av_val: i64 = 0
+    unsafe { av_val = *ap }
+    let ip = Ipv4Addr::parse("127.0.0.1").unwrap()
+    let at = AtomicI64::new(99)
+    let h = sha256_hex("abc").unwrap()
+    let h_ok = h == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let mv = map.get("k").unwrap()
+    let a_len = args().len()
+    let t_ok = t0 > 0
+    let a_ok = a_len >= 1
+    print(f"{m}|{s}|{total}|{mv}|{p}|{d_ok}|{t_ok}|{av_val}|{ip.a}|{at.load()}|{h_ok}|{a_ok}")
+}
+""")
+                                                    _, e, _ = compile_and_run(src, "v100_all_std_ok", ["--release"])
+                                                    assert e.returncode == 0, e.stderr
+                                                    assert e.stdout == "6|AVON|60|42|a\\b.av|true|true|7|127|99|true|true\n" or e.stdout == "6|AVON|60|42|a/b.av|true|true|7|127|99|true|true\n", repr(e.stdout)
+                                                    return "all 16 std.* modules imported together with 0 symbol collisions & runtime ok"
+
+                                                def t_v100_all_5_targets_matrix():
+                                                    hello_av = os.path.join(ROOT, "examples", "hello_world", "hello.av")
+                                                    lib_av = os.path.join(ROOT, "examples", "basics", "android_lib.av")
+                                                    checks = [
+                                                        ("windows-x64", hello_av, "v100_win.exe", b"MZ"),
+                                                        ("linux-x64", hello_av, "v100_lin64", b"\x7fELF"),
+                                                        ("linux-arm64", hello_av, "v100_arm64", b"\x7fELF"),
+                                                        ("macos-arm64", hello_av, "v100_mac64", b"\xcf\xfa\xed\xfe"),
+                                                        ("android-arm64", lib_av, "v100_and.so", b"\x7fELF"),
+                                                    ]
+                                                    sizes = []
+                                                    for tgt, src_f, name, magic in checks:
+                                                        out1 = os.path.join(OUT_DIR, name)
+                                                        out2 = os.path.join(OUT_DIR, name + ".dup")
+                                                        c1 = run([AV_EXE, "build", "--target", tgt, src_f, "-o", out1])
+                                                        c2 = run([AV_EXE, "build", "--target", tgt, src_f, "-o", out2])
+                                                        assert c1.returncode == 0 and c2.returncode == 0, c1.stderr + c2.stderr
+                                                        assert sha256_file(out1) == sha256_file(out2), f"non-deterministic {tgt}"
+                                                        raw = open(out1, "rb").read()
+                                                        assert raw.startswith(magic), f"bad magic for {tgt}: {raw[:4]!r}"
+                                                        assert b"LLVM" not in raw.upper(), f"LLVM marker in {tgt}"
+                                                        sizes.append(f"{tgt}={len(raw)}B")
+                                                    return "5/5 targets deterministic & zero-LLVM (" + ", ".join(sizes) + ")"
+
+                                                def t_v100_toolchain_and_installer_gate():
+                                                    rv = run([AV_EXE, "--version"])
+                                                    assert rv.returncode == 0 and "avon 1.0.0" in rv.stdout, rv.stdout
+                                                    rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
+                                                    assert rd.returncode == 0, rd.stderr
+                                                    rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
+                                                    assert rf.returncode == 0, rf.stderr + rf.stdout
+                                                    proj_dir = os.path.join(OUT_DIR, "v100_scaffold_app")
+                                                    if os.path.exists(proj_dir):
+                                                        shutil.rmtree(proj_dir)
+                                                    rn = run([AV_EXE, "new", "v100_scaffold_app"], cwd=OUT_DIR)
+                                                    assert rn.returncode == 0, rn.stderr
+                                                    rr = run([AV_EXE, "run"], cwd=proj_dir)
+                                                    assert rr.returncode == 0 and "Hello from" in rr.stdout, rr.stdout + rr.stderr
+                                                    iss = os.path.join(ROOT, "installer", "avon_setup.iss")
+                                                    assert os.path.isfile(iss), "missing installer/avon_setup.iss"
+                                                    iss_txt = open(iss, encoding="utf-8").read()
+                                                    assert "avon.ico" in iss_txt and "avon-file.ico" in iss_txt and "av.exe" in iss_txt
+                                                    return "avon 1.0.0 CLI + av doc + av fmt + av new/run + installer/avon_setup.iss ok"
+
+                                                test("v100/all_16_stdlib_modules", t_v100_all_16_stdlib_modules)
+                                                test("v100/all_5_targets_matrix", t_v100_all_5_targets_matrix)
+                                                test("v100/v1_toolchain_and_installer_gate", t_v100_toolchain_and_installer_gate)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

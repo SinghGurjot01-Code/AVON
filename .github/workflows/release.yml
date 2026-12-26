@@ -136,13 +136,14 @@ jobs:
           tag="${{ inputs.tag }}"
           if [ -z "$tag" ]; then tag="${{ github.ref_name }}"; fi
 
+          setup="rel_win/avon-${tag}-windows-x86_64-setup.exe"
           zip="rel_win/avon-${tag}-windows-x86_64.zip"
           tgz="rel_lin/avon-${tag}-linux-x86_64.tar.gz"
           notes="rel_win/RELEASE_NOTES_${tag}.md"
           cat rel_win/SHA256SUMS.txt rel_lin/SHA256SUMS_LINUX.txt > SHA256SUMS.txt
 
           if gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$tag" "$zip" "$tgz" SHA256SUMS.txt --clobber -R "${{ github.repository }}"
+            gh release upload "$tag" "$setup" "$zip" "$tgz" SHA256SUMS.txt --clobber -R "${{ github.repository }}"
           else
-            gh release create "$tag" "$zip" "$tgz" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
+            gh release create "$tag" "$setup" "$zip" "$tgz" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
           fi

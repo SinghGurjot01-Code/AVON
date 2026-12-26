@@ -125,9 +125,6 @@ pub fn opt_mark_used(used: i64, slot: i64) {
 }
 
 pub fn opt_run(s: i64) -> bool {
-    gset(s, 288, 0)
-    gset(s, 304, 0)
-    gset(s, 312, 0)
     gset(s, 320, 0)
     gset(s, 1856, 0)
     gset(s, 1864, 0)
@@ -138,64 +135,68 @@ pub fn opt_run(s: i64) -> bool {
     let pm = gget(s, 296)
     let s2p = gget(s, 264)
 
-    // Pass 1: String-pool deduplication
+    // Pass 1: String-pool deduplication (run once; idempotent across --release multi-pass)
     mut i: i64 = 0
-    while i < icnt {
-        let p = ir + __bit_shl(i, 6)
-        if i64_get(p, 0) == 2 {
-            let slot = i64_get(p, 8)
-            let roff = i64_get(p, 16)
-            let rlen = i64_get(p, 24)
-            let pcnt = gget(s, 304)
-            mut found: i64 = -1
-            mut j: i64 = 0
-            while j < pcnt {
-                let mp = pm + __bit_shl(j, 5)
-                if i64_get(mp, 16) == rlen && mem_eq(pool + i64_get(mp, 0), sraw + roff, rlen) {
-                    found = j
-                    break
+    if gget(s, 304) == 0 {
+        gset(s, 288, 0)
+        gset(s, 312, 0)
+        while i < icnt {
+            let p = ir + __bit_shl(i, 6)
+            if i64_get(p, 0) == 2 {
+                let slot = i64_get(p, 8)
+                let roff = i64_get(p, 16)
+                let rlen = i64_get(p, 24)
+                let pcnt = gget(s, 304)
+                mut found: i64 = -1
+                mut j: i64 = 0
+                while j < pcnt {
+                    let mp = pm + __bit_shl(j, 5)
+                    if i64_get(mp, 16) == rlen && mem_eq(pool + i64_get(mp, 0), sraw + roff, rlen) {
+                        found = j
+                        break
+                    }
+                    j = j + 1
                 }
-                j = j + 1
+                if found >= 0 {
+                    i64_set(s2p, __bit_shl(slot, 3), found)
+                    i64_set(p, 0, 6)
+                    i64_set(p, 32, 1)
+                    gset(s, 312, gget(s, 312) + 1)
+                } else {
+                    if pcnt >= 16384 {
+                        diag_err(s, "E013", "string pool metadata exceeded")
+                        return false
+                    }
+                    let plen = gget(s, 288)
+                    if plen + rlen + 1 > 2097152 {
+                        diag_err(s, "E013", "string pool exceeded")
+                        return false
+                    }
+                    __mem_copy(pool + plen, sraw + roff, rlen)
+                    u8_set(pool, plen + rlen, 10)
+                    let mp = pm + __bit_shl(pcnt, 5)
+                    i64_set(mp, 0, plen)
+                    i64_set(mp, 8, rlen + 1)
+                    i64_set(mp, 16, rlen)
+                    i64_set(mp, 24, 0)
+                    i64_set(s2p, __bit_shl(slot, 3), pcnt)
+                    gset(s, 288, plen + rlen + 1)
+                    gset(s, 304, pcnt + 1)
+                }
             }
-            if found >= 0 {
-                i64_set(s2p, __bit_shl(slot, 3), found)
-                i64_set(p, 0, 6)
-                i64_set(p, 32, 1)
-                gset(s, 312, gget(s, 312) + 1)
-            } else {
-                if pcnt >= 16384 {
-                    diag_err(s, "E013", "string pool metadata exceeded")
-                    return false
-                }
-                let plen = gget(s, 288)
-                if plen + rlen + 1 > 2097152 {
-                    diag_err(s, "E013", "string pool exceeded")
-                    return false
-                }
-                __mem_copy(pool + plen, sraw + roff, rlen)
-                u8_set(pool, plen + rlen, 10)
-                let mp = pm + __bit_shl(pcnt, 5)
-                i64_set(mp, 0, plen)
-                i64_set(mp, 8, rlen + 1)
-                i64_set(mp, 16, rlen)
-                i64_set(mp, 24, 0)
-                i64_set(s2p, __bit_shl(slot, 3), pcnt)
-                gset(s, 288, plen + rlen + 1)
-                gset(s, 304, pcnt + 1)
-            }
+            i = i + 1
         }
-        i = i + 1
-    }
 
-    i = 0
-    while i < icnt {
-        let p = ir + __bit_shl(i, 6)
-        let op = i64_get(p, 0)
-        if op == 3 || op == 9 {
-            let pid = i64_get(s2p, __bit_shl(i64_get(p, 16), 3))
-            i64_set(p, 16, pid)
+        i = 0
+        while i < icnt {
+            let p = ir + __bit_shl(i, 6)
+            let op = i64_get(p, 0)
+            if op == 3 || op == 9 {
+                let pid = i64_get(s2p, __bit_shl(i64_get(p, 16), 3))
+                i64_set(p, 16, pid)
+            }
+            i = i + 1
         }
-        i = i + 1
     }
 
     // Pass 2: Straight-line constant propagation, folding, algebraic identities & constant branch folding

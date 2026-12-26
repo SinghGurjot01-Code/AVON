@@ -1,0 +1,4 @@
+// Benchmark 4: Cold-start & standalone binary size
+fn main() {
+    print("Hello, World!")
+}

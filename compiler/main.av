@@ -642,21 +642,21 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v0.9.5 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v1.0.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
         if gget(s, 1536) == 1 {
-            put_str(0, "avon 0.9.5 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.0.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 0.9.5 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.0.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.9.5 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [--release] [<file.av | dir> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av doc   [<file.av | dir>] [-o <out.md>]\n  av new   <project-name>\n  av lsp   (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v1.0.0 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [--release] [<file.av | dir> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av doc   [<file.av | dir>] [-o <out.md>]\n  av new   <project-name>\n  av lsp   (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "lsp") {

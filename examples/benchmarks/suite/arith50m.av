@@ -1,0 +1,14 @@
+// Benchmark 3: Tight 50,000,000-iteration integer arithmetic & bitwise loop
+fn run_loop(limit: i64) -> i64 {
+    mut acc: i64 = 0
+    mut i: i64 = 0
+    while i < limit {
+        acc = (acc + ((i * 3) ^ (i >> 2))) & 2147483647
+        i = i + 1
+    }
+    return acc
+}
+
+fn main() {
+    print(run_loop(50000000))
+}
