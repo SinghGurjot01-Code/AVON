@@ -17,7 +17,7 @@
 | `build\compiler\av3_gen1.exe` | `av2.exe` | **1,644,032 B** | `DE56001FFFA61C04E12A05CDF435CE7FBD25CB1DEC8C8137B8DE4CB1D9E31C66` | Stage 3 modular compiler (unoptimized `av2` build, 16 modules) |
 | `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,453,568 B** | `A63C60D6A8A8B3E0CAC009DC466367074797141CE808DBD06AF1AA058CFDAD96` | **Exact SHA-256 fixpoint (`gen2 == gen3`) with x86-64 + ARM64 backends!** |
 | `build\compiler\av.exe` | `build_stage3.ps1` | **1,453,568 B** | `A63C60D6A8A8B3E0CAC009DC466367074797141CE808DBD06AF1AA058CFDAD96` | **Canonical `v0.9.5` Windows self-hosted compiler** (5 targets: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`) |
-| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,454,832 B** | Verified in CI | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint + pure-AVON `selfhost.av` verified in CI) |
+| `av` (Linux x64 ELF64 host) | `av.exe --target linux-x64` | **1,458,416 B** | `186D5DB1DE44A9E39620F1F7A48D62CE1DBF8184C5C05D06E85FEE0DE6FE6289` | **Native Linux x86-64 host compiler** (Linux-on-Linux fixpoint + pure-AVON `selfhost.av` verified in CI) |
 
 ---
 
