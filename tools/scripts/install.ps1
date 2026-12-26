@@ -25,7 +25,7 @@ if (Test-Path (Join-Path $ScriptDir "bin\av.exe")) {
 }
 
 $VerText = (& $SrcExe --version).Trim()
-$Version = "0.4.0"
+$Version = "0.8.0"
 if ($VerText -match 'avon\s+(\d+\.\d+\.\d+)') {
     $Version = $Matches[1]
 }
@@ -109,6 +109,33 @@ if (-not $NoFileAssoc -and (Test-Path $FileIco)) {
 
     New-Item -Path $icoKey -Force | Out-Null
     Set-ItemProperty -Path $icoKey -Name "(Default)" -Value "`"$FileIco`",0"
+
+    # Register default double-click "open" handler (VS Code if installed, else Notepad)
+    # so Windows never prompts "How do you want to open this file?" and wipes out the .av icon.
+    $openExe = $null
+    $codeCandidates = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe"),
+        (Join-Path $env:ProgramFiles "Microsoft VS Code\Code.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Microsoft VS Code\Code.exe")
+    )
+    foreach ($cand in $codeCandidates) {
+        if ($cand -and (Test-Path $cand)) {
+            $openExe = $cand
+            break
+        }
+    }
+    if (-not $openExe) {
+        $codeCmd = Get-Command code -ErrorAction SilentlyContinue
+        if ($codeCmd -and $codeCmd.Source) {
+            $maybeCode = Join-Path (Split-Path (Split-Path $codeCmd.Source -Parent) -Parent) "Code.exe"
+            if (Test-Path $maybeCode) { $openExe = $maybeCode }
+        }
+    }
+    $openCommand = if ($openExe) { "`"$openExe`" `"%1`"" } else { "notepad.exe `"%1`"" }
+    New-Item -Path "$progKey\shell" -Force | Out-Null
+    Set-ItemProperty -Path "$progKey\shell" -Name "(Default)" -Value "open"
+    New-Item -Path "$progKey\shell\open\command" -Force | Out-Null
+    Set-ItemProperty -Path "$progKey\shell\open\command" -Name "(Default)" -Value $openCommand
 
     # Right-click context menu action: "Run with AVON"
     $runCmdKey = "$progKey\shell\RunWithAVON\command"

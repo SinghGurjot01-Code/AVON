@@ -17,21 +17,21 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.7.0-0D0E12">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.8.0-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-3%20modular%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-253%2F253%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-256%2F256%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
-  <img alt="Targets" src="https://img.shields.io/badge/targets-Windows%20x64%20%7C%20Linux%20ELF64-0D0E12">
+  <img alt="Targets" src="https://img.shields.io/badge/targets-Windows%20x64%20%7C%20Linux%20x64-0D0E12">
 </p>
 
 AVON is an independent, open-source, statically typed, ahead-of-time (AOT) native compiled programming language designed for clean syntax, minimal boilerplate, native performance, and eventual complete self-hosting with **zero LLVM** and **zero permanent dependency on any other programming language**.
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.7.0` — Networking (`std.net`, `std.http`), Concurrency (`std.thread`, `std.sync`), Audited OS `std.crypto`, `Drop` RAII, `fn` Pointers & Lambdas, Modular Stage 3 Self-Hosted Compiler & Live-Verified Linux ELF64** (`253/253` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.8.0` — Native Linux x86-64 Host Compiler (Linux-on-Linux Fixpoint), Pure-AVON `av lsp` (VS Code IntelliSense), Networking/Threads/Crypto & Modular Stage 3 Self-Hosted Compiler** (`256/256` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`)
 
-## Quick Start (`v0.7.0` Modular Self-Hosted `av`)
+## Quick Start (`v0.8.0` Modular Self-Hosted `av`)
 
 ```avon
 fn main() {

@@ -1,9 +1,9 @@
-﻿# AVON v0.7.0 Release Packager (Windows x86-64)
+﻿# AVON v0.8.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.7.0"
+$Version = "0.8.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -56,19 +56,19 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 @'
-# AVON v__VERSION__ — Windows x86-64 Release
+# AVON v__VERSION__ — Windows x86-64 & Linux x86-64 Release
 
-**Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT, `kernel32.dll` only.
+**Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT/libc, verified self-hosting fixpoint on both Windows and Linux.
 
 ## Highlights
-- **Networking (`std.net`, `std.http`):** Native TCP & UDP sockets (`Ipv4Addr`, `SocketAddr`, `TcpStream`, `TcpListener`, `UdpSocket` with `Drop` RAII) and HTTP/1.1 client/server (`HttpRequest`, `HttpResponse`, `http_get`, `http_post`, `HttpServer` with `fn` pointer handlers) on Windows Winsock2 and direct Linux syscalls.
-- **Concurrency (`std.thread`, `std.sync`):** Native OS threads (`spawn`, `spawn_arg`, `JoinHandle` with `Drop` auto-join) on Windows `CreateThread` and Linux `clone`/`futex`, hardware atomics (`AtomicI64`), `Mutex<T>`/`MutexGuard<T>` RAII, and thread-safe MPSC `Channel<T>`.
-- **Audited OS-Backed `std.crypto`:** Windows CNG (`BCryptGenRandom`, `BCryptHash` SHA-256 & HMAC-SHA256) and Linux `getrandom(2)` + kernel `AF_ALG` (with documented FIPS 180-4 / RFC 2104 fallback), plus `hex_encode` and `constant_time_eq`.
-- **Modular Stage 3 Self-Hosted Compiler (`compiler/*.av`) & Live-Verified Linux ELF64:** 11 pure-AVON modules with verified 3-gen SHA-256 fixpoint, Windows PE32+ & static zero-libc Linux ELF64 (`--target linux-x64`) live-verified on Ubuntu Linux in CI.
+- **Native Linux x86-64 Host Compiler & Linux-on-Linux Fixpoint:** Full Linux syscall parity (`_start` `argc`/`argv`/`envp` capture, `getdents64`, `fork`/`execve`/`wait4`, `0755` executable output, cross-platform `/` paths & runtime host-OS auto-detection). Ships both `avon-v__VERSION__-windows-x86_64.zip` and `avon-v__VERSION__-linux-x86_64.tar.gz`.
+- **Pure-AVON Language Server (`av lsp`) & VS Code IntelliSense:** Built-in JSON-RPC 2.0 LSP server written in AVON (`compiler/lsp/lsp.av`) providing live compiler diagnostics, hover signatures, and go-to-definition, wired into `editors/vscode/extension.js` with zero external dependencies.
+- **Permanent Windows/npm Installer Fix:** Both `install.ps1` and `avon-lang` npm postinstall register `HKCU:\Software\Classes\AVON.SourceFile\shell\open\command` (VS Code / Notepad fallback) so double-clicking `.av` files preserves the AVON File Explorer icon, and `npm install -g avon-lang` now supports both Windows & Linux x86-64 and auto-installs the VS Code extension.
 
-## Verified Checksums (SHA-256)
+## Verified Windows Checksums (SHA-256)
 - `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`
 - `bin/av.exe` (__AV_SIZE__ bytes): `__AV_HASH__`
+(See `SHA256SUMS.txt` attached to this release for both Windows and Linux x86-64 checksums.)
 '@.Replace("__VERSION__", $Version).Replace("__ZIP_NAME__", $ZipName).Replace("__ZIP_SIZE__", "$ZipSize").Replace("__ZIP_HASH__", $ZipHash).Replace("__AV_SIZE__", "$AvSize").Replace("__AV_HASH__", $AvHash) | Set-Content -Encoding UTF8 $NotesPath
 
 Write-Host "[AVON] Created: $ZipPath ($ZipSize bytes)"

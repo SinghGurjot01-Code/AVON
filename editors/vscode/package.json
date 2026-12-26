@@ -1,8 +1,8 @@
 {
   "name": "avon-lang",
   "displayName": "AVON Language Support",
-  "description": "Syntax highlighting, bracket matching, and code snippets for the AVON programming language (.av).",
-  "version": "0.7.0",
+  "description": "Syntax highlighting, live diagnostics, hover, go-to-definition (av lsp), and snippets for the AVON programming language (.av).",
+  "version": "0.8.0",
   "publisher": "laroft",
   "icon": "icons/avon-icon.png",
   "license": "MIT",
@@ -24,7 +24,21 @@
     "native",
     "compiler"
   ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:avon"
+  ],
   "contributes": {
+    "configuration": {
+      "title": "AVON",
+      "properties": {
+        "avon.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the AVON compiler executable (av / av.exe) for the built-in av lsp server."
+        }
+      }
+    },
     "languages": [
       {
         "id": "avon",

@@ -1,0 +1,948 @@
+// AVON Stage 3 Modular Compiler — Pure-AVON Language Server Protocol (av lsp)
+// Speaks standard LSP JSON-RPC 2.0 over stdio (Content-Length framed).
+// Supports: initialize, initialized, shutdown, exit,
+//           textDocument/didOpen, didChange, didSave, didClose,
+//           textDocument/publishDiagnostics, textDocument/hover, textDocument/definition.
+
+import types.types
+import lexer.lexer
+import ast.ast
+import parser.parser
+import semantic.semantic
+
+// ---- Exact-byte stdin reader (Stage 2 compatible, zero extra intrinsics) ----
+
+pub fn lsp_read_byte(b: i64) -> i64 {
+    u8_set(b, 0, 0)
+    let n = __stdin_read_line(b, 1)
+    if n < 0 { return -1 }
+    if n == 1 { return u8_get(b, 0) }
+    if u8_get(b, 0) == 13 { return 13 }
+    return 10
+}
+
+pub fn lsp_ascii_lower(ch: i64) -> i64 {
+    if ch >= 65 && ch <= 90 { return ch + 32 }
+    return ch
+}
+
+pub fn lsp_read_msg(buf: i64, cap: i64) -> i64 {
+    let b1 = __mem_alloc(8)
+    let hdr = __mem_alloc(512)
+    mut clen: i64 = -1
+    loop {
+        mut hlen: i64 = 0
+        loop {
+            let ch = lsp_read_byte(b1)
+            if ch < 0 { return -1 }
+            if ch == 10 { break }
+            if ch != 13 && hlen < 510 {
+                u8_set(hdr, hlen, ch)
+                hlen = hlen + 1
+            }
+        }
+        if hlen == 0 {
+            if clen >= 0 { break }
+            continue
+        }
+        // Check "content-length:" (15 bytes)
+        if hlen >= 15 {
+            let pfx = "content-length:"
+            let pp = __str_ptr(pfx)
+            mut ok = true
+            mut k: i64 = 0
+            while k < 15 {
+                if lsp_ascii_lower(u8_get(hdr, k)) != u8_get(pp, k) {
+                    ok = false
+                    break
+                }
+                k = k + 1
+            }
+            if ok {
+                mut p: i64 = 15
+                while p < hlen && (u8_get(hdr, p) == 32 || u8_get(hdr, p) == 9) { p = p + 1 }
+                mut v: i64 = 0
+                while p < hlen && is_digit(u8_get(hdr, p)) {
+                    v = v * 10 + (u8_get(hdr, p) - 48)
+                    p = p + 1
+                }
+                clen = v
+            }
+        }
+    }
+    if clen < 0 || clen >= cap { return -1 }
+    mut got: i64 = 0
+    while got < clen {
+        let ch = lsp_read_byte(b1)
+        if ch < 0 { return -1 }
+        u8_set(buf, got, ch)
+        got = got + 1
+    }
+    u8_set(buf, clen, 0)
+    return clen
+}
+
+// ---- Output buffer builder ----
+
+pub fn ob_put_ch(out: i64, pos_p: i64, cap: i64, ch: i64) {
+    let pos = i64_get(pos_p, 0)
+    if pos < cap {
+        u8_set(out, pos, ch)
+        i64_set(pos_p, 0, pos + 1)
+    }
+}
+
+pub fn ob_put_bytes(out: i64, pos_p: i64, cap: i64, src: i64, n: i64) {
+    let pos = i64_get(pos_p, 0)
+    mut cnt = n
+    if pos + cnt > cap { cnt = cap - pos }
+    if cnt > 0 {
+        __mem_copy(out + pos, src, cnt)
+        i64_set(pos_p, 0, pos + cnt)
+    }
+}
+
+pub fn ob_put_str(out: i64, pos_p: i64, cap: i64, s: str) {
+    ob_put_bytes(out, pos_p, cap, __str_ptr(s), __str_len(s))
+}
+
+pub fn ob_put_int(out: i64, pos_p: i64, cap: i64, v: i64) {
+    if v == 0 {
+        ob_put_ch(out, pos_p, cap, 48)
+        return
+    }
+    mut n = v
+    if n < 0 {
+        ob_put_ch(out, pos_p, cap, 45)
+        n = -n
+    }
+    let tmp = __mem_alloc(32)
+    mut idx: i64 = 31
+    while n > 0 {
+        u8_set(tmp, idx, 48 + (n % 10))
+        idx = idx - 1
+        n = n / 10
+    }
+    ob_put_bytes(out, pos_p, cap, tmp + idx + 1, 31 - idx)
+}
+
+pub fn ob_put_json_str(out: i64, pos_p: i64, cap: i64, p: i64, n: i64) {
+    ob_put_ch(out, pos_p, cap, 34)
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(p, i)
+        if ch == 34 { ob_put_str(out, pos_p, cap, "\\\"") }
+        else if ch == 92 { ob_put_str(out, pos_p, cap, "\\\\") }
+        else if ch == 10 { ob_put_str(out, pos_p, cap, "\\n") }
+        else if ch == 13 { ob_put_str(out, pos_p, cap, "\\r") }
+        else if ch == 9 { ob_put_str(out, pos_p, cap, "\\t") }
+        else if ch >= 32 { ob_put_ch(out, pos_p, cap, ch) }
+        i = i + 1
+    }
+    ob_put_ch(out, pos_p, cap, 34)
+}
+
+pub fn lsp_send_json(payload: i64, plen: i64) {
+    let hdr = __mem_alloc(128)
+    let hp = __mem_alloc(8)
+    i64_set(hp, 0, 0)
+    ob_put_str(hdr, hp, 128, "Content-Length: ")
+    ob_put_int(hdr, hp, 128, plen)
+    ob_put_ch(hdr, hp, 128, 13)
+    ob_put_ch(hdr, hp, 128, 10)
+    ob_put_ch(hdr, hp, 128, 13)
+    ob_put_ch(hdr, hp, 128, 10)
+    __print_buf(0, hdr, i64_get(hp, 0))
+    __print_buf(0, payload, plen)
+}
+
+// ---- Minimal JSON field extraction ----
+
+pub fn json_skip_ws(buf: i64, len: i64, pos: i64) -> i64 {
+    mut i = pos
+    while i < len {
+        let ch = u8_get(buf, i)
+        if ch == 32 || ch == 9 || ch == 10 || ch == 13 { i = i + 1 }
+        else { break }
+    }
+    return i
+}
+
+pub fn json_find_key_from(buf: i64, len: i64, start: i64, key: str) -> i64 {
+    let kp = __str_ptr(key)
+    let kl = __str_len(key)
+    mut i = start
+    while i < len {
+        let ch = u8_get(buf, i)
+        if ch == 34 {
+            let s0 = i + 1
+            mut j = s0
+            while j < len {
+                let c2 = u8_get(buf, j)
+                if c2 == 92 { j = j + 2 }
+                else if c2 == 34 { break }
+                else { j = j + 1 }
+            }
+            if j < len {
+                let klen = j - s0
+                let after = json_skip_ws(buf, len, j + 1)
+                if after < len && u8_get(buf, after) == 58 {
+                    if klen == kl && mem_eq(buf + s0, kp, kl) {
+                        return json_skip_ws(buf, len, after + 1)
+                    }
+                }
+                i = j + 1
+                continue
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+pub fn json_read_str_at(buf: i64, len: i64, pos: i64, out: i64, cap: i64) -> i64 {
+    if pos < 0 || pos >= len || u8_get(buf, pos) != 34 { return -1 }
+    mut i = pos + 1
+    mut op: i64 = 0
+    while i < len {
+        let ch = u8_get(buf, i)
+        if ch == 34 { return op }
+        if ch == 92 && i + 1 < len {
+            let nx = u8_get(buf, i + 1)
+            mut out_ch = nx
+            if nx == 110 { out_ch = 10 }
+            else if nx == 114 { out_ch = 13 }
+            else if nx == 116 { out_ch = 9 }
+            else if nx == 34 { out_ch = 34 }
+            else if nx == 92 { out_ch = 92 }
+            else if nx == 47 { out_ch = 47 }
+            else if nx == 117 && i + 5 < len {
+                let h0 = hex_val(u8_get(buf, i + 2))
+                let h1 = hex_val(u8_get(buf, i + 3))
+                let h2 = hex_val(u8_get(buf, i + 4))
+                let h3 = hex_val(u8_get(buf, i + 5))
+                if h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0 {
+                    out_ch = __bit_or(__bit_shl(h2, 4), h3)
+                    if op < cap { u8_set(out, op, out_ch); op = op + 1 }
+                    i = i + 6
+                    continue
+                }
+            }
+            if op < cap { u8_set(out, op, out_ch); op = op + 1 }
+            i = i + 2
+        } else {
+            if op < cap { u8_set(out, op, ch); op = op + 1 }
+            i = i + 1
+        }
+    }
+    return op
+}
+
+pub fn json_get_str(buf: i64, len: i64, start: i64, key: str, out: i64, cap: i64) -> i64 {
+    let vp = json_find_key_from(buf, len, start, key)
+    if vp < 0 { return -1 }
+    return json_read_str_at(buf, len, vp, out, cap)
+}
+
+pub fn json_get_int(buf: i64, len: i64, start: i64, key: str, ok_p: i64) -> i64 {
+    i64_set(ok_p, 0, 0)
+    let vp = json_find_key_from(buf, len, start, key)
+    if vp < 0 || vp >= len { return 0 }
+    mut i = vp
+    mut neg = false
+    if u8_get(buf, i) == 45 { neg = true; i = i + 1 }
+    if i >= len || !is_digit(u8_get(buf, i)) { return 0 }
+    mut v: i64 = 0
+    while i < len && is_digit(u8_get(buf, i)) {
+        v = v * 10 + (u8_get(buf, i) - 48)
+        i = i + 1
+    }
+    i64_set(ok_p, 0, 1)
+    if neg { return -v }
+    return v
+}
+
+// ---- URI <-> filesystem path conversion ----
+
+pub fn lsp_uri_to_path(uri: i64, ulen: i64, out: i64, cap: i64) -> i64 {
+    mut i: i64 = 0
+    if ulen >= 7 && str_eq_buf(uri, 7, "file://") {
+        i = 7
+    }
+    mut op: i64 = 0
+    while i < ulen && op < cap - 1 {
+        let ch = u8_get(uri, i)
+        if ch == 37 && i + 2 < ulen {
+            let hi = hex_val(u8_get(uri, i + 1))
+            let lo = hex_val(u8_get(uri, i + 2))
+            if hi >= 0 && lo >= 0 {
+                u8_set(out, op, __bit_or(__bit_shl(hi, 4), lo))
+                op = op + 1
+                i = i + 3
+                continue
+            }
+        }
+        u8_set(out, op, ch)
+        op = op + 1
+        i = i + 1
+    }
+    // Strip leading '/' before Windows drive letter: "/D:/..." -> "D:/..."
+    if op >= 3 && u8_get(out, 0) == 47 && is_alpha(u8_get(out, 1)) && u8_get(out, 2) == 58 {
+        mut k: i64 = 0
+        while k + 1 < op {
+            u8_set(out, k, u8_get(out, k + 1))
+            k = k + 1
+        }
+        op = op - 1
+    }
+    u8_set(out, op, 0)
+    return op
+}
+
+pub fn lsp_path_to_uri(p: i64, n: i64, out: i64, cap: i64) -> i64 {
+    let pos_p = __mem_alloc(8)
+    i64_set(pos_p, 0, 0)
+    if n >= 2 && is_alpha(u8_get(p, 0)) && u8_get(p, 1) == 58 {
+        ob_put_str(out, pos_p, cap, "file:///")
+    } else if n > 0 && u8_get(p, 0) == 47 {
+        ob_put_str(out, pos_p, cap, "file://")
+    } else {
+        ob_put_str(out, pos_p, cap, "file:///")
+    }
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(p, i)
+        if ch == 92 { ob_put_ch(out, pos_p, cap, 47) }
+        else if ch == 32 { ob_put_str(out, pos_p, cap, "%20") }
+        else { ob_put_ch(out, pos_p, cap, ch) }
+        i = i + 1
+    }
+    return i64_get(pos_p, 0)
+}
+
+// ---- Type formatting for Hover ----
+
+pub fn lsp_fmt_type(s: i64, ty: i64, out: i64, pos_p: i64, cap: i64, depth: i64) {
+    if depth > 6 { ob_put_str(out, pos_p, cap, "..."); return }
+    if ty <= 16 {
+        ob_put_str(out, pos_p, cap, ty_name(ty))
+        return
+    }
+    let tp = gget(s, 792) + __bit_shl(ty, 5)
+    let k = i64_get(tp, 0)
+    let a = i64_get(tp, 8)
+    let b = i64_get(tp, 16)
+    let c = i64_get(tp, 24)
+    let src = gget(s, 0)
+    if k == 1 {
+        ob_put_ch(out, pos_p, cap, 91)
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+        ob_put_str(out, pos_p, cap, "; ")
+        ob_put_int(out, pos_p, cap, b)
+        ob_put_ch(out, pos_p, cap, 93)
+    } else if k == 2 {
+        ob_put_ch(out, pos_p, cap, 91)
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+        ob_put_ch(out, pos_p, cap, 93)
+    } else if k == 3 {
+        let sp = struct_at(s, a)
+        ob_put_bytes(out, pos_p, cap, src + i64_get(sp, 0), i64_get(sp, 8))
+    } else if k == 4 {
+        let ep = enum_at(s, a)
+        ob_put_bytes(out, pos_p, cap, src + i64_get(ep, 0), i64_get(ep, 8))
+    } else if k == 5 {
+        ob_put_ch(out, pos_p, cap, 40)
+        mut i: i64 = 0
+        while i < c {
+            if i > 0 { ob_put_str(out, pos_p, cap, ", ") }
+            lsp_fmt_type(s, i64_get(pay_at(s, a + i), 0), out, pos_p, cap, depth + 1)
+            i = i + 1
+        }
+        ob_put_ch(out, pos_p, cap, 41)
+    } else if k == 6 {
+        ob_put_bytes(out, pos_p, cap, src + a, b)
+    } else if k == 7 {
+        ob_put_str(out, pos_p, cap, "Option<")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+        ob_put_ch(out, pos_p, cap, 62)
+    } else if k == 8 {
+        ob_put_str(out, pos_p, cap, "Result<")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+        ob_put_str(out, pos_p, cap, ", ")
+        lsp_fmt_type(s, c, out, pos_p, cap, depth + 1)
+        ob_put_ch(out, pos_p, cap, 62)
+    } else if k == 9 {
+        ob_put_str(out, pos_p, cap, "Box<")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+        ob_put_ch(out, pos_p, cap, 62)
+    } else if k == 10 {
+        ob_put_ch(out, pos_p, cap, 38)
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+    } else if k == 11 {
+        ob_put_str(out, pos_p, cap, "&mut ")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+    } else if k == 12 {
+        ob_put_str(out, pos_p, cap, "Vec<")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+        ob_put_ch(out, pos_p, cap, 62)
+    } else if k == 14 {
+        ob_put_str(out, pos_p, cap, "*const ")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+    } else if k == 15 {
+        ob_put_str(out, pos_p, cap, "*mut ")
+        lsp_fmt_type(s, a, out, pos_p, cap, depth + 1)
+    } else if k == 16 {
+        ob_put_str(out, pos_p, cap, "fn(")
+        mut i: i64 = 0
+        while i < c {
+            if i > 0 { ob_put_str(out, pos_p, cap, ", ") }
+            lsp_fmt_type(s, i64_get(pay_at(s, a + i), 0), out, pos_p, cap, depth + 1)
+            i = i + 1
+        }
+        ob_put_ch(out, pos_p, cap, 41)
+        if b != 1 {
+            ob_put_str(out, pos_p, cap, " -> ")
+            lsp_fmt_type(s, b, out, pos_p, cap, depth + 1)
+        }
+    } else {
+        ob_put_str(out, pos_p, cap, "?")
+    }
+}
+
+// ---- Document store (up to 32 open docs, 64B slot each) ----
+// Slot layout: +0 uri_p, +8 uri_len, +16 path_p, +24 path_len, +32 text_p, +40 text_len, +48 state_p
+
+pub fn lsp_doc_find(docs: i64, dcnt: i64, uri: i64, ulen: i64) -> i64 {
+    mut i: i64 = 0
+    while i < dcnt {
+        let dp = docs + __bit_shl(i, 6)
+        if i64_get(dp, 8) == ulen && mem_eq(i64_get(dp, 0), uri, ulen) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+pub fn lsp_doc_upsert(docs: i64, dcnt_p: i64, uri: i64, ulen: i64, text: i64, tlen: i64) -> i64 {
+    let dcnt = i64_get(dcnt_p, 0)
+    mut idx = lsp_doc_find(docs, dcnt, uri, ulen)
+    if idx < 0 {
+        if dcnt >= 32 { idx = 31 }
+        else {
+            idx = dcnt
+            i64_set(dcnt_p, 0, dcnt + 1)
+        }
+        let dp = docs + __bit_shl(idx, 6)
+        let ub = __mem_alloc(1024)
+        let pb = __mem_alloc(1024)
+        let tb = __mem_alloc(524288)
+        i64_set(dp, 0, ub)
+        i64_set(dp, 16, pb)
+        i64_set(dp, 32, tb)
+        i64_set(dp, 48, 0)
+    }
+    let dp = docs + __bit_shl(idx, 6)
+    mut cu = ulen
+    if cu > 1020 { cu = 1020 }
+    __mem_copy(i64_get(dp, 0), uri, cu)
+    i64_set(dp, 8, cu)
+    let plen = lsp_uri_to_path(uri, cu, i64_get(dp, 16), 1024)
+    i64_set(dp, 24, plen)
+    mut ct = tlen
+    if ct > 524280 { ct = 524280 }
+    if ct > 0 { __mem_copy(i64_get(dp, 32), text, ct) }
+    u8_set(i64_get(dp, 32), ct, 0)
+    i64_set(dp, 40, ct)
+    return idx
+}
+
+pub fn lsp_publish_diags(dp: i64, s: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
+    ob_put_json_str(out, pos_p, cap, i64_get(dp, 0), i64_get(dp, 8))
+    ob_put_str(out, pos_p, cap, ",\"diagnostics\":[")
+    let cnt = gget(s, 1792)
+    let dbuf = gget(s, 1784)
+    mut emitted: i64 = 0
+    mut i: i64 = 0
+    while i < cnt {
+        let ep = dbuf + __bit_shl(i, 6)
+        if i64_get(ep, 48) == 0 {
+            if emitted > 0 { ob_put_ch(out, pos_p, cap, 44) }
+            mut ln0 = i64_get(ep, 32) - 1
+            mut cl0 = i64_get(ep, 40) - 1
+            if ln0 < 0 { ln0 = 0 }
+            if cl0 < 0 { cl0 = 0 }
+            ob_put_str(out, pos_p, cap, "{\"range\":{\"start\":{\"line\":")
+            ob_put_int(out, pos_p, cap, ln0)
+            ob_put_str(out, pos_p, cap, ",\"character\":")
+            ob_put_int(out, pos_p, cap, cl0)
+            ob_put_str(out, pos_p, cap, "},\"end\":{\"line\":")
+            ob_put_int(out, pos_p, cap, ln0)
+            ob_put_str(out, pos_p, cap, ",\"character\":")
+            ob_put_int(out, pos_p, cap, cl0 + 1)
+            ob_put_str(out, pos_p, cap, "}},\"severity\":1,\"source\":\"avon\",\"code\":")
+            ob_put_json_str(out, pos_p, cap, i64_get(ep, 0), i64_get(ep, 8))
+            ob_put_str(out, pos_p, cap, ",\"message\":")
+            ob_put_json_str(out, pos_p, cap, i64_get(ep, 16), i64_get(ep, 24))
+            ob_put_ch(out, pos_p, cap, 125)
+            emitted = emitted + 1
+        }
+        i = i + 1
+    }
+    ob_put_str(out, pos_p, cap, "]}}")
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
+pub fn lsp_analyze_doc(dp: i64, out: i64, cap: i64) {
+    let s = state_init()
+    gset(s, 1776, 1)
+    gset(s, 1792, 0)
+    let plen = i64_get(dp, 24)
+    __mem_copy(gget(s, 432), i64_get(dp, 16), plen)
+    gset(s, 440, plen)
+    gset(s, 1800, i64_get(dp, 32))
+    gset(s, 1808, i64_get(dp, 40))
+    if parse_program(s) {
+        sem_check(s)
+    }
+    i64_set(dp, 48, s)
+    lsp_publish_diags(dp, s, out, cap)
+}
+
+// ---- Identifier at (line0, col0) ----
+
+pub fn lsp_ident_at(text: i64, tlen: i64, line0: i64, col0: i64, out: i64, cap: i64) -> i64 {
+    mut pos: i64 = 0
+    mut cur_ln: i64 = 0
+    while cur_ln < line0 && pos < tlen {
+        let ch = u8_get(text, pos)
+        if ch == 10 { cur_ln = cur_ln + 1 }
+        pos = pos + 1
+    }
+    if cur_ln != line0 { return 0 }
+    mut idx = pos + col0
+    if idx >= tlen { idx = tlen - 1 }
+    if idx < pos { return 0 }
+    if !is_alnum(u8_get(text, idx)) {
+        if idx > pos && is_alnum(u8_get(text, idx - 1)) {
+            idx = idx - 1
+        } else {
+            return 0
+        }
+    }
+    mut st = idx
+    while st > pos && is_alnum(u8_get(text, st - 1)) { st = st - 1 }
+    mut en = idx + 1
+    while en < tlen && is_alnum(u8_get(text, en)) { en = en + 1 }
+    let n = en - st
+    if n <= 0 || n >= cap { return 0 }
+    __mem_copy(out, text + st, n)
+    u8_set(out, n, 0)
+    return n
+}
+
+// ---- Hover handler ----
+
+pub fn lsp_handle_hover(dp: i64, req_id: i64, line0: i64, col0: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    let idbuf = __mem_alloc(256)
+    let idlen = lsp_ident_at(i64_get(dp, 32), i64_get(dp, 40), line0, col0, idbuf, 256)
+    let s = i64_get(dp, 48)
+    let hbuf = __mem_alloc(4096)
+    let hp = __mem_alloc(8)
+    i64_set(hp, 0, 0)
+
+    if idlen > 0 && s != 0 {
+        let src = gget(s, 0)
+        // 1. Functions
+        let fcnt = gget(s, 112)
+        mut i: i64 = 0
+        while i < fcnt && i64_get(hp, 0) == 0 {
+            let fp = fn_at(s, i)
+            if i64_get(fp, 8) == idlen && mem_eq(src + i64_get(fp, 0), idbuf, idlen) {
+                if i64_get(fp, 104) != 0 { ob_put_str(hbuf, hp, 4096, "pub ") }
+                if i64_get(gget(s, 1720), __bit_shl(i, 3)) != 0 { ob_put_str(hbuf, hp, 4096, "unsafe ") }
+                ob_put_str(hbuf, hp, 4096, "fn ")
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+                ob_put_ch(hbuf, hp, 4096, 40)
+                let ps = i64_get(fp, 16)
+                let pc = i64_get(fp, 24)
+                mut k: i64 = 0
+                while k < pc {
+                    if k > 0 { ob_put_str(hbuf, hp, 4096, ", ") }
+                    let pp = gget(s, 120) + __bit_shl(ps + k, 6)
+                    ob_put_bytes(hbuf, hp, 4096, src + i64_get(pp, 0), i64_get(pp, 8))
+                    ob_put_str(hbuf, hp, 4096, ": ")
+                    lsp_fmt_type(s, i64_get(pp, 16), hbuf, hp, 4096, 0)
+                    k = k + 1
+                }
+                ob_put_ch(hbuf, hp, 4096, 41)
+                let rty = i64_get(fp, 32)
+                if rty != 1 {
+                    ob_put_str(hbuf, hp, 4096, " -> ")
+                    lsp_fmt_type(s, rty, hbuf, hp, 4096, 0)
+                }
+            }
+            i = i + 1
+        }
+        // 2. Structs
+        let scnt = gget(s, 936)
+        i = 0
+        while i < scnt && i64_get(hp, 0) == 0 {
+            let sp = struct_at(s, i)
+            if i64_get(sp, 8) == idlen && mem_eq(src + i64_get(sp, 0), idbuf, idlen) {
+                ob_put_str(hbuf, hp, 4096, "struct ")
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+                ob_put_str(hbuf, hp, 4096, " { ")
+                let fs = i64_get(sp, 16)
+                let fc = i64_get(sp, 24)
+                mut k: i64 = 0
+                while k < fc {
+                    if k > 0 { ob_put_str(hbuf, hp, 4096, ", ") }
+                    let flp = field_at(s, fs + k)
+                    ob_put_bytes(hbuf, hp, 4096, src + i64_get(flp, 0), i64_get(flp, 8))
+                    ob_put_str(hbuf, hp, 4096, ": ")
+                    lsp_fmt_type(s, i64_get(flp, 16), hbuf, hp, 4096, 0)
+                    k = k + 1
+                }
+                ob_put_str(hbuf, hp, 4096, " }")
+            }
+            i = i + 1
+        }
+        // 3. Enums
+        let ecnt = gget(s, 968)
+        i = 0
+        while i < ecnt && i64_get(hp, 0) == 0 {
+            let ep = enum_at(s, i)
+            if i64_get(ep, 8) == idlen && mem_eq(src + i64_get(ep, 0), idbuf, idlen) {
+                ob_put_str(hbuf, hp, 4096, "enum ")
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+                ob_put_str(hbuf, hp, 4096, " { ")
+                let vs = i64_get(ep, 16)
+                let vc = i64_get(ep, 24)
+                mut k: i64 = 0
+                while k < vc {
+                    if k > 0 { ob_put_str(hbuf, hp, 4096, ", ") }
+                    let vp = variant_at(s, vs + k)
+                    ob_put_bytes(hbuf, hp, 4096, src + i64_get(vp, 0), i64_get(vp, 8))
+                    k = k + 1
+                }
+                ob_put_str(hbuf, hp, 4096, " }")
+            }
+            i = i + 1
+        }
+        // 4. Traits
+        let tcnt = gget(s, 1592)
+        i = 0
+        while i < tcnt && i64_get(hp, 0) == 0 {
+            let tp = trait_at(s, i)
+            if i64_get(tp, 8) == idlen && mem_eq(src + i64_get(tp, 0), idbuf, idlen) {
+                ob_put_str(hbuf, hp, 4096, "trait ")
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+            }
+            i = i + 1
+        }
+        // 5. Constants
+        let ccnt = gget(s, 1560)
+        i = 0
+        while i < ccnt && i64_get(hp, 0) == 0 {
+            let cp = const_at(s, i)
+            if i64_get(cp, 8) == idlen && mem_eq(src + i64_get(cp, 0), idbuf, idlen) {
+                ob_put_str(hbuf, hp, 4096, "const ")
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+                ob_put_str(hbuf, hp, 4096, ": ")
+                lsp_fmt_type(s, i64_get(cp, 16), hbuf, hp, 4096, 0)
+            }
+            i = i + 1
+        }
+        // 6. Type aliases
+        let acnt = gget(s, 1576)
+        i = 0
+        while i < acnt && i64_get(hp, 0) == 0 {
+            let ap = alias_at(s, i)
+            if i64_get(ap, 8) == idlen && mem_eq(src + i64_get(ap, 0), idbuf, idlen) {
+                ob_put_str(hbuf, hp, 4096, "type ")
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+                ob_put_str(hbuf, hp, 4096, " = ")
+                lsp_fmt_type(s, i64_get(ap, 16), hbuf, hp, 4096, 0)
+            }
+            i = i + 1
+        }
+        // 7. Local variables / parameters in symbol table
+        let symcnt = gget(s, 176)
+        i = 0
+        while i < symcnt && i64_get(hp, 0) == 0 {
+            let smp = gget(s, 168) + __bit_shl(i, 6)
+            if i64_get(smp, 8) == idlen && mem_eq(src + i64_get(smp, 0), idbuf, idlen) {
+                if i64_get(smp, 24) != 0 { ob_put_str(hbuf, hp, 4096, "mut ") }
+                else { ob_put_str(hbuf, hp, 4096, "let ") }
+                ob_put_bytes(hbuf, hp, 4096, idbuf, idlen)
+                ob_put_str(hbuf, hp, 4096, ": ")
+                lsp_fmt_type(s, i64_get(smp, 16), hbuf, hp, 4096, 0)
+            }
+            i = i + 1
+        }
+    }
+
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+    ob_put_int(out, pos_p, cap, req_id)
+    let hlen = i64_get(hp, 0)
+    if hlen > 0 {
+        let md = __mem_alloc(4200)
+        let mp = __mem_alloc(8)
+        i64_set(mp, 0, 0)
+        ob_put_str(md, mp, 4200, "```avon\n")
+        ob_put_bytes(md, mp, 4200, hbuf, hlen)
+        ob_put_str(md, mp, 4200, "\n```")
+        ob_put_str(out, pos_p, cap, ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":")
+        ob_put_json_str(out, pos_p, cap, md, i64_get(mp, 0))
+        ob_put_str(out, pos_p, cap, "}}}")
+    } else {
+        ob_put_str(out, pos_p, cap, ",\"result\":null}")
+    }
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
+// ---- Go-to-Definition handler ----
+
+pub fn lsp_handle_definition(dp: i64, req_id: i64, line0: i64, col0: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    let idbuf = __mem_alloc(256)
+    let idlen = lsp_ident_at(i64_get(dp, 32), i64_get(dp, 40), line0, col0, idbuf, 256)
+    let s = i64_get(dp, 48)
+    mut found = false
+    mut d_mid: i64 = 0
+    mut d_ln: i64 = 1
+    mut d_cl: i64 = 1
+
+    if idlen > 0 && s != 0 {
+        let src = gget(s, 0)
+        // 1. Functions
+        let fcnt = gget(s, 112)
+        mut i: i64 = 0
+        while i < fcnt && !found {
+            let fp = fn_at(s, i)
+            if i64_get(fp, 8) == idlen && mem_eq(src + i64_get(fp, 0), idbuf, idlen) {
+                found = true
+                d_mid = i64_get(fp, 96)
+                d_ln = i64_get(fp, 56)
+                d_cl = i64_get(fp, 64)
+            }
+            i = i + 1
+        }
+        // 2. Structs
+        let scnt = gget(s, 936)
+        i = 0
+        while i < scnt && !found {
+            let sp = struct_at(s, i)
+            if i64_get(sp, 8) == idlen && mem_eq(src + i64_get(sp, 0), idbuf, idlen) {
+                found = true
+                d_mid = struct_owner(s, i)
+                d_ln = i64_get(sp, 48)
+                d_cl = i64_get(sp, 56)
+            }
+            i = i + 1
+        }
+        // 3. Enums
+        let ecnt = gget(s, 968)
+        i = 0
+        while i < ecnt && !found {
+            let ep = enum_at(s, i)
+            if i64_get(ep, 8) == idlen && mem_eq(src + i64_get(ep, 0), idbuf, idlen) {
+                found = true
+                d_mid = enum_owner(s, i)
+                d_ln = i64_get(ep, 48)
+                d_cl = i64_get(ep, 56)
+            }
+            i = i + 1
+        }
+        // 4. Traits
+        let tcnt = gget(s, 1592)
+        i = 0
+        while i < tcnt && !found {
+            let tp = trait_at(s, i)
+            if i64_get(tp, 8) == idlen && mem_eq(src + i64_get(tp, 0), idbuf, idlen) {
+                found = true
+                d_mid = i64_get(tp, 32)
+                let lc = i64_get(tp, 48)
+                d_ln = __bit_and(lc, 4294967295)
+                d_cl = __bit_shr(lc, 32)
+            }
+            i = i + 1
+        }
+        // 5. Constants
+        let ccnt = gget(s, 1560)
+        i = 0
+        while i < ccnt && !found {
+            let cp = const_at(s, i)
+            if i64_get(cp, 8) == idlen && mem_eq(src + i64_get(cp, 0), idbuf, idlen) {
+                found = true
+                d_mid = __bit_and(i64_get(cp, 48), 65535)
+                let lc = i64_get(cp, 56)
+                d_ln = __bit_and(lc, 4294967295)
+                d_cl = __bit_shr(lc, 32)
+            }
+            i = i + 1
+        }
+    }
+
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+    ob_put_int(out, pos_p, cap, req_id)
+    if found {
+        let ubuf = __mem_alloc(1024)
+        mut ulen: i64 = 0
+        if d_mid == 0 {
+            ulen = i64_get(dp, 8)
+            __mem_copy(ubuf, i64_get(dp, 0), ulen)
+        } else {
+            let mp = mod_at(s, d_mid)
+            ulen = lsp_path_to_uri(gget(s, 1216) + i64_get(mp, 0), i64_get(mp, 8), ubuf, 1024)
+        }
+        mut ln0 = d_ln - 1
+        mut cl0 = d_cl - 1
+        if ln0 < 0 { ln0 = 0 }
+        if cl0 < 0 { cl0 = 0 }
+        ob_put_str(out, pos_p, cap, ",\"result\":{\"uri\":")
+        ob_put_json_str(out, pos_p, cap, ubuf, ulen)
+        ob_put_str(out, pos_p, cap, ",\"range\":{\"start\":{\"line\":")
+        ob_put_int(out, pos_p, cap, ln0)
+        ob_put_str(out, pos_p, cap, ",\"character\":")
+        ob_put_int(out, pos_p, cap, cl0)
+        ob_put_str(out, pos_p, cap, "},\"end\":{\"line\":")
+        ob_put_int(out, pos_p, cap, ln0)
+        ob_put_str(out, pos_p, cap, ",\"character\":")
+        ob_put_int(out, pos_p, cap, cl0 + idlen)
+        ob_put_str(out, pos_p, cap, "}}}}")
+    } else {
+        ob_put_str(out, pos_p, cap, ",\"result\":null}")
+    }
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
+// ---- Main LSP stdio server loop ----
+
+pub fn run_lsp() {
+    let msg_cap: i64 = 1048576
+    let msg = __mem_alloc(msg_cap)
+    let out_cap: i64 = 1048576
+    let out = __mem_alloc(out_cap)
+    let docs = __mem_alloc(2048)
+    let dcnt_p = __mem_alloc(8)
+    i64_set(dcnt_p, 0, 0)
+
+    let meth = __mem_alloc(256)
+    let uri = __mem_alloc(1024)
+    let text = __mem_alloc(524288)
+    let ok_p = __mem_alloc(8)
+    let pos_p = __mem_alloc(8)
+    mut shutting_down = false
+
+    loop {
+        let mlen = lsp_read_msg(msg, msg_cap)
+        if mlen < 0 { break }
+        let m_n = json_get_str(msg, mlen, 0, "method", meth, 256)
+        let req_id = json_get_int(msg, mlen, 0, "id", ok_p)
+        let has_id = i64_get(ok_p, 0) != 0
+
+        if m_n < 0 { continue }
+
+        if str_eq_buf(meth, m_n, "initialize") {
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_int(out, pos_p, out_cap, req_id)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"0.8.0\"}}}")
+            lsp_send_json(out, i64_get(pos_p, 0))
+        } else if str_eq_buf(meth, m_n, "initialized") {
+            // notification: no response
+        } else if str_eq_buf(meth, m_n, "shutdown") {
+            shutting_down = true
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_int(out, pos_p, out_cap, req_id)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":null}")
+            lsp_send_json(out, i64_get(pos_p, 0))
+        } else if str_eq_buf(meth, m_n, "exit") {
+            if shutting_down { __exit(0) } else { __exit(1) }
+        } else if str_eq_buf(meth, m_n, "textDocument/didOpen") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let tlen = json_get_str(msg, mlen, 0, "text", text, 524288)
+            if ulen > 0 && tlen >= 0 {
+                let idx = lsp_doc_upsert(docs, dcnt_p, uri, ulen, text, tlen)
+                lsp_analyze_doc(docs + __bit_shl(idx, 6), out, out_cap)
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/didChange") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let tlen = json_get_str(msg, mlen, 0, "text", text, 524288)
+            if ulen > 0 && tlen >= 0 {
+                let idx = lsp_doc_upsert(docs, dcnt_p, uri, ulen, text, tlen)
+                lsp_analyze_doc(docs + __bit_shl(idx, 6), out, out_cap)
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/didSave") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            if ulen > 0 {
+                let tlen = json_get_str(msg, mlen, 0, "text", text, 524288)
+                if tlen >= 0 {
+                    let idx = lsp_doc_upsert(docs, dcnt_p, uri, ulen, text, tlen)
+                    lsp_analyze_doc(docs + __bit_shl(idx, 6), out, out_cap)
+                } else {
+                    let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+                    if idx >= 0 {
+                        lsp_analyze_doc(docs + __bit_shl(idx, 6), out, out_cap)
+                    }
+                }
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/didClose") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            if ulen > 0 {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
+                ob_put_json_str(out, pos_p, out_cap, uri, ulen)
+                ob_put_str(out, pos_p, out_cap, ",\"diagnostics\":[]}}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/hover") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let ppos = json_find_key_from(msg, mlen, 0, "position")
+            mut pstart: i64 = 0
+            if ppos > 0 { pstart = ppos }
+            let ln0 = json_get_int(msg, mlen, pstart, "line", ok_p)
+            let cl0 = json_get_int(msg, mlen, pstart, "character", ok_p)
+            let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+            if idx >= 0 {
+                lsp_handle_hover(docs + __bit_shl(idx, 6), req_id, ln0, cl0, out, out_cap)
+            } else {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+                ob_put_int(out, pos_p, out_cap, req_id)
+                ob_put_str(out, pos_p, out_cap, ",\"result\":null}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/definition") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let ppos = json_find_key_from(msg, mlen, 0, "position")
+            mut pstart: i64 = 0
+            if ppos > 0 { pstart = ppos }
+            let ln0 = json_get_int(msg, mlen, pstart, "line", ok_p)
+            let cl0 = json_get_int(msg, mlen, pstart, "character", ok_p)
+            let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+            if idx >= 0 {
+                lsp_handle_definition(docs + __bit_shl(idx, 6), req_id, ln0, cl0, out, out_cap)
+            } else {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+                ob_put_int(out, pos_p, out_cap, req_id)
+                ob_put_str(out, pos_p, out_cap, ",\"result\":null}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if has_id {
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_int(out, pos_p, out_cap, req_id)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":null}")
+            lsp_send_json(out, i64_get(pos_p, 0))
+        }
+    }
+}

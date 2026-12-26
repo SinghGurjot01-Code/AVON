@@ -10,6 +10,7 @@ import optimizer.optimizer
 import codegen.codegen
 import linker.pe_writer
 import linker.elf_writer
+import lsp.lsp
 
 pub fn has_av_ext(p: i64, n: i64) -> bool {
     if n < 3 { return false }
@@ -86,8 +87,12 @@ pub fn parse_av_toml(s: i64, has_out: bool) -> bool {
     if got_name && !has_out && gget(s, 728) == 0 && gget(s, 736) == 0 {
         let outp = gget(s, 448)
         __mem_copy(outp, nbuf, nlen)
-        __mem_copy(outp + nlen, __str_ptr(".exe"), 4)
-        gset(s, 456, nlen + 4)
+        if gget(s, 1536) == 1 {
+            gset(s, 456, nlen)
+        } else {
+            __mem_copy(outp + nlen, __str_ptr(".exe"), 4)
+            gset(s, 456, nlen + 4)
+        }
     }
     return true
 }
@@ -96,9 +101,15 @@ pub fn run_one_test(path_p: i64, path_len: i64) -> bool {
     let s = state_init()
     __mem_copy(gget(s, 432), path_p, path_len)
     gset(s, 440, path_len)
-    let rt = "av_run_tmp.exe"
-    __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
-    gset(s, 456, __str_len(rt))
+    if gget(s, 1536) == 1 {
+        let rt = "./av_run_tmp"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    } else {
+        let rt = "av_run_tmp.exe"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    }
     if !has_av_ext(gget(s, 432), gget(s, 440)) {
         diag_err(s, "E001", "test file must have the '.av' extension")
         return false
@@ -108,7 +119,11 @@ pub fn run_one_test(path_p: i64, path_len: i64) -> bool {
     if !ir_lower(s) { return false }
     if !opt_run(s) { return false }
     if !codegen_x64(s) { return false }
-    if !pe_build(s) { return false }
+    if gget(s, 1536) == 1 {
+        if !elf_build(s) { return false }
+    } else {
+        if !pe_build(s) { return false }
+    }
     if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
         diag_err(s, "E009", "unable to write test executable")
         return false
@@ -368,7 +383,7 @@ pub fn fmt_walk(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) ->
     __mem_copy(pat, path_p, path_len)
     mut plen = path_len
     if plen > 0 && u8_get(pat, plen - 1) != 92 && u8_get(pat, plen - 1) != 47 {
-        u8_set(pat, plen, 92)
+        u8_set(pat, plen, 47)
         plen = plen + 1
     }
     u8_set(pat, plen, 42)
@@ -411,7 +426,7 @@ pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
     }
     let pb = __mem_alloc(1024)
     __mem_copy(pb, name_p, name_len)
-    __mem_copy(pb + name_len, __str_ptr("\\src"), 4)
+    __mem_copy(pb + name_len, __str_ptr("/src"), 4)
     if __dir_create(pb, name_len + 4) < 0 {
         put_str(1, "error[E009]: failed to create src directory\n")
         return false
@@ -424,7 +439,7 @@ pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
     __mem_copy(tb + tl, name_p, name_len); tl = tl + name_len
     let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/main.av\"\n"
     __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
-    __mem_copy(pb + name_len, __str_ptr("\\av.toml"), 8)
+    __mem_copy(pb + name_len, __str_ptr("/av.toml"), 8)
     if __file_write(pb, name_len + 8, tb, tl) < 0 {
         put_str(1, "error[E009]: failed to write av.toml\n")
         return false
@@ -437,7 +452,7 @@ pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
     __mem_copy(mb + ml, name_p, name_len); ml = ml + name_len
     let m2 = "!\")\n}\n"
     __mem_copy(mb + ml, __str_ptr(m2), __str_len(m2)); ml = ml + __str_len(m2)
-    __mem_copy(pb + name_len, __str_ptr("\\src\\main.av"), 12)
+    __mem_copy(pb + name_len, __str_ptr("/src/main.av"), 12)
     if __file_write(pb, name_len + 12, mb, ml) < 0 {
         put_str(1, "error[E009]: failed to write src/main.av\n")
         return false
@@ -452,17 +467,25 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v0.7.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|new|clean [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v0.8.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        put_str(0, "avon 0.7.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+        if gget(s, 1536) == 1 {
+            put_str(0, "avon 0.8.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+        } else {
+            put_str(0, "avon 0.8.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+        }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v0.7.0 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av new   <project-name>\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v0.8.0 (modular self-hosted Stage 3)\nUsage:\n  av build [<file.av>] [-o <out>] [--target windows-x64|linux-x64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run   [<file.av>]\n  av check [<file.av>]\n  av test  [<file1.av> ...]\n  av fmt   [--check] [<file.av | dir>]\n  av new   <project-name>\n  av lsp   (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        return
+    }
+    if str_eq_buf(tmp, c1len, "lsp") {
+        run_lsp()
         return
     }
     if str_eq_buf(tmp, c1len, "new") {
@@ -504,7 +527,9 @@ fn main() {
     if str_eq_buf(tmp, c1len, "clean") {
         let rt1 = "av_run_tmp.exe"
         __file_delete(__str_ptr(rt1), __str_len(rt1))
-        let rt2 = "build\\binaries\\av_run_tmp.exe"
+        let rt1l = "av_run_tmp"
+        __file_delete(__str_ptr(rt1l), __str_len(rt1l))
+        let rt2 = "build/binaries/av_run_tmp.exe"
         __file_delete(__str_ptr(rt2), __str_len(rt2))
         if parse_av_toml(s, false) && gget(s, 456) > 0 {
             __file_delete(gget(s, 448), gget(s, 456))
@@ -611,9 +636,15 @@ fn main() {
         __exit(1)
     }
     if gget(s, 736) != 0 {
-        let rt = "av_run_tmp.exe"
-        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
-        gset(s, 456, __str_len(rt))
+        if gget(s, 1536) == 1 {
+            let rt = "./av_run_tmp"
+            __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+            gset(s, 456, __str_len(rt))
+        } else {
+            let rt = "av_run_tmp.exe"
+            __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+            gset(s, 456, __str_len(rt))
+        }
     } else if gget(s, 728) == 0 && !has_out {
         make_default_out(s)
     }

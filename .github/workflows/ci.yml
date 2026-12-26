@@ -1,4 +1,4 @@
-name: AVON CI (Windows x64 + Live Linux ELF64)
+name: AVON CI (Windows x64 + Live Linux ELF64 & Self-Host Fixpoint)
 
 on:
   push:
@@ -32,7 +32,7 @@ jobs:
       - name: Build Stage 3 modular self-hosted compiler & verify SHA-256 fixpoint
         run: .\tools\build\build_stage3.ps1
 
-      - name: Run Stage 3 test suite (253 tests)
+      - name: Run Stage 3 test suite (256 tests)
         run: |
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py
@@ -50,7 +50,7 @@ jobs:
           $global:LASTEXITCODE = 0
           Write-Host "[AVON CI] Portable path check passed (0 matches)."
 
-      - name: Cross-compile Linux x86-64 ELF64 suite & capture Windows parity baselines
+      - name: Cross-compile Linux x86-64 ELF64 suite, host compiler & capture Windows parity baselines
         run: |
           $Out = "build\linux_ci"
           $Exp = "$Out\expected"
@@ -117,7 +117,41 @@ jobs:
 
           .\build\compiler\av.exe build --target linux-x64 $fsAv -o "$Out\linux_fs_smoke"
           if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 build failed for linux_fs_smoke.av" }
-          Write-Host "[AVON CI] Cross-compiled linux_fs_smoke ($((Get-Item "$Out\linux_fs_smoke").Length) bytes)"
+
+          # Linux v0.8.0 syscall parity test: args, env, getdents64 (list_dir), fork+execve+wait4 (run_command)
+          $sysAv = "build\binaries\_ci_linux_sys_parity.av"
+          @(
+            'import std.env'
+            'import std.fs'
+            'import std.process'
+            ''
+            'fn main() {'
+            '    let a = args()'
+            '    print(a.len())'
+            '    print(a[1])'
+            '    print(a[2])'
+            '    print(var("AVON_CI_ENV").unwrap())'
+            '    print(var("AVON_DOES_NOT_EXIST_999").is_none())'
+            '    let d = "/tmp/avon_ci_dir"'
+            '    create_dir(d).unwrap()'
+            '    write_file("/tmp/avon_ci_dir/one.txt", "1").unwrap()'
+            '    let entries = read_dir(d).unwrap()'
+            '    print(entries.len())'
+            '    print(entries[0])'
+            '    remove_file("/tmp/avon_ci_dir/one.txt").unwrap()'
+            '    remove_dir(d).unwrap()'
+            '    print(run_command("exit 0").unwrap())'
+            '    print(run_command("exit 7").unwrap())'
+            '}'
+          ) -join "`n" | Set-Content -Encoding UTF8 $sysAv
+
+          .\build\compiler\av.exe build --target linux-x64 $sysAv -o "$Out\linux_sys_parity"
+          if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 build failed for linux_sys_parity.av" }
+
+          # Cross-compile the AVON Stage 3 compiler itself to native Linux x86-64 ELF64!
+          .\build\compiler\av.exe build --target linux-x64 compiler\main.av -o "$Out\av_linux_gen1"
+          if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 self-host cross-compile failed!" }
+          Write-Host "[AVON CI] Cross-compiled av_linux_gen1 ($((Get-Item "$Out\av_linux_gen1").Length) bytes)"
 
       - name: Upload Linux x86-64 ELF64 binaries
         uses: actions/upload-artifact@v4
@@ -127,10 +161,13 @@ jobs:
           retention-days: 7
 
   linux-x64-exec:
-    name: Linux x86-64 (Live Ubuntu Kernel Execution)
+    name: Linux x86-64 (Live Ubuntu Execution & Linux-on-Linux Fixpoint)
     needs: windows-x64
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download Linux x86-64 ELF64 binaries
         uses: actions/download-artifact@v4
         with:
@@ -142,7 +179,9 @@ jobs:
           chmod +x linux_ci/hello linux_ci/variables_and_types linux_ci/expressions \
             linux_ci/control_flow linux_ci/functions linux_ci/floats_strings_arrays \
             linux_ci/data_structures linux_ci/memory_and_errors linux_ci/borrowing_and_memory \
-            linux_ci/generics_impl_env_time linux_ci/traits_consts_fstrings linux_ci/unsafe_memory_arena_rc linux_ci/linux_fs_smoke
+            linux_ci/generics_impl_env_time linux_ci/traits_consts_fstrings linux_ci/unsafe_memory_arena_rc \
+            linux_ci/drop_fnptr_map_set linux_ci/net_http_threads_crypto \
+            linux_ci/linux_fs_smoke linux_ci/linux_sys_parity linux_ci/av_linux_gen1
 
           file_out=$(file linux_ci/hello)
           echo "$file_out"
@@ -155,23 +194,86 @@ jobs:
             exit 1
           fi
 
-      - name: Execute all 10 AVON examples natively & verify Windows/Linux parity
+      - name: Execute all 14 AVON examples natively & verify Windows/Linux parity
         run: |
           set -euo pipefail
           for name in hello variables_and_types expressions control_flow functions \
                       floats_strings_arrays data_structures memory_and_errors \
-                      borrowing_and_memory generics_impl_env_time traits_consts_fstrings unsafe_memory_arena_rc; do
+                      borrowing_and_memory generics_impl_env_time traits_consts_fstrings \
+                      unsafe_memory_arena_rc drop_fnptr_map_set net_http_threads_crypto; do
             echo "=== Running linux_ci/$name ==="
             "./linux_ci/$name" > "/tmp/out_$name.txt"
             diff -u "linux_ci/expected/$name.txt" "/tmp/out_$name.txt"
             echo "[PASS] $name (exact parity with Windows PE32+)"
           done
 
-      - name: Execute Linux std.fs syscall smoke test natively
+      - name: Execute Linux std.fs & v0.8.0 syscall parity tests natively
         run: |
           set -euo pipefail
-          rm -rf /tmp/avon_ci_fs
+          rm -rf /tmp/avon_ci_fs /tmp/avon_ci_dir
           ./linux_ci/linux_fs_smoke > /tmp/out_fs.txt
           printf "AVON Linux fs ok\n16\ntrue\ntrue\ntrue\nfalse\n" > /tmp/exp_fs.txt
           diff -u /tmp/exp_fs.txt /tmp/out_fs.txt
-          echo "[PASS] linux_fs_smoke (mkdir/open/write/read/stat/fstat/unlink/rmdir/mmap/munmap)"
+          echo "[PASS] linux_fs_smoke"
+
+          AVON_CI_ENV=hello_linux ./linux_ci/linux_sys_parity alpha beta > /tmp/out_sys.txt
+          printf "3\nalpha\nbeta\nhello_linux\ntrue\n1\none.txt\n0\n7\n" > /tmp/exp_sys.txt
+          diff -u /tmp/exp_sys.txt /tmp/out_sys.txt
+          echo "[PASS] linux_sys_parity (argc/argv, envp, getdents64, fork/execve/wait4)"
+
+      - name: Verify Native Linux-on-Linux Self-Hosting Fixpoint & av lsp
+        run: |
+          set -euo pipefail
+          ver=$(./linux_ci/av_linux_gen1 --version)
+          echo "[AVON Linux] $ver"
+          echo "$ver" | grep -q "x86_64-linux-elf64"
+
+          ./linux_ci/av_linux_gen1 build compiler/main.av -o /tmp/av_linux_gen2
+          /tmp/av_linux_gen2 build compiler/main.av -o /tmp/av_linux_gen3
+
+          h2=$(sha256sum /tmp/av_linux_gen2 | awk '{print $1}')
+          h3=$(sha256sum /tmp/av_linux_gen3 | awk '{print $1}')
+          echo "[AVON Linux] gen2: $(stat -c%s /tmp/av_linux_gen2) bytes  SHA256=$h2"
+          echo "[AVON Linux] gen3: $(stat -c%s /tmp/av_linux_gen3) bytes  SHA256=$h3"
+          test "$h2" = "$h3"
+          echo "[PASS] VERIFIED LINUX-ON-LINUX SELF-HOSTING FIXPOINT: SHA256(gen2) == SHA256(gen3)!"
+
+          out=$(/tmp/av_linux_gen2 run examples/hello_world/hello.av)
+          echo "[AVON Linux] av run hello.av -> $out"
+          test "$out" = "Hello, World!"
+
+          python3 - <<'PY'
+          import json, subprocess
+          def send(p, obj):
+              b = json.dumps(obj).encode("utf-8")
+              p.stdin.write(f"Content-Length: {len(b)}\r\n\r\n".encode("ascii") + b)
+              p.stdin.flush()
+          def recv(p):
+              clen = None
+              while True:
+                  ln = p.stdout.readline().decode("ascii").strip()
+                  if ln == "":
+                      if clen is not None:
+                          break
+                      continue
+                  if ln.lower().startswith("content-length:"):
+                      clen = int(ln.split(":", 1)[1].strip())
+              return json.loads(p.stdout.read(clen).decode("utf-8"))
+          p = subprocess.Popen(["/tmp/av_linux_gen2", "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+          send(p, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": None, "capabilities": {}}})
+          r = recv(p)
+          assert r["result"]["serverInfo"]["name"] == "avon-lsp", r
+          send(p, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+          uri = "file:///tmp/test_lsp.av"
+          send(p, {"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "avon", "version": 1, "text": "fn greet(n: i32) -> i32 { return n }\nfn main() { print(greet(1)) }\n"}}})
+          d = recv(p)
+          assert d["params"]["diagnostics"] == [], d
+          send(p, {"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 19}}})
+          h = recv(p)
+          assert "fn greet(n: i32) -> i32" in h["result"]["contents"]["value"], h
+          send(p, {"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
+          assert recv(p)["result"] is None
+          send(p, {"jsonrpc": "2.0", "method": "exit", "params": None})
+          assert p.wait(timeout=5) == 0
+          print("[PASS] Linux native av lsp (initialize, diagnostics, hover, shutdown/exit)")
+          PY

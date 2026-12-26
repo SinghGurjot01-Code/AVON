@@ -41,7 +41,7 @@ pub fn elf_build(s: i64) -> bool {
     let rdata_total = disp_off_in_rdata + 192 // 24 * 8B Linux Syscall Dispatch Table
     let bss_rva = align_up(rdata_rva + rdata_total, 4096)
 
-    mut bss_vs: i64 = 16
+    mut bss_vs: i64 = 32
     if gget(s, 592) != 0 { bss_vs = 4352 }
 
     // Section string table: "\0.text\0.rdata\0.bss\0.shstrtab\0" (29 bytes)

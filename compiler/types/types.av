@@ -125,6 +125,12 @@ pub fn put_esc_bytes(s: i64, p: i64, n: i64) {
     }
 }
 
+pub fn host_is_linux() -> bool {
+    let b = __mem_alloc(4096)
+    let n = __cwd_get(b, 4096)
+    return n > 0 && u8_get(b, 0) == 47
+}
+
 pub fn state_init() -> i64 {
     let s = __mem_alloc(4096)
     gset(s, 0, __mem_alloc(4194304))      // src 4 MiB (multi-module arena)
@@ -222,7 +228,7 @@ pub fn state_init() -> i64 {
     gset(s, 1512, 0)                      // subst_sp
     gset(s, 1520, __mem_alloc(8192))      // ptr_struct_gtid (1024 * 8B)
     gset(s, 1528, __mem_alloc(8192))      // ptr_enum_gtid (1024 * 8B)
-    gset(s, 1536, 0)                      // target_os (0=windows-x64, 1=linux-x64)
+    if host_is_linux() { gset(s, 1536, 1) } else { gset(s, 1536, 0) } // target_os (0=windows-x64, 1=linux-x64)
     gset(s, 1544, __mem_alloc(256))       // ptr_lin_offs (24 * 8B Linux syscall trampoline .text offsets)
     gset(s, 1552, __mem_alloc(32768))     // ptr_const (512 * 64B)
     gset(s, 1560, 0)                      // const_count
@@ -257,11 +263,34 @@ pub fn state_init() -> i64 {
     gset(s, 1760, __mem_alloc(16384))     // ptr_fn_is_lam (2048 * 8B)
     mem_zero(gget(s, 1760), 16384)
     gset(s, 1768, 0)                      // flag_ext_sys (CreateThread/LoadLibraryA/GetProcAddress)
+    gset(s, 1776, 0)                      // lsp_mode (0=CLI stderr, 1=LSP in-memory capture)
+    gset(s, 1784, __mem_alloc(32768))     // ptr_lsp_diags (512 * 64B)
+    gset(s, 1792, 0)                      // lsp_diag_count
+    gset(s, 1800, 0)                      // lsp_mem_src
+    gset(s, 1808, -1)                     // lsp_mem_len (-1 = read from disk)
     return s
+}
+
+pub fn lsp_record_diag(s: i64, code: str, msg: str, line: i64, col: i64) {
+    let cnt = gget(s, 1792)
+    if cnt >= 512 { return }
+    let p = gget(s, 1784) + __bit_shl(cnt, 6)
+    i64_set(p, 0, __str_ptr(code))
+    i64_set(p, 8, __str_len(code))
+    i64_set(p, 16, __str_ptr(msg))
+    i64_set(p, 24, __str_len(msg))
+    i64_set(p, 32, line)
+    i64_set(p, 40, col)
+    i64_set(p, 48, gget(s, 1232))
+    gset(s, 1792, cnt + 1)
 }
 
 pub fn diag_err(s: i64, code: str, msg: str) {
     gset(s, 464, 1)
+    if gget(s, 1776) != 0 {
+        lsp_record_diag(s, code, msg, 1, 1)
+        return
+    }
     put_str(1, "error[")
     put_str(1, code)
     put_str(1, "]: ")
@@ -347,6 +376,10 @@ pub fn diag_excerpt(s: i64, line: i64, col: i64) {
 
 pub fn diag_at(s: i64, code: str, msg: str, line: i64, col: i64) {
     gset(s, 464, 1)
+    if gget(s, 1776) != 0 {
+        lsp_record_diag(s, code, msg, line, col)
+        return
+    }
     put_str(1, "error[")
     put_str(1, code)
     put_str(1, "]: ")
@@ -361,6 +394,7 @@ pub fn diag_at(s: i64, code: str, msg: str, line: i64, col: i64) {
 
 pub fn diag_at_note(s: i64, code: str, msg: str, line: i64, col: i64, note: str, nline: i64) {
     diag_at(s, code, msg, line, col)
+    if gget(s, 1776) != 0 { return }
     put_str(1, "  = note: ")
     put_str(1, note)
     if nline > 0 { put_u64(s, 1, nline) }

@@ -2192,7 +2192,19 @@ pub fn load_and_parse_mod(s: i64, p_ptr: i64, p_len: i64, ln: i64, cl: i64) -> i
         diag_err(s, "E013", "source arena capacity exceeded")
         return -1
     }
-    let rlen = __file_read(p_ptr, p_len, gget(s, 0) + src_start, avail)
+    mut rlen: i64 = -1
+    if mid == 0 && gget(s, 1808) >= 0 {
+        rlen = gget(s, 1808)
+        if rlen > avail {
+            diag_err(s, "E013", "source arena capacity exceeded")
+            return -1
+        }
+        if rlen > 0 {
+            __mem_copy(gget(s, 0) + src_start, gget(s, 1800), rlen)
+        }
+    } else {
+        rlen = __file_read(p_ptr, p_len, gget(s, 0) + src_start, avail)
+    }
     if rlen < 0 {
         if mid == 0 { diag_err(s, "E009", "unable to read input source file") }
         else { diag_at(s, "E087", "imported module not found", ln, cl) }
@@ -2237,25 +2249,25 @@ pub fn resolve_std_mod(sub_ptr: i64, sub_len: i64, out_buf: i64) -> i64 {
     let exe_p = __mem_alloc(1024)
     let exe_n = __arg_copy(0, exe_p, 1023)
     let dlen = mod_dir_len(exe_p, exe_n)
-    // Candidate 1: <exe_dir>std\<subpath>
+    // Candidate 1: <exe_dir>std/<subpath>
     if dlen > 0 {
         __mem_copy(out_buf, exe_p, dlen)
-        __mem_copy(out_buf + dlen, __str_ptr("std\\"), 4)
+        __mem_copy(out_buf + dlen, __str_ptr("std/"), 4)
         __mem_copy(out_buf + dlen + 4, sub_ptr, sub_len)
         if __file_attrs(out_buf, dlen + 4 + sub_len) >= 0 { return dlen + 4 + sub_len }
-        // Candidate 2: <exe_dir>..\std\<subpath> (portable ZIP: bin\av.exe + std\)
+        // Candidate 2: <exe_dir>../std/<subpath> (portable archive: bin/av + std/)
         __mem_copy(out_buf, exe_p, dlen)
-        __mem_copy(out_buf + dlen, __str_ptr("..\\std\\"), 7)
+        __mem_copy(out_buf + dlen, __str_ptr("../std/"), 7)
         __mem_copy(out_buf + dlen + 7, sub_ptr, sub_len)
         if __file_attrs(out_buf, dlen + 7 + sub_len) >= 0 { return dlen + 7 + sub_len }
-        // Candidate 3: <exe_dir>..\..\std\<subpath> (repo: build\compiler\av.exe + std\)
+        // Candidate 3: <exe_dir>../../std/<subpath> (repo: build/compiler/av + std/)
         __mem_copy(out_buf, exe_p, dlen)
-        __mem_copy(out_buf + dlen, __str_ptr("..\\..\\std\\"), 10)
+        __mem_copy(out_buf + dlen, __str_ptr("../../std/"), 10)
         __mem_copy(out_buf + dlen + 10, sub_ptr, sub_len)
         if __file_attrs(out_buf, dlen + 10 + sub_len) >= 0 { return dlen + 10 + sub_len }
     }
-    // Fallback: std\<subpath> relative to working directory
-    let pfx = "std\\"
+    // Fallback: std/<subpath> relative to working directory
+    let pfx = "std/"
     __mem_copy(out_buf, __str_ptr(pfx), 4)
     __mem_copy(out_buf + 4, sub_ptr, sub_len)
     return 4 + sub_len
@@ -2673,56 +2685,56 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 let sbuf = __mem_alloc(256)
                 mut slen: i64 = 0
                 if str_eq_buf(src + s1_off, s1_len, "io") {
-                    let sub = "io\\io.av"
+                    let sub = "io/io.av"
                     __mem_copy(sbuf, __str_ptr(sub), 8); slen = 8
                 } else if str_eq_buf(src + s1_off, s1_len, "math") {
-                    let sub = "math\\math.av"
+                    let sub = "math/math.av"
                     __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
                 } else if str_eq_buf(src + s1_off, s1_len, "string") {
-                    let sub = "strings\\string.av"
+                    let sub = "strings/string.av"
                     __mem_copy(sbuf, __str_ptr(sub), 17); slen = 17
                 } else if str_eq_buf(src + s1_off, s1_len, "array") {
-                    let sub = "array\\array.av"
+                    let sub = "array/array.av"
                     __mem_copy(sbuf, __str_ptr(sub), 14); slen = 14
                 } else if str_eq_buf(src + s1_off, s1_len, "fs") {
-                    let sub = "filesystem\\fs.av"
+                    let sub = "filesystem/fs.av"
                     __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
                 } else if str_eq_buf(src + s1_off, s1_len, "path") {
-                    let sub = "path\\path.av"
+                    let sub = "path/path.av"
                     __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
                 } else if str_eq_buf(src + s1_off, s1_len, "collections") {
-                    let sub = "collections\\collections.av"
+                    let sub = "collections/collections.av"
                     __mem_copy(sbuf, __str_ptr(sub), 26); slen = 26
                 } else if str_eq_buf(src + s1_off, s1_len, "env") {
-                    let sub = "env\\env.av"
+                    let sub = "env/env.av"
                     __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
                 } else if str_eq_buf(src + s1_off, s1_len, "time") {
-                    let sub = "time\\time.av"
+                    let sub = "time/time.av"
                     __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
                 } else if str_eq_buf(src + s1_off, s1_len, "memory") {
-                    let sub = "memory\\memory.av"
+                    let sub = "memory/memory.av"
                     __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
                 } else if str_eq_buf(src + s1_off, s1_len, "process") {
-                    let sub = "process\\process.av"
+                    let sub = "process/process.av"
                     __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
                 } else if str_eq_buf(src + s1_off, s1_len, "net") {
-                    let sub = "networking\\net.av"
+                    let sub = "networking/net.av"
                     __mem_copy(sbuf, __str_ptr(sub), 17); slen = 17
                 } else if str_eq_buf(src + s1_off, s1_len, "http") {
-                    let sub = "networking\\http.av"
+                    let sub = "networking/http.av"
                     __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
                 } else if str_eq_buf(src + s1_off, s1_len, "thread") {
-                    let sub = "concurrency\\thread.av"
+                    let sub = "concurrency/thread.av"
                     __mem_copy(sbuf, __str_ptr(sub), 21); slen = 21
                 } else if str_eq_buf(src + s1_off, s1_len, "sync") {
-                    let sub = "sync\\sync.av"
+                    let sub = "sync/sync.av"
                     __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
                 } else if str_eq_buf(src + s1_off, s1_len, "crypto") {
-                    let sub = "crypto\\crypto.av"
+                    let sub = "crypto/crypto.av"
                     __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
                 } else {
                     __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
-                    u8_set(sbuf, slen, 92); slen = slen + 1
+                    u8_set(sbuf, slen, 47); slen = slen + 1
                     __mem_copy(sbuf + slen, src + s1_off, s1_len); slen = slen + s1_len
                     __mem_copy(sbuf + slen, __str_ptr(".av"), 3); slen = slen + 3
                 }
@@ -2734,7 +2746,7 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 if dlen > 0 { __mem_copy(pbuf, cur_p, dlen); plen = dlen }
                 mut k: i64 = 0
                 while k < scnt {
-                    if k > 0 { u8_set(pbuf, plen, 92); plen = plen + 1 }
+                    if k > 0 { u8_set(pbuf, plen, 47); plen = plen + 1 }
                     let so = i64_get(seg_offs, __bit_shl(k, 3))
                     let sl = i64_get(seg_lens, __bit_shl(k, 3))
                     __mem_copy(pbuf + plen, src + so, sl)
@@ -2751,7 +2763,7 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     if rdlen > 0 { __mem_copy(pbuf, root_p, rdlen); rlen2 = rdlen }
                     k = 0
                     while k < scnt {
-                        if k > 0 { u8_set(pbuf, rlen2, 92); rlen2 = rlen2 + 1 }
+                        if k > 0 { u8_set(pbuf, rlen2, 47); rlen2 = rlen2 + 1 }
                         let so = i64_get(seg_offs, __bit_shl(k, 3))
                         let sl = i64_get(seg_lens, __bit_shl(k, 3))
                         __mem_copy(pbuf + rlen2, src + so, sl)

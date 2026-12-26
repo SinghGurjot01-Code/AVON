@@ -1,7 +1,7 @@
 {
   "name": "avon-lang",
-  "version": "0.7.0",
-  "description": "AVON native compiled programming language toolchain (Windows x86-64) by LaRoft",
+  "version": "0.8.0",
+  "description": "AVON native compiled programming language toolchain (Windows & Linux x86-64) by LaRoft",
   "license": "MIT OR Apache-2.0",
   "author": "LaRoft",
   "homepage": "https://github.com/SinghGurjot01-Code/AVON#readme",
@@ -24,7 +24,8 @@
     "README.md"
   ],
   "os": [
-    "win32"
+    "win32",
+    "linux"
   ],
   "cpu": [
     "x64"

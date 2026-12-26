@@ -1,4 +1,4 @@
-name: AVON Release (Windows x64)
+name: AVON Release (Windows x64 + Linux x64)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.4.1)'
+        description: 'Release tag (e.g. v0.8.0)'
         required: true
         type: string
 
@@ -15,8 +15,8 @@ permissions:
   contents: write
 
 jobs:
-  release-windows-x64:
-    name: Build, Verify & Publish AVON Release
+  build-windows-x64:
+    name: Build & Package Windows x86-64
     runs-on: windows-latest
     defaults:
       run:
@@ -40,22 +40,109 @@ jobs:
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py
 
-      - name: Package portable release ZIP & SHA256SUMS
-        run: .\tools\build\package_release.ps1
+      - name: Package portable Windows release ZIP & cross-compile Linux seed
+        run: |
+          .\tools\build\package_release.ps1
+          New-Item -ItemType Directory -Force -Path build\linux_rel | Out-Null
+          .\build\compiler\av.exe build --target linux-x64 compiler\main.av -o build\linux_rel\av_linux_gen1
+          if ($LASTEXITCODE -ne 0) { throw "Linux cross-compile failed" }
 
-      - name: Publish GitHub Release
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/releases
+
+      - name: Upload Linux bootstrap compiler
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-gen1
+          path: build/linux_rel/av_linux_gen1
+
+  build-linux-x64:
+    name: Build, Verify Fixpoint & Package Linux x86-64
+    needs: build-windows-x64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux bootstrap compiler
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-gen1
+          path: linux_rel
+
+      - name: Verify Linux-on-Linux self-hosting fixpoint & package tar.gz
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then tag="${{ github.ref_name }}"; fi
+
+          chmod +x linux_rel/av_linux_gen1
+          ./linux_rel/av_linux_gen1 build compiler/main.av -o linux_rel/av_gen2
+          ./linux_rel/av_gen2 build compiler/main.av -o linux_rel/av_gen3
+          h2=$(sha256sum linux_rel/av_gen2 | awk '{print toupper($1)}')
+          h3=$(sha256sum linux_rel/av_gen3 | awk '{print toupper($1)}')
+          echo "Linux gen2 SHA256: $h2"
+          echo "Linux gen3 SHA256: $h3"
+          test "$h2" = "$h3"
+
+          out=$(./linux_rel/av_gen2 run examples/hello_world/hello.av)
+          test "$out" = "Hello, World!"
+
+          stage="linux_rel/stage"
+          mkdir -p "$stage/bin"
+          cp linux_rel/av_gen2 "$stage/bin/av"
+          chmod 0755 "$stage/bin/av"
+          cp -r std examples docs editors "$stage/"
+          cp README.md CHANGELOG.md LICENSE LICENSE-MIT LICENSE-APACHE "$stage/"
+
+          mkdir -p dist_linux
+          tarball="avon-${tag}-linux-x86_64.tar.gz"
+          tar -czf "dist_linux/${tarball}" -C "$stage" .
+          tgz_hash=$(sha256sum "dist_linux/${tarball}" | awk '{print toupper($1)}')
+          printf "%s  %s\n%s  bin/av\n" "$tgz_hash" "$tarball" "$h2" > dist_linux/SHA256SUMS_LINUX.txt
+          cat dist_linux/SHA256SUMS_LINUX.txt
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist_linux
+
+  publish-release:
+    name: Publish Dual-Platform GitHub Release
+    needs: [build-windows-x64, build-linux-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: rel_win
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: rel_lin
+
+      - name: Combine SHA256SUMS & publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $zip = (Resolve-Path "dist\releases\avon-$tag-windows-x86_64.zip").Path
-          $sums = (Resolve-Path dist\releases\SHA256SUMS.txt).Path
-          $notes = (Resolve-Path "dist\releases\RELEASE_NOTES_$tag.md").Path
-          if (-not $zip -or -not $notes) { throw "Release artifacts missing under dist\releases for $tag" }
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then tag="${{ github.ref_name }}"; fi
 
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zip $sums --clobber
-          } else {
-            gh release create $tag $zip $sums --title "AVON $tag" --notes-file $notes
-          }
+          zip="rel_win/avon-${tag}-windows-x86_64.zip"
+          tgz="rel_lin/avon-${tag}-linux-x86_64.tar.gz"
+          notes="rel_win/RELEASE_NOTES_${tag}.md"
+          cat rel_win/SHA256SUMS.txt rel_lin/SHA256SUMS_LINUX.txt > SHA256SUMS.txt
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$zip" "$tgz" SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" "$zip" "$tgz" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes"
+          fi

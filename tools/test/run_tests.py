@@ -8,6 +8,7 @@ integration, CLI (build/run/check), determinism, and regression checks within th
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import struct
@@ -172,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V070 = "avon 0.7." in _ver_out
+    IS_V080 = "avon 0.8." in _ver_out
+    IS_V070 = IS_V080 or ("avon 0.7." in _ver_out)
     IS_V065 = IS_V070 or ("avon 0.6.5" in _ver_out)
     IS_V060 = IS_V065 or ("avon 0.6." in _ver_out)
     IS_V050 = IS_V060 or ("avon 0.5." in _ver_out)
@@ -187,7 +189,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V070:
+        if IS_V080:
+            exp_ver = "avon 0.8."
+        elif IS_V070:
             exp_ver = "avon 0.7."
         elif IS_V060:
             exp_ver = "avon 0.6."
@@ -3606,6 +3610,148 @@ fn main() {
                                 test("v070/std_net_tcp_and_udp_loopback", t_v070_std_net_tcp_and_udp_loopback)
                                 test("v070/std_http_client_and_server", t_v070_std_http_client_and_server)
                                 test("v070/std_crypto_and_example_linux_elf64", t_v070_std_crypto_and_example_linux_elf64)
+
+                                if IS_V080:
+                                    def t_v080_lsp_initialize_diagnostics_hover_definition():
+                                        def send_msg(proc, obj):
+                                            body = json.dumps(obj).encode("utf-8")
+                                            hdr = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                                            proc.stdin.write(hdr + body)
+                                            proc.stdin.flush()
+
+                                        def read_msg(proc):
+                                            clen = None
+                                            while True:
+                                                line = proc.stdout.readline()
+                                                if not line:
+                                                    raise AssertionError("Unexpected EOF from av lsp")
+                                                s = line.decode("ascii", errors="replace").strip()
+                                                if s == "":
+                                                    if clen is not None:
+                                                        break
+                                                    continue
+                                                if s.lower().startswith("content-length:"):
+                                                    clen = int(s.split(":", 1)[1].strip())
+                                            raw = proc.stdout.read(clen)
+                                            return json.loads(raw.decode("utf-8"))
+
+                                        proc = subprocess.Popen(
+                                            [AV_EXE, "lsp"],
+                                            cwd=ROOT,
+                                            stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE,
+                                        )
+                                        try:
+                                            send_msg(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": None, "capabilities": {}}})
+                                            r_init = read_msg(proc)
+                                            assert r_init["id"] == 1
+                                            caps = r_init["result"]["capabilities"]
+                                            assert caps["hoverProvider"] is True and caps["definitionProvider"] is True
+                                            assert r_init["result"]["serverInfo"]["name"] == "avon-lsp"
+
+                                            send_msg(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+
+                                            doc_uri = "file:///" + os.path.join(OUT_DIR, "lsp_sample.av").replace("\\", "/")
+                                            valid_src = (
+                                                "struct Point {\n"
+                                                "    x: i32,\n"
+                                                "    y: i32,\n"
+                                                "}\n"
+                                                "fn add_vals(a: i32, b: i32) -> i32 {\n"
+                                                "    return a + b\n"
+                                                "}\n"
+                                                "fn main() {\n"
+                                                "    let p = Point { x: 1, y: 2 }\n"
+                                                "    let r = add_vals(p.x, p.y)\n"
+                                                "    print(r)\n"
+                                                "}\n"
+                                            )
+                                            send_msg(proc, {
+                                                "jsonrpc": "2.0",
+                                                "method": "textDocument/didOpen",
+                                                "params": {"textDocument": {"uri": doc_uri, "languageId": "avon", "version": 1, "text": valid_src}},
+                                            })
+                                            r_diag1 = read_msg(proc)
+                                            assert r_diag1["method"] == "textDocument/publishDiagnostics"
+                                            assert r_diag1["params"]["diagnostics"] == [], r_diag1
+
+                                            # Hover on add_vals call at line 9 (0-based), col 14
+                                            send_msg(proc, {
+                                                "jsonrpc": "2.0",
+                                                "id": 2,
+                                                "method": "textDocument/hover",
+                                                "params": {"textDocument": {"uri": doc_uri}, "position": {"line": 9, "character": 14}},
+                                            })
+                                            r_hov_fn = read_msg(proc)
+                                            assert "fn add_vals(a: i32, b: i32) -> i32" in r_hov_fn["result"]["contents"]["value"], r_hov_fn
+
+                                            # Hover on Point at line 8 (0-based), col 13
+                                            send_msg(proc, {
+                                                "jsonrpc": "2.0",
+                                                "id": 3,
+                                                "method": "textDocument/hover",
+                                                "params": {"textDocument": {"uri": doc_uri}, "position": {"line": 8, "character": 13}},
+                                            })
+                                            r_hov_st = read_msg(proc)
+                                            assert "struct Point { x: i32, y: i32 }" in r_hov_st["result"]["contents"]["value"], r_hov_st
+
+                                            # Go-to-definition on add_vals call at line 9 -> declares on line 4 (0-based)
+                                            send_msg(proc, {
+                                                "jsonrpc": "2.0",
+                                                "id": 4,
+                                                "method": "textDocument/definition",
+                                                "params": {"textDocument": {"uri": doc_uri}, "position": {"line": 9, "character": 14}},
+                                            })
+                                            r_def = read_msg(proc)
+                                            assert r_def["result"]["uri"] == doc_uri
+                                            assert r_def["result"]["range"]["start"]["line"] == 4, r_def
+
+                                            # didChange with immutable reassignment error -> E020 diagnostic on line 2 (0-based)
+                                            bad_src = "fn main() {\n    let x = 10\n    x = 20\n}\n"
+                                            send_msg(proc, {
+                                                "jsonrpc": "2.0",
+                                                "method": "textDocument/didChange",
+                                                "params": {"textDocument": {"uri": doc_uri, "version": 2}, "contentChanges": [{"text": bad_src}]},
+                                            })
+                                            r_diag2 = read_msg(proc)
+                                            diags2 = r_diag2["params"]["diagnostics"]
+                                            assert len(diags2) >= 1 and diags2[0]["code"] == "E020" and diags2[0]["range"]["start"]["line"] == 2, r_diag2
+
+                                            send_msg(proc, {"jsonrpc": "2.0", "id": 5, "method": "shutdown", "params": None})
+                                            r_shut = read_msg(proc)
+                                            assert r_shut["id"] == 5 and r_shut["result"] is None
+                                            send_msg(proc, {"jsonrpc": "2.0", "method": "exit", "params": None})
+                                            rc = proc.wait(timeout=5)
+                                            assert rc == 0, f"av lsp exit code {rc}"
+                                        finally:
+                                            if proc.poll() is None:
+                                                proc.kill()
+                                        return "initialize + didOpen + hover(fn/struct) + definition + didChange(E020) + shutdown/exit ok"
+
+                                    def t_v080_cross_compile_self_linux_elf64():
+                                        out_elf = os.path.join(OUT_DIR, "av_linux_self_test")
+                                        c = run([AV_EXE, "build", "--target", "linux-x64", os.path.join(ROOT, "compiler", "main.av"), "-o", out_elf])
+                                        assert c.returncode == 0, c.stderr
+                                        elf = parse_elf64(out_elf)
+                                        assert elf["entry"] == 0x401000 and elf["size"] > 500000
+                                        return f"compiler/main.av -> static Linux ELF64 ({elf['size']}B) ok"
+
+                                    def t_v080_installer_open_command_and_vscode():
+                                        ps1 = open(os.path.join(ROOT, "tools", "scripts", "install.ps1"), encoding="utf-8").read()
+                                        assert "shell\\open\\command" in ps1 and "DefaultIcon" in ps1 and "laroft.avon-lang-" in ps1
+                                        inst_js = open(os.path.join(ROOT, "dist", "npm", "scripts", "install.js"), encoding="utf-8").read()
+                                        assert "shell\\\\open\\\\command" in inst_js and "DefaultIcon" in inst_js and "laroft.avon-lang-" in inst_js
+                                        assert "linux-x86_64.tar.gz" in inst_js
+                                        ext_js = os.path.join(ROOT, "editors", "vscode", "extension.js")
+                                        assert os.path.isfile(ext_js)
+                                        r = run(["node", "--check", ext_js])
+                                        assert r.returncode == 0, r.stderr
+                                        return "install.ps1 + npm install.js (shell\\open\\command + Linux + VS Code) + extension.js syntax ok"
+
+                                    test("v080/lsp_initialize_diagnostics_hover_definition", t_v080_lsp_initialize_diagnostics_hover_definition)
+                                    test("v080/cross_compile_self_linux_elf64", t_v080_cross_compile_self_linux_elf64)
+                                    test("v080/installer_open_command_and_vscode", t_v080_installer_open_command_and_vscode)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

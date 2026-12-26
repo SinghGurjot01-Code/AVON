@@ -114,7 +114,7 @@ pub fn remove_dir(path: str) -> Result<bool, str> {
 
 pub fn list_dir(path: str) -> Result<Vec<str>, str> {
     let n_path = path.len() as i64
-    mut pat = str_concat(path, "\\*")
+    mut pat = str_concat(path, "/*")
     if n_path > 0 {
         let last = path.byte_at(n_path - 1)
         if last == 92 || last == 47 {

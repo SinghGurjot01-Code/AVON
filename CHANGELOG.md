@@ -3,6 +3,25 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.8.0] — 2026-12-26 (Native Linux x86-64 Host Compiler, Pure-AVON `av lsp` & Windows/npm Installer Fix)
+
+### Added
+- **Linux x86-64 Syscall Parity & Native Linux Host Compiler:**
+  - Captured Linux kernel `argc`/`argv`/`envp` at `_start` (`compiler/codegen/codegen.av`), bumped ELF64 `.bss` minimum to 32 bytes (`compiler/linker/elf_writer.av`), and added native Linux x86-64 stubs (`tools/scripts/gen_v080_linux_stubs.py`) for `__arg_count` (`#14`), `__arg_len` (`#15`), `__arg_copy` (`#16`), `__run_exe` (`#21`, via `fork` + `execve("/bin/sh", ["-c", cmd], envp)` + `wait4`), `__dir_list` (`#26`, via `open` + `getdents64` + `close`), and `__env_get` (`#30`).
+  - Set Linux `CreateFileA` trampoline output mode to `0755` (`0x1ED`) so ELF64 binaries emitted by `av build` / `av run` on Linux are immediately executable without `chmod +x`.
+  - Switched compiler and `std.fs::list_dir` internal path separators to cross-platform `/` (`47`) and added runtime host-OS detection (`host_is_linux()` via `__cwd_get`) so `av` automatically targets `linux-x64` on Linux (`x86_64-linux-elf64`) and `windows-x64` on Windows (`x86_64-windows-pe32+`).
+  - Added live **Linux-on-Linux self-hosting fixpoint** (`av_linux_gen2 == av_linux_gen3`), Linux syscall parity (`argc`/`argv`/`envp`/`getdents64`/`fork`+`execve`+`wait4`), all 14 Windows/Linux parity examples, and dual-platform release archives (`avon-v0.8.0-windows-x86_64.zip` + `avon-v0.8.0-linux-x86_64.tar.gz`) in [.github/workflows/ci.yml](.github/workflows/ci.yml) and [.github/workflows/release.yml](.github/workflows/release.yml).
+- **Pure-AVON Language Server (`av lsp`) & Zero-Dependency VS Code Client:**
+  - Added in-memory root source & silent LSP diagnostic capture hooks in [compiler/types/types.av](compiler/types/types.av) and [compiler/parser/parser.av](compiler/parser/parser.av).
+  - Implemented [compiler/lsp/lsp.av](compiler/lsp/lsp.av) (12th Stage 3 compiler module) speaking `Content-Length`-framed JSON-RPC 2.0 over stdio: `initialize`, `initialized`, `shutdown`, `exit`, `textDocument/didOpen`, `didChange`, `didSave`, `didClose`, `textDocument/publishDiagnostics`, `textDocument/hover`, and `textDocument/definition`.
+  - Wired `av lsp` into [compiler/main.av](compiler/main.av) and created [editors/vscode/extension.js](editors/vscode/extension.js) + updated [editors/vscode/package.json](editors/vscode/package.json) (`v0.8.0`, `avon.serverPath` setting, live red squiggles, hover signatures, and go-to-definition with zero external npm dependencies).
+- **Permanent Windows/npm Installer Fix & Linux npm Support:**
+  - Updated [tools/scripts/install.ps1](tools/scripts/install.ps1) and [dist/npm/scripts/install.js](dist/npm/scripts/install.js) to register `HKCU:\Software\Classes\AVON.SourceFile\shell\open\command` (VS Code `Code.exe` if detected, else `notepad.exe`) so double-clicking `.av` files opens cleanly without Windows wiping the `.av` File Explorer icon.
+  - Updated [dist/npm/package.json](dist/npm/package.json), [dist/npm/bin/av.js](dist/npm/bin/av.js), and [dist/npm/scripts/install.js](dist/npm/scripts/install.js) to support both `win32-x64` and `linux-x64` and auto-install the bundled `editors/vscode` extension when VS Code is detected.
+- **Tests & Verified `v0.8.0` 3-Generation Stage 3 Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **256/256 passed** (`113/113` on `av1`).
+  - Windows fixpoint `av3_gen1.exe` == `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,313,792 B`, SHA-256 `7E8ED56DB87FCD063A5935CCD845A90A68CC489EE18183A4E2B231D1D2A1FEAA`.
+
 ## [0.7.0] — 2026-12-26 (Networking `std.net`/`std.http`, Concurrency `std.thread`/`std.sync` & Audited OS-Backed `std.crypto`)
 
 ### Added
