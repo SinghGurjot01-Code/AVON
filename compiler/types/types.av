@@ -275,6 +275,10 @@ pub fn state_init() -> i64 {
     gset(s, 1848, 0)                      // dep_str_len
     gset(s, 1856, 0)                      // opt_dce_count
     gset(s, 1864, 0)                      // opt_alg_count
+    gset(s, 1872, 0)                      // warn_count
+    gset(s, 1880, 0)                      // deny_warnings (--deny-warnings)
+    gset(s, 1888, __mem_alloc(131072))    // ptr_sym_flags (16384 * 8B: 1=read, 2=mut, 4=nowarn)
+    mem_zero(gget(s, 1888), 131072)
     return s
 }
 
@@ -291,7 +295,7 @@ pub fn dep_lookup(s: i64, name_p: i64, name_len: i64) -> i64 {
     return -1
 }
 
-pub fn lsp_record_diag(s: i64, code: str, msg: str, line: i64, col: i64) {
+pub fn lsp_record_diag_sev(s: i64, code: str, msg: str, line: i64, col: i64, sev: i64) {
     let cnt = gget(s, 1792)
     if cnt >= 512 { return }
     let p = gget(s, 1784) + __bit_shl(cnt, 6)
@@ -302,7 +306,12 @@ pub fn lsp_record_diag(s: i64, code: str, msg: str, line: i64, col: i64) {
     i64_set(p, 32, line)
     i64_set(p, 40, col)
     i64_set(p, 48, gget(s, 1232))
+    i64_set(p, 56, sev)
     gset(s, 1792, cnt + 1)
+}
+
+pub fn lsp_record_diag(s: i64, code: str, msg: str, line: i64, col: i64) {
+    lsp_record_diag_sev(s, code, msg, line, col, 1)
 }
 
 pub fn diag_err(s: i64, code: str, msg: str) {
@@ -419,6 +428,142 @@ pub fn diag_at_note(s: i64, code: str, msg: str, line: i64, col: i64, note: str,
     put_str(1, note)
     if nline > 0 { put_u64(s, 1, nline) }
     put_nl(1)
+}
+
+pub fn diag_warn_at(s: i64, code: str, msg: str, line: i64, col: i64) {
+    gset(s, 1872, gget(s, 1872) + 1)
+    if gget(s, 1776) != 0 {
+        lsp_record_diag_sev(s, code, msg, line, col, 2)
+        return
+    }
+    put_str(1, "warning[")
+    put_str(1, code)
+    put_str(1, "]: ")
+    put_str(1, msg)
+    put_str(1, " at line ")
+    put_u64(s, 1, line)
+    put_str(1, ", col ")
+    put_u64(s, 1, col)
+    put_nl(1)
+    diag_excerpt(s, line, col)
+}
+
+pub fn diag_warn_at_note(s: i64, code: str, msg: str, line: i64, col: i64, note: str, nline: i64) {
+    diag_warn_at(s, code, msg, line, col)
+    if gget(s, 1776) != 0 { return }
+    put_str(1, "  = note: ")
+    put_str(1, note)
+    if nline > 0 { put_u64(s, 1, nline) }
+    put_nl(1)
+}
+
+pub fn put_type_full(s: i64, is_err: i64, ty: i64) {
+    if ty >= 1 && ty <= 16 {
+        put_str(is_err, ty_name(ty))
+        return
+    }
+    if ty >= 17 {
+        let tp = gget(s, 792) + __bit_shl(ty, 5)
+        let k = i64_get(tp, 0)
+        let a = i64_get(tp, 8)
+        let b = i64_get(tp, 16)
+        if k == 1 {
+            put_str(is_err, "[")
+            put_type_full(s, is_err, a)
+            put_str(is_err, "; ")
+            put_u64(s, is_err, b)
+            put_str(is_err, "]")
+            return
+        }
+        if k == 2 {
+            put_str(is_err, "[")
+            put_type_full(s, is_err, a)
+            put_str(is_err, "]")
+            return
+        }
+        if k == 3 {
+            let sp = gget(s, 928) + __bit_shl(a, 6)
+            put_bytes(is_err, gget(s, 0) + i64_get(sp, 0), i64_get(sp, 8))
+            return
+        }
+        if k == 4 {
+            let ep = gget(s, 960) + __bit_shl(a, 6)
+            put_bytes(is_err, gget(s, 0) + i64_get(ep, 0), i64_get(ep, 8))
+            return
+        }
+        if k == 5 {
+            put_str(is_err, "(...)")
+            return
+        }
+        if k == 7 {
+            put_str(is_err, "Option<")
+            put_type_full(s, is_err, a)
+            put_str(is_err, ">")
+            return
+        }
+        if k == 8 {
+            put_str(is_err, "Result<")
+            put_type_full(s, is_err, a)
+            put_str(is_err, ", ")
+            put_type_full(s, is_err, b)
+            put_str(is_err, ">")
+            return
+        }
+        if k == 9 {
+            put_str(is_err, "Box<")
+            put_type_full(s, is_err, a)
+            put_str(is_err, ">")
+            return
+        }
+        if k == 10 {
+            put_str(is_err, "&")
+            put_type_full(s, is_err, a)
+            return
+        }
+        if k == 11 {
+            put_str(is_err, "&mut ")
+            put_type_full(s, is_err, a)
+            return
+        }
+        if k == 12 {
+            put_str(is_err, "Vec<")
+            put_type_full(s, is_err, a)
+            put_str(is_err, ">")
+            return
+        }
+        if k == 14 {
+            put_str(is_err, "*const ")
+            put_type_full(s, is_err, a)
+            return
+        }
+        if k == 15 {
+            put_str(is_err, "*mut ")
+            put_type_full(s, is_err, a)
+            return
+        }
+        if k == 16 {
+            put_str(is_err, "fn(...)")
+            return
+        }
+    }
+    put_str(is_err, "<type>")
+}
+
+pub fn diag_type_mismatch(s: i64, ln: i64, cl: i64, exp: i64, found: i64) {
+    diag_at(s, "E021", "type mismatch (only lossless same-signedness widening is implicit)", ln, cl)
+    if gget(s, 1776) != 0 { return }
+    if exp > 0 && found > 0 {
+        put_str(1, "  = note: expected '")
+        put_type_full(s, 1, exp)
+        put_str(1, "', found '")
+        put_type_full(s, 1, found)
+        put_str(1, "'\n")
+        if exp >= 2 && exp <= 16 && exp != 14 && found >= 2 && found <= 16 && found != 14 {
+            put_str(1, "  = help: use an explicit 'as ")
+            put_type_full(s, 1, exp)
+            put_str(1, "' cast if conversion is intended\n")
+        }
+    }
 }
 
 pub fn ty_is_signed(t: i64) -> bool { return t >= 2 && t <= 6 }

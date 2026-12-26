@@ -345,7 +345,8 @@ class AvonLspClient {
           d.range.end.line,
           d.range.end.character
         );
-        const diag = new vscode.Diagnostic(range, d.message, vscode.DiagnosticSeverity.Error);
+        const sev = d.severity === 2 ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
+        const diag = new vscode.Diagnostic(range, d.message, sev);
         diag.source = d.source || "avon";
         if (d.code) diag.code = d.code;
         return diag;

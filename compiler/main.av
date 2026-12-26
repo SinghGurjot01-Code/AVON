@@ -151,7 +151,7 @@ pub fn parse_av_toml_inner(s: i64, has_out: bool, set_entry: bool) -> bool {
             in_deps = str_eq_buf(tbuf + ls + 1, se - (ls + 1), "dependencies")
             continue
         }
-        mut ks = ls
+        let ks = ls
         mut ke = ks
         while ke < le && u8_get(tbuf, ke) != 61 && u8_get(tbuf, ke) != 32 && u8_get(tbuf, ke) != 9 { ke = ke + 1 }
         mut q1 = ke
@@ -643,7 +643,7 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v1.1.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v1.1.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
@@ -657,7 +657,7 @@ fn main() {
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v1.1.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>]\n  av check   [<file.av>]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name>\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v1.1.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name>\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "lsp") {
@@ -768,6 +768,7 @@ fn main() {
     mut i: i64 = 2
     while i < argc {
         let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--deny-warnings") { gset(s, 1880, 1); i = i + 1; continue }
         if gget(s, 728) == 0 && gget(s, 736) == 0 {
             if str_eq_buf(tmp, alen, "-o") {
                 i = i + 1
@@ -853,6 +854,10 @@ fn main() {
     if !parse_program(s) { __exit(1) }
     if gget(s, 712) != 0 { emit_ast(s) }
     if !sem_check(s) { __exit(1) }
+    if gget(s, 1880) != 0 && gget(s, 1872) > 0 {
+        diag_err(s, "W000", "aborting due to warnings (--deny-warnings)")
+        __exit(1)
+    }
 
     if gget(s, 728) != 0 {
         put_str(0, "Checked ")

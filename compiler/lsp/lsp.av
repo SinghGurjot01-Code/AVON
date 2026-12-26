@@ -481,7 +481,11 @@ pub fn lsp_publish_diags(dp: i64, s: i64, out: i64, cap: i64) {
             ob_put_int(out, pos_p, cap, ln0)
             ob_put_str(out, pos_p, cap, ",\"character\":")
             ob_put_int(out, pos_p, cap, cl0 + 1)
-            ob_put_str(out, pos_p, cap, "}},\"severity\":1,\"source\":\"avon\",\"code\":")
+            ob_put_str(out, pos_p, cap, "}},\"severity\":")
+            mut sev = i64_get(ep, 56)
+            if sev == 0 { sev = 1 }
+            ob_put_int(out, pos_p, cap, sev)
+            ob_put_str(out, pos_p, cap, ",\"source\":\"avon\",\"code\":")
             ob_put_json_str(out, pos_p, cap, i64_get(ep, 0), i64_get(ep, 8))
             ob_put_str(out, pos_p, cap, ",\"message\":")
             ob_put_json_str(out, pos_p, cap, i64_get(ep, 16), i64_get(ep, 24))

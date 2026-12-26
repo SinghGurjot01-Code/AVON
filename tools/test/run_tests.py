@@ -4203,6 +4203,99 @@ fn main() {
                                                     test("v110/regalloc_imm_and_overflow_safety", t_v110_regalloc_imm_and_overflow_safety)
                                                     test("v110/av_package_and_iss_generation", t_v110_av_package_and_iss_generation)
 
+                                                    def t_v120_warnings_W001_W002_W003_and_deny():
+                                                        # 1. Clean program with _-prefix, Box guard, mutated mut, and &mut borrow -> 0 warnings
+                                                        clean_src = os.path.join(OUT_DIR, "v120_clean.av")
+                                                        with open(clean_src, "w", encoding="utf-8") as f:
+                                                            f.write("""fn bump(x: &mut i32) {
+    *x = *x + 1
+}
+
+fn main() {
+    let _ignored = 99
+    let _guard = Box::new(7)
+    let kept = Box::new(11)
+    mut n: i32 = 10
+    bump(&mut n)
+    mut m: i32 = 1
+    m = m + n
+    print(m)
+}
+""")
+                                                        rc = run([AV_EXE, "check", "--deny-warnings", clean_src])
+                                                        assert rc.returncode == 0 and "warning[" not in rc.stderr, rc.stderr
+
+                                                        # 2. Program with W001 (unused), W002 (unnecessary mut), W003 (unreachable)
+                                                        warn_src = os.path.join(OUT_DIR, "v120_warns.av")
+                                                        with open(warn_src, "w", encoding="utf-8") as f:
+                                                            f.write("""fn helper() -> i32 {
+    let unused_val = 42
+    mut not_mutated = 7
+    return not_mutated
+    let dead_stmt = 1
+}
+
+fn main() {
+    print(helper())
+}
+""")
+                                                        r_ok = run([AV_EXE, "check", warn_src])
+                                                        assert r_ok.returncode == 0, r_ok.stderr
+                                                        assert "warning[W001]" in r_ok.stderr, r_ok.stderr
+                                                        assert "warning[W002]" in r_ok.stderr, r_ok.stderr
+                                                        assert "warning[W003]" in r_ok.stderr, r_ok.stderr
+
+                                                        r_deny = run([AV_EXE, "check", "--deny-warnings", warn_src])
+                                                        assert r_deny.returncode == 1 and "error[W000]" in r_deny.stderr, r_deny.stderr
+
+                                                        # 3. Compiler itself passes --deny-warnings with 0 warnings
+                                                        r_self = run([AV_EXE, "check", "--deny-warnings", os.path.join(ROOT, "compiler", "main.av")])
+                                                        assert r_self.returncode == 0 and "warning[" not in r_self.stderr, r_self.stderr
+                                                        return "W001/W002/W003, _/Box suppression, --deny-warnings & 0-warning self-compile ok"
+
+                                                    def t_v120_diag_type_mismatch_expected_found():
+                                                        src1 = os.path.join(OUT_DIR, "v120_e021_int.av")
+                                                        with open(src1, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let a: i64 = 10\n    let b: i32 = a\n    print(b)\n}\n")
+                                                        r1 = run([AV_EXE, "check", src1])
+                                                        assert r1.returncode != 0
+                                                        assert "error[E021]:" in r1.stderr, r1.stderr
+                                                        assert "expected 'i32', found 'i64'" in r1.stderr, r1.stderr
+                                                        assert "use an explicit 'as i32' cast" in r1.stderr, r1.stderr
+
+                                                        src2 = os.path.join(OUT_DIR, "v120_e021_struct.av")
+                                                        with open(src2, "w", encoding="utf-8") as f:
+                                                            f.write("struct Foo { x: i32 }\nstruct Bar { x: i32 }\nfn take(f: &Foo) { print(f.x) }\nfn main() {\n    let b = Bar { x: 1 }\n    take(&b)\n}\n")
+                                                        r2 = run([AV_EXE, "check", src2])
+                                                        assert r2.returncode != 0
+                                                        assert "expected '&Foo', found '&Bar'" in r2.stderr, r2.stderr
+                                                        return "E021 expected/found type notes & scalar cast help ok"
+
+                                                    def t_v120_lsp_warning_severity_2():
+                                                        def lsp_frame(obj):
+                                                            body = json.dumps(obj).encode("utf-8")
+                                                            return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+
+                                                        src_uri = "file:///" + os.path.join(OUT_DIR, "v120_lsp_warn.av").replace("\\", "/")
+                                                        code_text = "fn main() {\n    let unused_x = 1\n    mut y = 2\n    print(y)\n}\n"
+                                                        payload = (
+                                                            lsp_frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": src_uri, "languageId": "avon", "version": 1, "text": code_text}}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+                                                            + lsp_frame({"jsonrpc": "2.0", "method": "exit", "params": None})
+                                                        )
+                                                        proc = subprocess.run([AV_EXE, "lsp"], input=payload, capture_output=True, timeout=15)
+                                                        assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+                                                        out = proc.stdout.decode("utf-8", "replace")
+                                                        assert '"textDocument/publishDiagnostics"' in out, out
+                                                        assert '"severity":2' in out and '"code":"W001"' in out and '"code":"W002"' in out, out
+                                                        return "av lsp emits severity:2 for W001 & W002 ok"
+
+                                                    test("v120/warnings_W001_W002_W003_and_deny", t_v120_warnings_W001_W002_W003_and_deny)
+                                                    test("v120/diag_type_mismatch_expected_found", t_v120_diag_type_mismatch_expected_found)
+                                                    test("v120/lsp_warning_severity_2", t_v120_lsp_warning_severity_2)
+
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
     for name, ok, detail in results:
