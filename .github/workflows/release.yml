@@ -40,6 +40,18 @@ jobs:
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py
 
+      - name: Ensure Inno Setup 6 (ISCC.exe) is available
+        run: |
+          $found = (Get-Command iscc -ErrorAction SilentlyContinue) -or
+            (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -or
+            (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")
+          if (-not $found) {
+            Write-Host "[AVON] Installing Inno Setup 6 via Chocolatey..."
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "[AVON] Inno Setup 6 already installed."
+          }
+
       - name: Package portable Windows release ZIP & cross-compile Linux seed
         run: |
           .\tools\build\package_release.ps1
