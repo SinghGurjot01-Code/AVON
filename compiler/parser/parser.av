@@ -493,6 +493,149 @@ pub fn parse_struct_lit(s: i64, nlen: i64, noff: i64, ln: i64, cl: i64) -> i64 {
     return idx
 }
 
+pub fn parse_match_pat(s: i64, out: i64) -> bool {
+    let pt = cur_tok(s)
+    let pln = i64_get(pt, 8)
+    let pcl = i64_get(pt, 16)
+    let pk = i64_get(pt, 0)
+    mut pkind: i64 = 0
+    mut pval: i64 = 0
+    mut pval2: i64 = 0
+    mut bstart: i64 = 0
+    mut bcnt: i64 = 0
+    if pk == 1 {
+        let nlen = i64_get(pt, 24)
+        let noff = i64_get(pt, 32)
+        tok_adv(s)
+        if cur_kind(s) == 59 {
+            tok_adv(s)
+            let vt = cur_tok(s)
+            if i64_get(vt, 0) != 1 {
+                diag_at(s, "E006", "expected variant name after '::'", i64_get(vt, 8), i64_get(vt, 16))
+                return false
+            }
+            let voff = i64_get(vt, 32)
+            let vlen = i64_get(vt, 24)
+            tok_adv(s)
+            pkind = 6
+            pval = __bit_or(noff, __bit_shl(nlen, 32))
+            pval2 = __bit_or(voff, __bit_shl(vlen, 32))
+            if cur_kind(s) == 4 {
+                tok_adv(s)
+                skip_nl(s)
+                bstart = gget(s, 1032)
+                if cur_kind(s) != 5 {
+                    loop {
+                        skip_nl(s)
+                        let bt = cur_tok(s)
+                        if i64_get(bt, 0) != 1 {
+                            diag_at(s, "E006", "expected binding name or '_' in match pattern", i64_get(bt, 8), i64_get(bt, 16))
+                            return false
+                        }
+                        let bn_off = i64_get(bt, 32)
+                        let bn_len = i64_get(bt, 24)
+                        let bi = gget(s, 1032)
+                        if bi >= 16384 { diag_err(s, "E013", "match binding buffer exceeded"); return false }
+                        let bp = bind_at(s, bi)
+                        i64_set(bp, 0, bn_off)
+                        i64_set(bp, 8, bn_len)
+                        i64_set(bp, 16, 0)
+                        if str_eq_buf(gget(s, 0) + bn_off, bn_len, "_") { i64_set(bp, 24, 1) } else { i64_set(bp, 24, 0) }
+                        gset(s, 1032, bi + 1)
+                        bcnt = bcnt + 1
+                        tok_adv(s)
+                        skip_nl(s)
+                        if cur_kind(s) == 43 { tok_adv(s) }
+                        else if cur_kind(s) == 5 { break }
+                        else {
+                            let t2 = cur_tok(s)
+                            diag_at(s, "E006", "expected ',' or ')' in match pattern", i64_get(t2, 8), i64_get(t2, 16))
+                            return false
+                        }
+                    }
+                }
+                tok_adv(s)
+            }
+        } else if str_eq_buf(gget(s, 0) + noff, nlen, "_") {
+            pkind = 1
+        } else if str_eq_buf(gget(s, 0) + noff, nlen, "None") {
+            pkind = 8
+        } else if (str_eq_buf(gget(s, 0) + noff, nlen, "Some") || str_eq_buf(gget(s, 0) + noff, nlen, "Ok") || str_eq_buf(gget(s, 0) + noff, nlen, "Error")) && cur_kind(s) == 4 {
+            if str_eq_buf(gget(s, 0) + noff, nlen, "Some") { pkind = 7 }
+            else if str_eq_buf(gget(s, 0) + noff, nlen, "Ok") { pkind = 9 }
+            else { pkind = 10 }
+            tok_adv(s)
+            skip_nl(s)
+            let bt = cur_tok(s)
+            if i64_get(bt, 0) != 1 {
+                diag_at(s, "E006", "expected binding name or '_' in pattern", i64_get(bt, 8), i64_get(bt, 16))
+                return false
+            }
+            let bn_off = i64_get(bt, 32)
+            let bn_len = i64_get(bt, 24)
+            let bi = gget(s, 1032)
+            if bi >= 16384 { diag_err(s, "E013", "match binding buffer exceeded"); return false }
+            let bp = bind_at(s, bi)
+            i64_set(bp, 0, bn_off)
+            i64_set(bp, 8, bn_len)
+            i64_set(bp, 16, 0)
+            if str_eq_buf(gget(s, 0) + bn_off, bn_len, "_") { i64_set(bp, 24, 1) } else { i64_set(bp, 24, 0) }
+            gset(s, 1032, bi + 1)
+            bstart = bi
+            bcnt = 1
+            tok_adv(s)
+            skip_nl(s)
+            if cur_kind(s) != 5 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E006", "expected ')' in match pattern", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+        } else {
+            diag_at(s, "E076", "invalid match pattern (use '_', literal, Some/None/Ok/Error, or Enum::Variant)", pln, pcl)
+            return false
+        }
+    } else if pk == 12 || pk == 13 {
+        pkind = 2
+        if pk == 12 { pval = 1 } else { pval = 0 }
+        tok_adv(s)
+    } else if pk == 14 {
+        pkind = 3
+        pval = i64_get(pt, 32)
+        pval2 = 0
+        tok_adv(s)
+    } else if pk == 18 {
+        tok_adv(s)
+        let t2 = cur_tok(s)
+        if i64_get(t2, 0) != 14 {
+            diag_at(s, "E076", "expected integer after '-' in match pattern", i64_get(t2, 8), i64_get(t2, 16))
+            return false
+        }
+        pkind = 3
+        pval = i64_get(t2, 32)
+        pval2 = 1
+        tok_adv(s)
+    } else if pk == 15 {
+        pkind = 4
+        pval = i64_get(pt, 32)
+        tok_adv(s)
+    } else if pk == 3 {
+        pkind = 5
+        pval = i64_get(pt, 32)
+        pval2 = i64_get(pt, 24)
+        tok_adv(s)
+    } else {
+        diag_at(s, "E076", "expected match pattern", pln, pcl)
+        return false
+    }
+    i64_set(out, 0, pkind)
+    i64_set(out, 8, pval)
+    i64_set(out, 16, pval2)
+    i64_set(out, 24, bstart)
+    i64_set(out, 32, bcnt)
+    return true
+}
+
 pub fn parse_match(s: i64, is_expr: bool) -> i64 {
     let mt = cur_tok(s)
     let mln = i64_get(mt, 8)
@@ -511,6 +654,7 @@ pub fn parse_match(s: i64, is_expr: bool) -> i64 {
     }
     tok_adv(s)
     let arm_tmp = __mem_alloc(8192) // 128 arms * 64B
+    let alt_buf = __mem_alloc(1024) // up to 16 or-pattern alternatives * 64B
     mut acnt: i64 = 0
     loop {
         while cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
@@ -523,139 +667,39 @@ pub fn parse_match(s: i64, is_expr: bool) -> i64 {
         let pt = cur_tok(s)
         let pln = i64_get(pt, 8)
         let pcl = i64_get(pt, 16)
-        let pk = i64_get(pt, 0)
-        mut pkind: i64 = 0
-        mut pval: i64 = 0
-        mut pval2: i64 = 0
-        mut bstart: i64 = 0
-        mut bcnt: i64 = 0
-        if pk == 1 {
-            let nlen = i64_get(pt, 24)
-            let noff = i64_get(pt, 32)
-            tok_adv(s)
-            if cur_kind(s) == 59 {
-                // EnumName::Variant[(b0, b1, ...)]
-                tok_adv(s)
-                let vt = cur_tok(s)
-                if i64_get(vt, 0) != 1 {
-                    diag_at(s, "E006", "expected variant name after '::'", i64_get(vt, 8), i64_get(vt, 16))
-                    return -1
-                }
-                let voff = i64_get(vt, 32)
-                let vlen = i64_get(vt, 24)
-                tok_adv(s)
-                pkind = 6
-                pval = __bit_or(noff, __bit_shl(nlen, 32))
-                pval2 = __bit_or(voff, __bit_shl(vlen, 32))
-                if cur_kind(s) == 4 {
-                    tok_adv(s)
-                    skip_nl(s)
-                    bstart = gget(s, 1032)
-                    if cur_kind(s) != 5 {
-                        loop {
-                            skip_nl(s)
-                            let bt = cur_tok(s)
-                            if i64_get(bt, 0) != 1 {
-                                diag_at(s, "E006", "expected binding name or '_' in match pattern", i64_get(bt, 8), i64_get(bt, 16))
-                                return -1
-                            }
-                            let bn_off = i64_get(bt, 32)
-                            let bn_len = i64_get(bt, 24)
-                            let bi = gget(s, 1032)
-                            if bi >= 16384 { diag_err(s, "E013", "match binding buffer exceeded"); return -1 }
-                            let bp = bind_at(s, bi)
-                            i64_set(bp, 0, bn_off)
-                            i64_set(bp, 8, bn_len)
-                            i64_set(bp, 16, 0)
-                            if str_eq_buf(gget(s, 0) + bn_off, bn_len, "_") { i64_set(bp, 24, 1) } else { i64_set(bp, 24, 0) }
-                            gset(s, 1032, bi + 1)
-                            bcnt = bcnt + 1
-                            tok_adv(s)
-                            skip_nl(s)
-                            if cur_kind(s) == 43 { tok_adv(s) }
-                            else if cur_kind(s) == 5 { break }
-                            else {
-                                let t2 = cur_tok(s)
-                                diag_at(s, "E006", "expected ',' or ')' in match pattern", i64_get(t2, 8), i64_get(t2, 16))
-                                return -1
-                            }
-                        }
-                    }
-                    tok_adv(s)
-                }
-            } else if str_eq_buf(gget(s, 0) + noff, nlen, "_") {
-                pkind = 1
-            } else if str_eq_buf(gget(s, 0) + noff, nlen, "None") {
-                pkind = 8
-            } else if (str_eq_buf(gget(s, 0) + noff, nlen, "Some") || str_eq_buf(gget(s, 0) + noff, nlen, "Ok") || str_eq_buf(gget(s, 0) + noff, nlen, "Error")) && cur_kind(s) == 4 {
-                if str_eq_buf(gget(s, 0) + noff, nlen, "Some") { pkind = 7 }
-                else if str_eq_buf(gget(s, 0) + noff, nlen, "Ok") { pkind = 9 }
-                else { pkind = 10 }
-                tok_adv(s)
-                skip_nl(s)
-                let bt = cur_tok(s)
-                if i64_get(bt, 0) != 1 {
-                    diag_at(s, "E006", "expected binding name or '_' in pattern", i64_get(bt, 8), i64_get(bt, 16))
-                    return -1
-                }
-                let bn_off = i64_get(bt, 32)
-                let bn_len = i64_get(bt, 24)
-                let bi = gget(s, 1032)
-                if bi >= 16384 { diag_err(s, "E013", "match binding buffer exceeded"); return -1 }
-                let bp = bind_at(s, bi)
-                i64_set(bp, 0, bn_off)
-                i64_set(bp, 8, bn_len)
-                i64_set(bp, 16, 0)
-                if str_eq_buf(gget(s, 0) + bn_off, bn_len, "_") { i64_set(bp, 24, 1) } else { i64_set(bp, 24, 0) }
-                gset(s, 1032, bi + 1)
-                bstart = bi
-                bcnt = 1
-                tok_adv(s)
-                skip_nl(s)
-                if cur_kind(s) != 5 {
-                    let t2 = cur_tok(s)
-                    diag_at(s, "E006", "expected ')' in match pattern", i64_get(t2, 8), i64_get(t2, 16))
-                    return -1
-                }
-                tok_adv(s)
-            } else {
-                diag_at(s, "E076", "invalid match pattern (use '_', literal, Some/None/Ok/Error, or Enum::Variant)", pln, pcl)
-                return -1
-            }
-        } else if pk == 12 || pk == 13 {
-            pkind = 2
-            if pk == 12 { pval = 1 } else { pval = 0 }
-            tok_adv(s)
-        } else if pk == 14 {
-            pkind = 3
-            pval = i64_get(pt, 32)
-            pval2 = 0 // is_neg
-            tok_adv(s)
-        } else if pk == 18 {
-            tok_adv(s)
-            let t2 = cur_tok(s)
-            if i64_get(t2, 0) != 14 {
-                diag_at(s, "E076", "expected integer after '-' in match pattern", i64_get(t2, 8), i64_get(t2, 16))
-                return -1
-            }
-            pkind = 3
-            pval = i64_get(t2, 32)
-            pval2 = 1 // is_neg
-            tok_adv(s)
-        } else if pk == 15 {
-            pkind = 4
-            pval = i64_get(pt, 32)
-            tok_adv(s)
-        } else if pk == 3 {
-            pkind = 5
-            pval = i64_get(pt, 32)
-            pval2 = i64_get(pt, 24)
-            tok_adv(s)
-        } else {
-            diag_at(s, "E076", "expected match pattern", pln, pcl)
-            return -1
-        }
+        if !parse_match_pat(s, alt_buf) { return -1 }
+        mut alt_cnt: i64 = 1
         skip_nl(s)
+        while cur_kind(s) == 51 {
+            if i64_get(alt_buf, 32) > 0 || i64_get(alt_buf, 0) == 1 {
+                diag_at(s, "E076", "bindings and '_' are not allowed in '|' or-patterns", pln, pcl)
+                return -1
+            }
+            tok_adv(s)
+            skip_nl(s)
+            if alt_cnt >= 16 {
+                diag_at(s, "E013", "too many alternatives in '|' match pattern", pln, pcl)
+                return -1
+            }
+            let ap_alt = alt_buf + __bit_shl(alt_cnt, 6)
+            if !parse_match_pat(s, ap_alt) { return -1 }
+            if i64_get(ap_alt, 32) > 0 || i64_get(ap_alt, 0) == 1 {
+                diag_at(s, "E076", "bindings and '_' are not allowed in '|' or-patterns", pln, pcl)
+                return -1
+            }
+            alt_cnt = alt_cnt + 1
+            skip_nl(s)
+        }
+        mut guard: i64 = -1
+        if cur_kind(s) == 33 {
+            tok_adv(s)
+            let saved_ag = gget(s, 1056)
+            gset(s, 1056, 0)
+            guard = parse_expr(s)
+            gset(s, 1056, saved_ag)
+            if guard < 0 { return -1 }
+            skip_nl(s)
+        }
         if cur_kind(s) != 60 {
             let t2 = cur_tok(s)
             diag_at(s, "E006", "expected '=>' after match pattern", i64_get(t2, 8), i64_get(t2, 16))
@@ -722,17 +766,23 @@ pub fn parse_match(s: i64, is_expr: bool) -> i64 {
             gset(s, 1056, saved_a2)
         }
         if body < 0 { return -1 }
-        if acnt >= 128 { diag_err(s, "E013", "match arm count exceeded"); return -1 }
-        let ap = arm_tmp + __bit_shl(acnt, 6)
-        i64_set(ap, 0, pkind)
-        i64_set(ap, 8, pval)
-        i64_set(ap, 16, __bit_or(bstart, __bit_shl(bcnt, 32)))
-        i64_set(ap, 24, pval2)
-        i64_set(ap, 32, body)
-        i64_set(ap, 40, pln)
-        i64_set(ap, 48, pcl)
-        i64_set(ap, 56, body_is_blk)
-        acnt = acnt + 1
+        let w56 = __bit_or(body_is_blk, __bit_shl(guard + 1, 1))
+        mut ai: i64 = 0
+        while ai < alt_cnt {
+            if acnt >= 128 { diag_err(s, "E013", "match arm count exceeded"); return -1 }
+            let src_a = alt_buf + __bit_shl(ai, 6)
+            let ap = arm_tmp + __bit_shl(acnt, 6)
+            i64_set(ap, 0, i64_get(src_a, 0))
+            i64_set(ap, 8, i64_get(src_a, 8))
+            i64_set(ap, 16, __bit_or(i64_get(src_a, 24), __bit_shl(i64_get(src_a, 32), 32)))
+            i64_set(ap, 24, i64_get(src_a, 16))
+            i64_set(ap, 32, body)
+            i64_set(ap, 40, pln)
+            i64_set(ap, 48, pcl)
+            i64_set(ap, 56, w56)
+            acnt = acnt + 1
+            ai = ai + 1
+        }
         if cur_kind(s) == 43 { tok_adv(s) }
     }
     tok_adv(s) // consume '}'

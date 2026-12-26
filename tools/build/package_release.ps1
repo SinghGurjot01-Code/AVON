@@ -1,9 +1,9 @@
-﻿# AVON v1.2.0 Release Packager (Windows x86-64)
+﻿# AVON v1.3.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "1.2.0"
+$Version = "1.3.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage3.ps1 first."
@@ -84,16 +84,16 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 @'
-# AVON v__VERSION__ — Compiler Excellence
+# AVON v__VERSION__ — Language Maturity
 
-**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 17-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
+**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 18-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
 
 ## Highlights
-- **Compiler Warnings & Sharper Diagnostics:** New `W001` (unused local), `W002` (unnecessary `mut`), and `W003` (unreachable statement) warnings, `--deny-warnings` strict gate, `E021` expected/found type notes with cast hints, and `av lsp` `severity: 2` warning squiggles in VS Code (`LaRoft.avon-lang`).
-- **Safety-Preserving A-IR Optimizer:** Small scalar leaf-function inlining (`--release`), straight-line scalar copy propagation, direct-store fusion, and local dead-store elimination — shrinking the self-hosted compiler binary by **-21.6%** vs `v1.1.0` while keeping **100% checked integer overflow and bounds traps enabled**.
-- **PE32+ Header CheckSum & ARM64 Register Caching:** Standard PE32+ `OptionalHeader.CheckSum` (verified via Windows `imagehlp!CheckSumMappedFile`) and ARM64 loop-weighted callee-saved register allocation (`x19`–`x22`) across `linux-arm64`, `macos-arm64`, and `android-arm64`.
-- **Opt-In VS Code Integration & Refreshed Docs:** Updated `ROADMAP.md` (`v1.2.0`–`v2.0.0`), `docs/TUTORIAL.md`, `docs/INSTALL.md`, and safe opt-in VS Code extension installation in `avon_setup.iss` and `install.ps1`.
-- **Verified Fixpoints & Tests:** `388/388` automated tests (`275/275` Stage 3 + `113/113` Stage 1), 0 warnings under `av check --deny-warnings compiler/main.av`.
+- **Actionable Trait & Generic Constraint Diagnostics:** Upgraded `E100` (missing trait method), `E101` (trait signature mismatch), `E102` (unknown trait), and `E103` (unsatisfied trait bound) with concrete type/trait/method `note:` and `help:` guidance.
+- **Pattern-Matching Ergonomics:** Added `|` or-patterns (`1 | 2 | 3 =>`, `Color::Red | Color::Blue =>`) and `if` match guards (`Some(x) if x > 10 =>`) with sound exhaustiveness checking.
+- **Typed Error Helpers on `Option<T>` & `Result<T, E>`:** Added `expect`, `ok_or`, `unwrap_or_else`, `map` on `Option<T>` and `expect`, `unwrap_err`, `ok`, `unwrap_or_else`, `map`, `map_err` on `Result<T, E>` across both x86-64 and ARM64 backends.
+- **Richer `av lsp` & VS Code Integration:** Extracted shared `compiler/fmt/fmt.av` (18th compiler module) and added `textDocument/references`, `textDocument/rename`, and `textDocument/formatting` in `av lsp` and `LaRoft.avon-lang` (`1.3.0`).
+- **Verified Fixpoints & Tests:** `392/392` automated tests (`279/279` Stage 3 + `113/113` Stage 1), 0 warnings under `av check --deny-warnings compiler/main.av`.
 
 ## Verified Windows Checksums (SHA-256)
 - `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`

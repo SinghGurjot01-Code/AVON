@@ -9,6 +9,7 @@ import lexer.lexer
 import ast.ast
 import parser.parser
 import semantic.semantic
+import fmt.fmt
 
 // ---- Exact-byte stdin reader (Stage 2 compatible, zero extra intrinsics) ----
 
@@ -977,10 +978,22 @@ pub fn lsp_handle_completion(dp: i64, req_id: i64, line0: i64, col0: i64, out: i
             lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_some", 2, "fn(&self) -> bool", pfx, plen)
             lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_none", 2, "fn(&self) -> bool", pfx, plen)
             lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap", 2, "fn(self) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap_or", 2, "fn(self, def: T) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap_or_else", 2, "fn(self, f: fn() -> T) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "expect", 2, "fn(self, msg: str) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "ok_or", 2, "fn(self, err: E) -> Result<T, E>", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "map", 2, "fn(self, f: fn(T) -> U) -> Option<U>", pfx, plen)
         } else if ty_is_result(s, rty) {
             lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_ok", 2, "fn(&self) -> bool", pfx, plen)
             lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_err", 2, "fn(&self) -> bool", pfx, plen)
             lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap", 2, "fn(self) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap_or", 2, "fn(self, def: T) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap_or_else", 2, "fn(self, f: fn(E) -> T) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap_err", 2, "fn(self) -> E", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "expect", 2, "fn(self, msg: str) -> T", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "ok", 2, "fn(self) -> Option<T>", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "map", 2, "fn(self, f: fn(T) -> U) -> Result<U, E>", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "map_err", 2, "fn(self, f: fn(E) -> F) -> Result<T, F>", pfx, plen)
         }
     } else {
         if s != 0 {
@@ -1053,6 +1066,163 @@ pub fn lsp_handle_completion(dp: i64, req_id: i64, line0: i64, col0: i64, out: i
     lsp_send_json(out, i64_get(pos_p, 0))
 }
 
+// ---- References, Rename & Formatting handlers (v1.3.0) ----
+
+pub fn lsp_valid_ident(p: i64, n: i64) -> bool {
+    if n <= 0 { return false }
+    if !is_alpha(u8_get(p, 0)) { return false }
+    mut i: i64 = 1
+    while i < n {
+        if !is_alnum(u8_get(p, i)) { return false }
+        i = i + 1
+    }
+    return kw_lookup(p, n) == 1
+}
+
+pub fn lsp_handle_references(dp: i64, req_id: i64, line0: i64, col0: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    let text = i64_get(dp, 32)
+    let tlen = i64_get(dp, 40)
+    let idbuf = __mem_alloc(256)
+    let idlen = lsp_ident_at(text, tlen, line0, col0, idbuf, 256)
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+    ob_put_int(out, pos_p, cap, req_id)
+    ob_put_str(out, pos_p, cap, ",\"result\":[")
+    if idlen > 0 {
+        let ls = state_init()
+        gset(ls, 1776, 1)
+        let lsrc = gget(ls, 0)
+        __mem_copy(lsrc, text, tlen)
+        gset(ls, 8, tlen)
+        lex_all(ls)
+        let tb = gget(ls, 24)
+        let tcnt = gget(ls, 32)
+        let uri_p = i64_get(dp, 0)
+        let uri_l = i64_get(dp, 8)
+        mut emitted: i64 = 0
+        mut i: i64 = 0
+        while i < tcnt {
+            let tp = tb + __bit_shl(i, 6)
+            if i64_get(tp, 0) == 1 && i64_get(tp, 24) == idlen && mem_eq(lsrc + i64_get(tp, 32), idbuf, idlen) {
+                mut ln0 = i64_get(tp, 8) - 1
+                mut cl0 = i64_get(tp, 16) - 1
+                if ln0 < 0 { ln0 = 0 }
+                if cl0 < 0 { cl0 = 0 }
+                if emitted > 0 { ob_put_ch(out, pos_p, cap, 44) }
+                ob_put_str(out, pos_p, cap, "{\"uri\":")
+                ob_put_json_str(out, pos_p, cap, uri_p, uri_l)
+                ob_put_str(out, pos_p, cap, ",\"range\":{\"start\":{\"line\":")
+                ob_put_int(out, pos_p, cap, ln0)
+                ob_put_str(out, pos_p, cap, ",\"character\":")
+                ob_put_int(out, pos_p, cap, cl0)
+                ob_put_str(out, pos_p, cap, "},\"end\":{\"line\":")
+                ob_put_int(out, pos_p, cap, ln0)
+                ob_put_str(out, pos_p, cap, ",\"character\":")
+                ob_put_int(out, pos_p, cap, cl0 + idlen)
+                ob_put_str(out, pos_p, cap, "}}}")
+                emitted = emitted + 1
+            }
+            i = i + 1
+        }
+    }
+    ob_put_str(out, pos_p, cap, "]}")
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
+pub fn lsp_handle_rename(dp: i64, req_id: i64, line0: i64, col0: i64, new_p: i64, new_len: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    let text = i64_get(dp, 32)
+    let tlen = i64_get(dp, 40)
+    let idbuf = __mem_alloc(256)
+    let idlen = lsp_ident_at(text, tlen, line0, col0, idbuf, 256)
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+    ob_put_int(out, pos_p, cap, req_id)
+    if idlen <= 0 || !lsp_valid_ident(new_p, new_len) {
+        ob_put_str(out, pos_p, cap, ",\"result\":null}")
+        lsp_send_json(out, i64_get(pos_p, 0))
+        return
+    }
+    let ls = state_init()
+    gset(ls, 1776, 1)
+    let lsrc = gget(ls, 0)
+    __mem_copy(lsrc, text, tlen)
+    gset(ls, 8, tlen)
+    lex_all(ls)
+    let tb = gget(ls, 24)
+    let tcnt = gget(ls, 32)
+    let uri_p = i64_get(dp, 0)
+    let uri_l = i64_get(dp, 8)
+    ob_put_str(out, pos_p, cap, ",\"result\":{\"changes\":{")
+    ob_put_json_str(out, pos_p, cap, uri_p, uri_l)
+    ob_put_str(out, pos_p, cap, ":[")
+    mut emitted: i64 = 0
+    mut i: i64 = 0
+    while i < tcnt {
+        let tp = tb + __bit_shl(i, 6)
+        if i64_get(tp, 0) == 1 && i64_get(tp, 24) == idlen && mem_eq(lsrc + i64_get(tp, 32), idbuf, idlen) {
+            mut ln0 = i64_get(tp, 8) - 1
+            mut cl0 = i64_get(tp, 16) - 1
+            if ln0 < 0 { ln0 = 0 }
+            if cl0 < 0 { cl0 = 0 }
+            if emitted > 0 { ob_put_ch(out, pos_p, cap, 44) }
+            ob_put_str(out, pos_p, cap, "{\"range\":{\"start\":{\"line\":")
+            ob_put_int(out, pos_p, cap, ln0)
+            ob_put_str(out, pos_p, cap, ",\"character\":")
+            ob_put_int(out, pos_p, cap, cl0)
+            ob_put_str(out, pos_p, cap, "},\"end\":{\"line\":")
+            ob_put_int(out, pos_p, cap, ln0)
+            ob_put_str(out, pos_p, cap, ",\"character\":")
+            ob_put_int(out, pos_p, cap, cl0 + idlen)
+            ob_put_str(out, pos_p, cap, "}},\"newText\":")
+            ob_put_json_str(out, pos_p, cap, new_p, new_len)
+            ob_put_ch(out, pos_p, cap, 125)
+            emitted = emitted + 1
+        }
+        i = i + 1
+    }
+    ob_put_str(out, pos_p, cap, "]}}}")
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
+pub fn lsp_handle_formatting(dp: i64, req_id: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    let text = i64_get(dp, 32)
+    let tlen = i64_get(dp, 40)
+    let fcap = tlen * 2 + 4096
+    let fbuf = __mem_alloc(fcap)
+    let flen = fmt_source(text, tlen, fbuf, fcap)
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+    ob_put_int(out, pos_p, cap, req_id)
+    if flen == tlen && mem_eq(text, fbuf, tlen) {
+        ob_put_str(out, pos_p, cap, ",\"result\":[]}")
+        lsp_send_json(out, i64_get(pos_p, 0))
+        return
+    }
+    mut end_ln: i64 = 0
+    mut end_col: i64 = 0
+    mut i: i64 = 0
+    while i < tlen {
+        if u8_get(text, i) == 10 {
+            end_ln = end_ln + 1
+            end_col = 0
+        } else {
+            end_col = end_col + 1
+        }
+        i = i + 1
+    }
+    ob_put_str(out, pos_p, cap, ",\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":")
+    ob_put_int(out, pos_p, cap, end_ln)
+    ob_put_str(out, pos_p, cap, ",\"character\":")
+    ob_put_int(out, pos_p, cap, end_col)
+    ob_put_str(out, pos_p, cap, "}},\"newText\":")
+    ob_put_json_str(out, pos_p, cap, fbuf, flen)
+    ob_put_str(out, pos_p, cap, "}]}")
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
 // ---- Main LSP stdio server loop ----
 
 pub fn run_lsp() {
@@ -1084,7 +1254,7 @@ pub fn run_lsp() {
             i64_set(pos_p, 0, 0)
             ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
             ob_put_int(out, pos_p, out_cap, req_id)
-            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"0.9.0\"}}}")
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"1.3.0\"}}}")
             lsp_send_json(out, i64_get(pos_p, 0))
         } else if str_eq_buf(meth, m_n, "initialized") {
             // notification: no response
@@ -1178,6 +1348,54 @@ pub fn run_lsp() {
             let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
             if idx >= 0 {
                 lsp_handle_completion(docs + __bit_shl(idx, 6), req_id, ln0, cl0, out, out_cap)
+            } else {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+                ob_put_int(out, pos_p, out_cap, req_id)
+                ob_put_str(out, pos_p, out_cap, ",\"result\":[]}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/references") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let ppos = json_find_key_from(msg, mlen, 0, "position")
+            mut pstart: i64 = 0
+            if ppos > 0 { pstart = ppos }
+            let ln0 = json_get_int(msg, mlen, pstart, "line", ok_p)
+            let cl0 = json_get_int(msg, mlen, pstart, "character", ok_p)
+            let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+            if idx >= 0 {
+                lsp_handle_references(docs + __bit_shl(idx, 6), req_id, ln0, cl0, out, out_cap)
+            } else {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+                ob_put_int(out, pos_p, out_cap, req_id)
+                ob_put_str(out, pos_p, out_cap, ",\"result\":[]}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/rename") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let ppos = json_find_key_from(msg, mlen, 0, "position")
+            mut pstart: i64 = 0
+            if ppos > 0 { pstart = ppos }
+            let ln0 = json_get_int(msg, mlen, pstart, "line", ok_p)
+            let cl0 = json_get_int(msg, mlen, pstart, "character", ok_p)
+            let new_buf = __mem_alloc(256)
+            let new_len = json_get_str(msg, mlen, 0, "newName", new_buf, 256)
+            let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+            if idx >= 0 && new_len > 0 {
+                lsp_handle_rename(docs + __bit_shl(idx, 6), req_id, ln0, cl0, new_buf, new_len, out, out_cap)
+            } else {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+                ob_put_int(out, pos_p, out_cap, req_id)
+                ob_put_str(out, pos_p, out_cap, ",\"result\":null}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/formatting") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+            if idx >= 0 {
+                lsp_handle_formatting(docs + __bit_shl(idx, 6), req_id, out, out_cap)
             } else {
                 i64_set(pos_p, 0, 0)
                 ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")

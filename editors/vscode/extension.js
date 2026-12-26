@@ -574,7 +574,59 @@ function activate(context) {
       },
       ".",
       ":"
-    )
+    ),
+    vscode.languages.registerReferenceProvider("avon", {
+      async provideReferences(doc, pos) {
+        if (!client || !client.ready) return [];
+        const res = await client.sendRequest("textDocument/references", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+          context: { includeDeclaration: true }
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map((loc) => new vscode.Location(
+          vscode.Uri.parse(loc.uri),
+          new vscode.Range(loc.range.start.line, loc.range.start.character, loc.range.end.line, loc.range.end.character)
+        ));
+      }
+    }),
+    vscode.languages.registerRenameProvider("avon", {
+      async provideRenameEdits(doc, pos, newName) {
+        if (!client || !client.ready) return null;
+        const res = await client.sendRequest("textDocument/rename", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+          newName
+        });
+        if (!res || !res.changes) return null;
+        const edit = new vscode.WorkspaceEdit();
+        for (const [u, list] of Object.entries(res.changes)) {
+          const uri = vscode.Uri.parse(u);
+          for (const te of list) {
+            edit.replace(
+              uri,
+              new vscode.Range(te.range.start.line, te.range.start.character, te.range.end.line, te.range.end.character),
+              te.newText
+            );
+          }
+        }
+        return edit;
+      }
+    }),
+    vscode.languages.registerDocumentFormattingEditProvider("avon", {
+      async provideDocumentFormattingEdits(doc) {
+        if (!client || !client.ready) return [];
+        const res = await client.sendRequest("textDocument/formatting", {
+          textDocument: { uri: doc.uri.toString() },
+          options: { tabSize: 4, insertSpaces: true }
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map((te) => vscode.TextEdit.replace(
+          new vscode.Range(te.range.start.line, te.range.start.character, te.range.end.line, te.range.end.character),
+          te.newText
+        ));
+      }
+    })
   );
 }
 

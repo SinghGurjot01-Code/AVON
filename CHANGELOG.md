@@ -3,6 +3,29 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.3.0] — 2026-12-27 (Language Maturity — Trait Diagnostics, Match Or-Patterns/Guards, Typed Error Helpers & Richer `av lsp`)
+
+### Added
+- **Shared Formatter Module (`compiler/fmt/fmt.av`, 18th Stage 3 compiler module):** Extracted `fmt_put`/`fmt_source` from `compiler/main.av` into `compiler/fmt/fmt.av` so `av fmt` and `av lsp` share a single source of truth.
+- **Actionable Trait & Generic Constraint Diagnostics ([compiler/types/types.av](compiler/types/types.av), [compiler/semantic/semantic.av](compiler/semantic/semantic.av)):**
+  - `E103` (unsatisfied generic trait bound) now prints `= note: type '<T>' does not implement trait '<Trait>'` and `= help: add 'impl <Trait> for <T> { ... }'`.
+  - `E100` (missing required trait method) now prints `= note: missing method '<method>' required by trait '<Trait>' for type '<T>'`.
+  - `E101` (trait method signature mismatch) now prints `= note: in trait method '<method>' (expected '<T>', found '<U>')`.
+  - `E102` (unknown trait) now prints `= note: trait '<Trait>' is not defined or imported in this scope`.
+- **Pattern-Matching Ergonomics ([compiler/parser/parser.av](compiler/parser/parser.av), [compiler/semantic/semantic.av](compiler/semantic/semantic.av), [compiler/ir/ir.av](compiler/ir/ir.av)):**
+  - Added `|` or-patterns (`-1 | 0 | 1 =>`, `Color::Red | Color::Yellow =>`, rejecting bindings/`_` inside `|` with `E076`).
+  - Added `if` match guards (`Some(x) if x > 10 =>`, `_ if n > 100 =>`) with boolean guard type checking (`E021`) and sound exhaustiveness (guarded arms do not satisfy exhaustiveness on their own).
+- **Typed Error Helpers on `Option<T>` & `Result<T, E>` ([compiler/semantic/semantic.av](compiler/semantic/semantic.av), [compiler/ir/ir.av](compiler/ir/ir.av), [compiler/lsp/lsp.av](compiler/lsp/lsp.av)):**
+  - `Option<T>`: `expect(msg: str) -> T`, `ok_or(err: E) -> Result<T, E>`, `unwrap_or_else(f: fn() -> T) -> T`, `map(f: fn(T) -> U) -> Option<U>`.
+  - `Result<T, E>`: `expect(msg: str) -> T`, `unwrap_err() -> E`, `ok() -> Option<T>`, `unwrap_or_else(f: fn(E) -> T) -> T`, `map(f: fn(T) -> U) -> Result<U, E>`, `map_err(f: fn(E) -> F) -> Result<T, F>`.
+  - Works identically across x86-64 and ARM64 backends and wired into `av lsp` dot-completions.
+- **Richer `av lsp` & VS Code Extension ([compiler/lsp/lsp.av](compiler/lsp/lsp.av), [editors/vscode/extension.js](editors/vscode/extension.js)):**
+  - Added `textDocument/references`, `textDocument/rename`, and `textDocument/formatting` in pure AVON `av lsp` (`1.3.0`) and registered all three providers in `LaRoft.avon-lang`.
+- **Tests & Verified `v1.3.0` Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **392/392 passed** (`279/279` Stage 3 + `113/113` Stage 1), adding `v130/trait_generic_diagnostics`, `v130/match_or_patterns_and_guards`, `v130/option_result_typed_helpers`, and `v130/lsp_references_rename_formatting`.
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,187,328 B`, SHA-256 `8B6077A6ECB02804E24FFF9AA6EE785599DC197383515920F9E3D85BAB08844A` (`0` warnings under `--deny-warnings`).
+  - Native Linux x64 host binary `av`: `1,189,936 B`, SHA-256 `4C791347FEC56B48178F9B194283135B96406E5FCD254FBD1E78627641C97DFB`.
+
 ## [1.2.0] — 2026-12-27 (Compiler Excellence — Warnings, Safety-Preserving Optimizer, PE32+ CheckSum & ARM64 Register Allocation)
 
 ### Added

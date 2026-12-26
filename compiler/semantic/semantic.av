@@ -723,12 +723,40 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
             if argc != 1 { diag_at(s, "E051", "unwrap_or(def) takes 1 argument", ln, cl); return 0 }
             if check_expr(s, i64_get(ca, __bit_shl(astart, 3)), inner) == 0 { return 0 }
             mid = 12; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "expect") {
+            if argc != 1 { diag_at(s, "E051", "expect(msg) takes 1 argument", ln, cl); return 0 }
+            if check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 14) == 0 { return 0 }
+            mid = 40; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "ok_or") {
+            if argc != 1 { diag_at(s, "E051", "ok_or(err) takes 1 argument", ln, cl); return 0 }
+            let ety = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if ety == 0 { return 0 }
+            mid = 41; ret_ty = ty_intern_result(s, inner, ety)
+        } else if str_eq_buf(mp, mlen, "unwrap_or_else") {
+            if argc != 1 { diag_at(s, "E051", "unwrap_or_else(f) takes 1 argument", ln, cl); return 0 }
+            let fty = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if fty == 0 { return 0 }
+            if !ty_is_fn(s, fty) || ty_fn_pcnt(s, fty) != 0 || ty_fn_ret(s, fty) != inner {
+                diag_at(s, "E021", "unwrap_or_else expects fn() -> T matching Option<T>", ln, cl)
+                return 0
+            }
+            mid = 42; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "map") {
+            if argc != 1 { diag_at(s, "E051", "map(f) takes 1 argument", ln, cl); return 0 }
+            let fty = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if fty == 0 { return 0 }
+            if !ty_is_fn(s, fty) || ty_fn_pcnt(s, fty) != 1 || i64_get(pay_at(s, ty_fn_pstart(s, fty)), 0) != inner {
+                diag_at(s, "E021", "Option::map expects fn(T) -> U matching Option<T>", ln, cl)
+                return 0
+            }
+            mid = 43; ret_ty = ty_intern(s, 7, ty_fn_ret(s, fty), 0)
         } else {
             diag_at(s, "E063", "unknown method on Option<T>", ln, cl)
             return 0
         }
     } else if ty_is_result(s, rty) {
         let inner = ty_elem(s, rty)
+        let ety = ty_res_err(s, rty)
         if str_eq_buf(mp, mlen, "is_ok") {
             if argc != 0 { diag_at(s, "E051", "is_ok() takes 0 arguments", ln, cl); return 0 }
             mid = 13; ret_ty = 12
@@ -742,6 +770,43 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
             if argc != 1 { diag_at(s, "E051", "unwrap_or(def) takes 1 argument", ln, cl); return 0 }
             if check_expr(s, i64_get(ca, __bit_shl(astart, 3)), inner) == 0 { return 0 }
             mid = 16; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "expect") {
+            if argc != 1 { diag_at(s, "E051", "expect(msg) takes 1 argument", ln, cl); return 0 }
+            if check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 14) == 0 { return 0 }
+            mid = 44; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "unwrap_err") {
+            if argc != 0 { diag_at(s, "E051", "unwrap_err() takes 0 arguments", ln, cl); return 0 }
+            mid = 45; ret_ty = ety
+        } else if str_eq_buf(mp, mlen, "ok") {
+            if argc != 0 { diag_at(s, "E051", "ok() takes 0 arguments", ln, cl); return 0 }
+            mid = 46; ret_ty = ty_intern(s, 7, inner, 0)
+        } else if str_eq_buf(mp, mlen, "unwrap_or_else") {
+            if argc != 1 { diag_at(s, "E051", "unwrap_or_else(f) takes 1 argument", ln, cl); return 0 }
+            let fty = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if fty == 0 { return 0 }
+            if !ty_is_fn(s, fty) || ty_fn_pcnt(s, fty) != 1 || i64_get(pay_at(s, ty_fn_pstart(s, fty)), 0) != ety || ty_fn_ret(s, fty) != inner {
+                diag_at(s, "E021", "Result::unwrap_or_else expects fn(E) -> T matching Result<T, E>", ln, cl)
+                return 0
+            }
+            mid = 47; ret_ty = inner
+        } else if str_eq_buf(mp, mlen, "map") {
+            if argc != 1 { diag_at(s, "E051", "map(f) takes 1 argument", ln, cl); return 0 }
+            let fty = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if fty == 0 { return 0 }
+            if !ty_is_fn(s, fty) || ty_fn_pcnt(s, fty) != 1 || i64_get(pay_at(s, ty_fn_pstart(s, fty)), 0) != inner {
+                diag_at(s, "E021", "Result::map expects fn(T) -> U matching Result<T, E>", ln, cl)
+                return 0
+            }
+            mid = 48; ret_ty = ty_intern_result(s, ty_fn_ret(s, fty), ety)
+        } else if str_eq_buf(mp, mlen, "map_err") {
+            if argc != 1 { diag_at(s, "E051", "map_err(f) takes 1 argument", ln, cl); return 0 }
+            let fty = check_expr(s, i64_get(ca, __bit_shl(astart, 3)), 0)
+            if fty == 0 { return 0 }
+            if !ty_is_fn(s, fty) || ty_fn_pcnt(s, fty) != 1 || i64_get(pay_at(s, ty_fn_pstart(s, fty)), 0) != ety {
+                diag_at(s, "E021", "Result::map_err expects fn(E) -> F matching Result<T, E>", ln, cl)
+                return 0
+            }
+            mid = 49; ret_ty = ty_intern_result(s, inner, ty_fn_ret(s, fty))
         } else {
             diag_at(s, "E063", "unknown method on Result<T, E>", ln, cl)
             return 0
@@ -1825,12 +1890,12 @@ pub fn check_tparam_bounds(s: i64, tps: i64, tpc: i64, args_p: i64, ln: i64, cl:
                 return false
             }
             if tid < 0 {
-                diag_at(s, "E102", "unknown trait in generic bound", ln, cl)
+                diag_unknown_trait(s, ln, cl, "unknown trait in generic bound", i64_get(bp, 8), i64_get(bp, 16))
                 return false
             }
             let conc_ty = i64_get(args_p, __bit_shl(pid - tps, 3))
             if !type_implements_trait(s, conc_ty, tid) {
-                diag_at(s, "E103", "type does not satisfy trait bound", ln, cl)
+                diag_trait_bound_err(s, ln, cl, conc_ty, i64_get(bp, 8), i64_get(bp, 16))
                 return false
             }
         }
@@ -1926,14 +1991,19 @@ pub fn parse_trait_sig_check(s: i64, tm_idx: i64, owner_ty: i64, tr_mod: i64, fi
     let fln = i64_get(fp, 56)
     let fcl = i64_get(fp, 64)
     if i64_get(fp, 120) != exp_self || i64_get(fp, 24) != exp_pcnt || i64_get(fp, 32) != exp_ret {
-        diag_at(s, "E101", "method signature does not match trait definition", fln, fcl)
+        mut et: i64 = 0
+        mut ft: i64 = 0
+        if i64_get(fp, 32) != exp_ret { et = exp_ret; ft = i64_get(fp, 32) }
+        diag_trait_sig_err(s, fln, fcl, "method signature does not match trait definition", i64_get(fp, 0), i64_get(fp, 8), et, ft)
         return false
     }
     let ps = i64_get(fp, 16)
     mut pi: i64 = 0
     while pi < exp_pcnt {
-        if i64_get(param_at(s, ps + pi), 16) != i64_get(exp_tys, __bit_shl(pi, 3)) {
-            diag_at(s, "E101", "method parameter type does not match trait definition", fln, fcl)
+        let ft_p = i64_get(param_at(s, ps + pi), 16)
+        let et_p = i64_get(exp_tys, __bit_shl(pi, 3))
+        if ft_p != et_p {
+            diag_trait_sig_err(s, fln, fcl, "method parameter type does not match trait definition", i64_get(fp, 0), i64_get(fp, 8), et_p, ft_p)
             return false
         }
         pi = pi + 1
@@ -1997,7 +2067,7 @@ pub fn validate_trait_impl(s: i64, tiid: i64) -> bool {
         return false
     }
     if tid < 0 {
-        diag_at(s, "E102", "unknown trait in impl block", iln, icl)
+        diag_unknown_trait(s, iln, icl, "unknown trait in impl block", tr_off, tr_len)
         gset(s, 1232, saved_mod)
         return false
     }
@@ -2051,7 +2121,7 @@ pub fn validate_trait_impl(s: i64, tiid: i64) -> bool {
             gset(s, 1232, imod)
             if dfid < 0 || !resolve_fn_sig(s, dfid) { gset(s, 1232, saved_mod); return false }
         } else {
-            diag_at(s, "E100", "missing required trait method in impl block", iln, icl)
+            diag_trait_missing_method(s, iln, icl, owner_ty, tr_off, tr_len, moff, mlen)
             gset(s, 1232, saved_mod)
             return false
         }
@@ -2403,14 +2473,17 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
         let pk = i64_get(ap, 0)
         let pln = i64_get(ap, 40)
         let pcl = i64_get(ap, 48)
+        let w56 = i64_get(ap, 56)
+        let is_blk = __bit_and(w56, 1)
+        let guard = __bit_shr(w56, 1) - 1
         let saved = gget(s, 192)
         gset(s, 200, gget(s, 200) + 1)
 
         if pk == 1 {
-            has_wild = true
+            if guard < 0 { has_wild = true }
         } else if pk == 2 {
             if sty != 12 { diag_at(s, "E076", "boolean pattern requires 'bool' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
-            bool_seen = __bit_or(bool_seen, __bit_shl(1, i64_get(ap, 8)))
+            if guard < 0 { bool_seen = __bit_or(bool_seen, __bit_shl(1, i64_get(ap, 8))) }
         } else if pk == 3 {
             if !ty_is_int(sty) { diag_at(s, "E076", "integer pattern requires integer scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
             if !int_fits(i64_get(ap, 8), i64_get(ap, 24), sty) {
@@ -2453,7 +2526,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             }
             let vp = variant_at(s, vid)
             let vtag = i64_get(vp, 32)
-            u8_set(enum_seen, vtag, 1)
+            if guard < 0 { u8_set(enum_seen, vtag, 1) }
             let bmeta = i64_get(ap, 16)
             let bstart = __bit_and(bmeta, 4294967295)
             let bcnt = __bit_shr(bmeta, 32)
@@ -2482,9 +2555,9 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
                 gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
             }
             if pk == 8 {
-                bool_seen = __bit_or(bool_seen, 1)
+                if guard < 0 { bool_seen = __bit_or(bool_seen, 1) }
             } else {
-                bool_seen = __bit_or(bool_seen, 2)
+                if guard < 0 { bool_seen = __bit_or(bool_seen, 2) }
                 let bstart = __bit_and(i64_get(ap, 16), 4294967295)
                 let bp = bind_at(s, bstart)
                 if i64_get(bp, 24) == 0 {
@@ -2501,10 +2574,10 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             }
             mut bty = ty_elem(s, sty)
             if pk == 10 {
-                bool_seen = __bit_or(bool_seen, 1)
+                if guard < 0 { bool_seen = __bit_or(bool_seen, 1) }
                 bty = ty_res_err(s, sty)
             } else {
-                bool_seen = __bit_or(bool_seen, 2)
+                if guard < 0 { bool_seen = __bit_or(bool_seen, 2) }
             }
             let bstart = __bit_and(i64_get(ap, 16), 4294967295)
             let bp = bind_at(s, bstart)
@@ -2516,8 +2589,16 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             }
         }
 
+        if guard >= 0 {
+            let gty = check_expr(s, guard, 12)
+            if gty == 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if gty != 12 {
+                diag_type_mismatch(s, pln, pcl, 12, gty)
+                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+            }
+        }
+
         let body = i64_get(ap, 32)
-        let is_blk = i64_get(ap, 56)
         if is_expr {
             if is_blk != 0 {
                 diag_at(s, "E076", "match expression arm must evaluate to a value", pln, pcl)

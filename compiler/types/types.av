@@ -567,6 +567,60 @@ pub fn diag_type_mismatch(s: i64, ln: i64, cl: i64, exp: i64, found: i64) {
     }
 }
 
+pub fn diag_trait_bound_err(s: i64, ln: i64, cl: i64, conc_ty: i64, tr_off: i64, tr_len: i64) {
+    diag_at(s, "E103", "type does not satisfy trait bound", ln, cl)
+    if gget(s, 1776) != 0 { return }
+    let src = gget(s, 0)
+    put_str(1, "  = note: type '")
+    put_type_full(s, 1, conc_ty)
+    put_str(1, "' does not implement trait '")
+    put_bytes(1, src + tr_off, tr_len)
+    put_str(1, "'\n  = help: add 'impl ")
+    put_bytes(1, src + tr_off, tr_len)
+    put_str(1, " for ")
+    put_type_full(s, 1, conc_ty)
+    put_str(1, " { ... }'\n")
+}
+
+pub fn diag_trait_missing_method(s: i64, ln: i64, cl: i64, owner_ty: i64, tr_off: i64, tr_len: i64, m_off: i64, m_len: i64) {
+    diag_at(s, "E100", "missing required trait method in impl block", ln, cl)
+    if gget(s, 1776) != 0 { return }
+    let src = gget(s, 0)
+    put_str(1, "  = note: missing method '")
+    put_bytes(1, src + m_off, m_len)
+    put_str(1, "' required by trait '")
+    put_bytes(1, src + tr_off, tr_len)
+    put_str(1, "' for type '")
+    put_type_full(s, 1, owner_ty)
+    put_str(1, "'\n")
+}
+
+pub fn diag_trait_sig_err(s: i64, ln: i64, cl: i64, msg: str, m_off: i64, m_len: i64, exp_ty: i64, found_ty: i64) {
+    diag_at(s, "E101", msg, ln, cl)
+    if gget(s, 1776) != 0 { return }
+    let src = gget(s, 0)
+    put_str(1, "  = note: in trait method '")
+    put_bytes(1, src + m_off, m_len)
+    put_str(1, "'")
+    if exp_ty > 0 && found_ty > 0 {
+        put_str(1, " (expected '")
+        put_type_full(s, 1, exp_ty)
+        put_str(1, "', found '")
+        put_type_full(s, 1, found_ty)
+        put_str(1, "')")
+    }
+    put_str(1, "\n")
+}
+
+pub fn diag_unknown_trait(s: i64, ln: i64, cl: i64, msg: str, tr_off: i64, tr_len: i64) {
+    diag_at(s, "E102", msg, ln, cl)
+    if gget(s, 1776) != 0 { return }
+    let src = gget(s, 0)
+    put_str(1, "  = note: trait '")
+    put_bytes(1, src + tr_off, tr_len)
+    put_str(1, "' is not defined or imported in this scope\n")
+}
+
 pub fn ty_is_signed(t: i64) -> bool { return t >= 2 && t <= 6 }
 
 pub fn ty_is_unsigned(t: i64) -> bool { return t >= 7 && t <= 11 }

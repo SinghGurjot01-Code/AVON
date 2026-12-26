@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V120 = "avon 1.2." in _ver_out
+    IS_V130 = "avon 1.3." in _ver_out
+    IS_V120 = IS_V130 or ("avon 1.2." in _ver_out)
     IS_V110 = IS_V120 or ("avon 1.1." in _ver_out)
     IS_V100 = IS_V110 or ("avon 1.0." in _ver_out)
     IS_V095 = IS_V100 or ("avon 0.9.5" in _ver_out)
@@ -194,7 +195,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V120:
+        if IS_V130:
+            exp_ver = "avon 1.3."
+        elif IS_V120:
             exp_ver = "avon 1.2."
         elif IS_V110:
             exp_ver = "avon 1.1."
@@ -4100,7 +4103,7 @@ fn main() {
 
                                                 def t_v100_toolchain_and_installer_gate():
                                                     rv = run([AV_EXE, "--version"])
-                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout or "avon 1.2." in rv.stdout), rv.stdout
+                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout or "avon 1.2." in rv.stdout or "avon 1.3." in rv.stdout), rv.stdout
                                                     rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
                                                     assert rd.returncode == 0, rd.stderr
                                                     rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
@@ -4477,6 +4480,210 @@ fn main() {
 
                                                     if IS_V120:
                                                         test("v120/pe_checksum_and_arm64_regalloc", t_v120_pe_checksum_and_arm64_regalloc)
+
+                                                    def t_v130_trait_generic_diagnostics():
+                                                        # 1. E103 unsatisfied trait bound -> note + help
+                                                        s1 = os.path.join(OUT_DIR, "v130_e103.av")
+                                                        with open(s1, "w", encoding="utf-8") as f:
+                                                            f.write("trait Tag { fn tag(&self) -> i32 }\nstruct Dog { id: i32 }\nfn show<T: Tag>(x: T) -> i32 { return x.tag() }\nfn main() { let d = Dog { id: 1 }\nprint(show(d)) }\n")
+                                                        r1 = run([AV_EXE, "check", s1])
+                                                        assert r1.returncode != 0 and "error[E103]:" in r1.stderr, r1.stderr
+                                                        assert "type 'Dog' does not implement trait 'Tag'" in r1.stderr, r1.stderr
+                                                        assert "add 'impl Tag for Dog { ... }'" in r1.stderr, r1.stderr
+
+                                                        # 2. E100 missing required method -> note naming method & trait
+                                                        s2 = os.path.join(OUT_DIR, "v130_e100.av")
+                                                        with open(s2, "w", encoding="utf-8") as f:
+                                                            f.write("trait Greet { fn hello(&self) -> str }\nstruct Person { x: i32 }\nimpl Greet for Person {}\nfn main() {}\n")
+                                                        r2 = run([AV_EXE, "check", s2])
+                                                        assert r2.returncode != 0 and "error[E100]:" in r2.stderr, r2.stderr
+                                                        assert "missing method 'hello' required by trait 'Greet' for type 'Person'" in r2.stderr, r2.stderr
+
+                                                        # 3. E101 signature mismatch -> note with expected/found types
+                                                        s3 = os.path.join(OUT_DIR, "v130_e101.av")
+                                                        with open(s3, "w", encoding="utf-8") as f:
+                                                            f.write("trait Calc { fn val(&self) -> i32 }\nstruct Num { n: i64 }\nimpl Calc for Num { fn val(&self) -> i64 { return self.n } }\nfn main() {}\n")
+                                                        r3 = run([AV_EXE, "check", s3])
+                                                        assert r3.returncode != 0 and "error[E101]:" in r3.stderr, r3.stderr
+                                                        assert "in trait method 'val' (expected 'i32', found 'i64')" in r3.stderr, r3.stderr
+
+                                                        # 4. E102 unknown trait -> note naming trait
+                                                        s4 = os.path.join(OUT_DIR, "v130_e102.av")
+                                                        with open(s4, "w", encoding="utf-8") as f:
+                                                            f.write("struct A { x: i32 }\nimpl GhostTrait for A {}\nfn main() {}\n")
+                                                        r4 = run([AV_EXE, "check", s4])
+                                                        assert r4.returncode != 0 and "error[E102]:" in r4.stderr, r4.stderr
+                                                        assert "trait 'GhostTrait' is not defined or imported" in r4.stderr, r4.stderr
+                                                        return "E100/E101/E102/E103 actionable trait & generic bound notes ok"
+
+                                                    def t_v130_match_or_patterns_and_guards():
+                                                        src = os.path.join(OUT_DIR, "v130_match_erg.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("""enum Color {
+    Red,
+    Green,
+    Blue,
+    Yellow,
+}
+
+fn classify(n: i32) -> str {
+    return match n {
+        -1 | 0 | 1 => "small",
+        2 | 3 | 5 | 7 => "prime",
+        _ if n > 100 => "huge",
+        _ => "other",
+    }
+}
+
+fn is_warm(c: Color) -> bool {
+    return match c {
+        Color::Red | Color::Yellow => true,
+        Color::Green | Color::Blue => false,
+    }
+}
+
+fn opt_score(o: Option<i32>) -> i32 {
+    return match o {
+        Some(x) if x > 10 => x * 2,
+        Some(x) => x,
+        None => -1,
+    }
+}
+
+fn main() {
+    print(classify(-1))
+    print(classify(5))
+    print(classify(250))
+    print(classify(42))
+    print(is_warm(Color::Yellow))
+    print(is_warm(Color::Blue))
+    print(opt_score(Some(20)))
+    print(opt_score(Some(4)))
+    print(opt_score(None))
+}
+""")
+                                                        _, e, _ = compile_and_run(src, "v130_match_erg")
+                                                        assert e.returncode == 0, e.stderr
+                                                        assert e.stdout == "small\nprime\nhuge\nother\ntrue\nfalse\n40\n4\n-1\n", repr(e.stdout)
+
+                                                        # Negative 1: guarded wildcard does NOT satisfy exhaustiveness
+                                                        n1 = os.path.join(OUT_DIR, "v130_match_neg1.av")
+                                                        with open(n1, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let x = 5\n    let r = match x {\n        _ if x > 0 => 1,\n    }\n    print(r)\n}\n")
+                                                        rn1 = run([AV_EXE, "check", n1])
+                                                        assert rn1.returncode != 0 and "E076" in rn1.stderr, rn1.stderr
+
+                                                        # Negative 2: bindings inside '|' or-pattern rejected
+                                                        n2 = os.path.join(OUT_DIR, "v130_match_neg2.av")
+                                                        with open(n2, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let o: Option<i32> = Some(1)\n    match o {\n        Some(x) | None => { print(1) }\n    }\n}\n")
+                                                        rn2 = run([AV_EXE, "check", n2])
+                                                        assert rn2.returncode != 0 and "E076" in rn2.stderr, rn2.stderr
+
+                                                        # Negative 3: non-bool guard rejected with E021
+                                                        n3 = os.path.join(OUT_DIR, "v130_match_neg3.av")
+                                                        with open(n3, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let x = 5\n    match x {\n        _ if 123 => { print(1) }\n        _ => { print(0) }\n    }\n}\n")
+                                                        rn3 = run([AV_EXE, "check", n3])
+                                                        assert rn3.returncode != 0 and "E021" in rn3.stderr, rn3.stderr
+                                                        return "or-patterns (int/enum), guarded arms + exhaustiveness & negative checks ok"
+
+                                                    def t_v130_option_result_typed_helpers():
+                                                        src = os.path.join(OUT_DIR, "v130_opt_res.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("""fn fallback_i32() -> i32 {
+    return 99
+}
+
+fn double_i32(x: i32) -> i32 {
+    return x * 2
+}
+
+fn err_len(e: str) -> i32 {
+    return e.len() as i32
+}
+
+fn err_code(e: str) -> i32 {
+    return e.len() as i32 + 400
+}
+
+fn main() {
+    let o1: Option<i32> = Some(21)
+    let o2: Option<i32> = None
+    print(o1.expect("should exist"))
+    print(o1.ok_or("missing").unwrap())
+    print(o2.ok_or("missing").unwrap_err())
+    print(o1.unwrap_or_else(fallback_i32))
+    print(o2.unwrap_or_else(fallback_i32))
+    print(o1.map(double_i32).unwrap())
+    print(o2.map(double_i32).is_none())
+
+    let r1: Result<i32, str> = Ok(15)
+    let r2: Result<i32, str> = Error("fail")
+    print(r1.expect("must be ok"))
+    print(r2.unwrap_err())
+    print(r1.ok().unwrap())
+    print(r2.ok().is_none())
+    print(r1.unwrap_or_else(err_len))
+    print(r2.unwrap_or_else(err_len))
+    print(r1.map(double_i32).unwrap())
+    print(r2.map(double_i32).unwrap_err())
+    print(r1.map_err(err_code).unwrap())
+    print(r2.map_err(err_code).unwrap_err())
+}
+""")
+                                                        _, e, _ = compile_and_run(src, "v130_opt_res")
+                                                        assert e.returncode == 0, e.stderr
+                                                        expected = "21\n21\nmissing\n21\n99\n42\ntrue\n15\nfail\n15\ntrue\n15\n4\n30\nfail\n15\n404\n"
+                                                        assert e.stdout == expected, f"got {e.stdout!r} want {expected!r}"
+
+                                                        # Panic checks: None.expect, Error.expect, Ok.unwrap_err -> exit 101
+                                                        for nm, body, needle in [
+                                                            ("v130_p1", 'fn main() { let o: Option<i32> = None\nprint(o.expect("boom_opt")) }\n', "boom_opt"),
+                                                            ("v130_p2", 'fn main() { let r: Result<i32, str> = Error("e")\nprint(r.expect("boom_res")) }\n', "boom_res"),
+                                                            ("v130_p3", 'fn main() { let r: Result<i32, str> = Ok(7)\nprint(r.unwrap_err()) }\n', "unwrap"),
+                                                        ]:
+                                                            psrc = os.path.join(OUT_DIR, f"{nm}.av")
+                                                            with open(psrc, "w", encoding="utf-8") as f:
+                                                                f.write(body)
+                                                            _, ep, _ = compile_and_run(psrc, nm)
+                                                            assert ep.returncode == 101 and needle in ep.stderr, (nm, ep.returncode, ep.stderr)
+                                                        return "Option/Result expect/ok_or/ok/unwrap_err/unwrap_or_else/map/map_err + traps ok"
+
+                                                    def t_v130_lsp_references_rename_formatting():
+                                                        def lsp_frame(obj):
+                                                            body = json.dumps(obj).encode("utf-8")
+                                                            return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+
+                                                        src_uri = "file:///" + os.path.join(OUT_DIR, "v130_lsp_ops.av").replace("\\", "/")
+                                                        code_text = "fn add(a: i32,b: i32) -> i32{\nlet sum = a + b\nreturn sum\n}\nfn main() {\nlet x = add(1,2)\nprint(x)\n}\n"
+                                                        payload = (
+                                                            lsp_frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": src_uri, "languageId": "avon", "version": 1, "text": code_text}}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/references", "params": {"textDocument": {"uri": src_uri}, "position": {"line": 0, "character": 4}}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {"textDocument": {"uri": src_uri}, "position": {"line": 1, "character": 5}, "newName": "total"}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "id": 4, "method": "textDocument/formatting", "params": {"textDocument": {"uri": src_uri}}})
+                                                            + lsp_frame({"jsonrpc": "2.0", "id": 5, "method": "shutdown", "params": None})
+                                                            + lsp_frame({"jsonrpc": "2.0", "method": "exit", "params": None})
+                                                        )
+                                                        proc = subprocess.run([AV_EXE, "lsp"], input=payload, capture_output=True, timeout=15)
+                                                        assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+                                                        out = proc.stdout.decode("utf-8", "replace")
+                                                        assert '"referencesProvider":true' in out and '"renameProvider":true' in out and '"documentFormattingProvider":true' in out, out
+                                                        # 2 occurrences of 'add' (line 0 & line 5)
+                                                        assert out.count('"line":0,"character":3') >= 1 and out.count('"line":5,"character":8') >= 1, out
+                                                        # Rename 'sum' -> 'total' produces 2 TextEdits
+                                                        assert out.count('"newText":"total"') == 2, out
+                                                        # Formatting produces indented output with 'a: i32, b: i32) -> i32 {'
+                                                        assert "fn add(a: i32, b: i32) -> i32 {" in out and "    let sum = a + b" in out, out
+                                                        return "av lsp references, rename, and formatting verified ok"
+
+                                                    if IS_V130:
+                                                        test("v130/trait_generic_diagnostics", t_v130_trait_generic_diagnostics)
+                                                        test("v130/match_or_patterns_and_guards", t_v130_match_or_patterns_and_guards)
+                                                        test("v130/option_result_typed_helpers", t_v130_option_result_typed_helpers)
+                                                        test("v130/lsp_references_rename_formatting", t_v130_lsp_references_rename_formatting)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
