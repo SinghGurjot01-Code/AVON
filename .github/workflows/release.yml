@@ -141,8 +141,8 @@ jobs:
           notes="rel_win/RELEASE_NOTES_${tag}.md"
           cat rel_win/SHA256SUMS.txt rel_lin/SHA256SUMS_LINUX.txt > SHA256SUMS.txt
 
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$zip" "$tgz" SHA256SUMS.txt --clobber
+          if gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$tag" "$zip" "$tgz" SHA256SUMS.txt --clobber -R "${{ github.repository }}"
           else
-            gh release create "$tag" "$zip" "$tgz" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes"
+            gh release create "$tag" "$zip" "$tgz" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
           fi
