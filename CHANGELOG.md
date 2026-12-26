@@ -3,6 +3,25 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [0.9.0] — 2026-12-26 (Practical Optimizer, `av.toml` Dependencies & `av.lock`, `av doc`, `av lsp` Completion & Pure-AVON Self-Hosting)
+
+### Added
+- **Practical A-IR & x86-64 Optimizer ([compiler/optimizer/optimizer.av](compiler/optimizer/optimizer.av), [compiler/codegen/codegen.av](compiler/codegen/codegen.av)):**
+  - Added `addr_taken` pre-scan per function, straight-line constant propagation across locals/temps, bitwise (`& | ^ << >>`) and unary (`- ! ~`) constant folding, safe algebraic identity simplifications (`x + 0`, `x * 1`, `x * 0`, `x - x`, etc.), constant branch folding (`JZ`/`JNZ` -> `JMP`/NOP), unreachable post-terminator & jump-to-next elimination, and 2-sweep dead pure-temporary elimination (DCE) while preserving checked integer overflow traps.
+  - Added compact x86-64 immediate encoding (`emit_mov_rax_imm`: 2B `xor eax, eax`, 5B `mov eax, imm32`, 7B `mov rax, sext(imm32)`) and safe adjacent-instruction `rax` register caching (`load_rax_c`), shrinking the self-hosted compiler binary by **11.7%** (`1,437,696 B` unoptimized `gen1` -> `1,269,248 B` optimized `gen2 == gen3`).
+- **Project Dependencies (`av.toml` `[dependencies]` + `av.lock`):**
+  - Added `[dependencies]` parsing (`name = { path = "..." }` and `name = "..."`) in [compiler/main.av](compiler/main.av), automatic deterministic `av.lock` generation, and dependency import resolution in [compiler/parser/parser.av](compiler/parser/parser.av).
+  - Added multi-package example under [examples/workspace_demo/](examples/workspace_demo/).
+- **Documentation Generator (`av doc`) & `av lsp` Code Completion:**
+  - Added 13th Stage 3 module [compiler/doc/doc.av](compiler/doc/doc.av) extracting `pub` declarations and `///` doc comments into Markdown (`av doc [<file.av | dir>] [-o <out.md>]`).
+  - Upgraded [compiler/lsp/lsp.av](compiler/lsp/lsp.av) and [editors/vscode/extension.js](editors/vscode/extension.js) (`v0.9.0`) with `textDocument/completion` (struct fields/methods after `.`, `std.*` modules after `import std.`, built-in methods on `str`/`Vec`/`Option`/`Result`, functions, types, locals, and keywords).
+- **Zero-Foreign-Tool Self-Hosting Tooling & Benchmark:**
+  - Upgraded `av test` with `--release` and recursive directory discovery (`av test [--release] <dir>`).
+  - Added pure-AVON self-hosting verifier [tools/build/selfhost.av](tools/build/selfhost.av) (verifies 2-stage SHA-256 fixpoint natively in ~1.5s using `std.process`, `std.fs`, `std.crypto`, `std.time`, zero Python/PowerShell) and [examples/benchmarks/fib_bench.av](examples/benchmarks/fib_bench.av).
+- **Tests & Verified `v0.9.0` 3-Generation Stage 3 Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **261/261 passed** (`113/113` on `av1`).
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,269,248 B`, SHA-256 `9710C6E12144214F72661B74007B06F1493AF40EC82BB984C92F9E50BEB08E08`.
+
 ## [0.8.0] — 2026-12-26 (Native Linux x86-64 Host Compiler, Pure-AVON `av lsp` & Windows/npm Installer Fix)
 
 ### Added

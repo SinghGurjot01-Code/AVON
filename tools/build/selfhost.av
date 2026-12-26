@@ -1,0 +1,60 @@
+// AVON Pure-AVON Self-Hosting Fixpoint Verifier (Zero Python, Zero PowerShell)
+// Compiles compiler/main.av -> gen2 -> gen3 and verifies SHA256(gen2) == SHA256(gen3)
+// using AVON's native std.process, std.fs, std.crypto, std.time, and std.env.
+
+import std.env
+import std.fs
+import std.process
+import std.crypto
+import std.time
+
+fn main() {
+    let t0 = now_ms()
+    let cwd = current_dir().unwrap()
+    let is_linux = cwd.starts_with("/")
+    let cli = args()
+
+    mut compiler_cmd = "build/compiler/av.exe"
+    mut gen2_path = "build/compiler/_selfhost_gen2.exe"
+    mut gen3_path = "build/compiler/_selfhost_gen3.exe"
+    mut gen2_run = "build/compiler/_selfhost_gen2.exe"
+    if is_linux {
+        compiler_cmd = "./linux_ci/av_linux_gen1"
+        gen2_path = "/tmp/avon_selfhost_gen2"
+        gen3_path = "/tmp/avon_selfhost_gen3"
+        gen2_run = "/tmp/avon_selfhost_gen2"
+    }
+    if cli.len() >= 2 {
+        compiler_cmd = cli[1]
+    }
+
+    let cmd1 = f"{compiler_cmd} build compiler/main.av -o {gen2_path}"
+    let rc1 = run_command(cmd1).unwrap()
+    if rc1 != 0 {
+        print(f"[FAIL] gen1 -> gen2 failed (exit={rc1})")
+        exit(1)
+    }
+
+    let cmd2 = f"{gen2_run} build compiler/main.av -o {gen3_path}"
+    let rc2 = run_command(cmd2).unwrap()
+    if rc2 != 0 {
+        print(f"[FAIL] gen2 -> gen3 failed (exit={rc2})")
+        exit(1)
+    }
+
+    let b2 = read_file(gen2_path).unwrap()
+    let b3 = read_file(gen3_path).unwrap()
+    let h2 = sha256_hex(b2).unwrap()
+    let h3 = sha256_hex(b3).unwrap()
+    let dt = now_ms() - t0
+
+    remove_file(gen2_path).unwrap()
+    remove_file(gen3_path).unwrap()
+
+    if h2 != h3 {
+        print(f"[FAIL] SHA-256 FIXPOINT MISMATCH: {h2} != {h3}")
+        exit(1)
+    }
+    print(f"[AVON SELF-HOST] Verified 2-stage fixpoint in pure AVON ({b2.len()} bytes, {dt} ms)")
+    print(f"[AVON SELF-HOST] SHA256={h2}")
+}

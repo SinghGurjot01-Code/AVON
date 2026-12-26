@@ -32,7 +32,7 @@ jobs:
       - name: Build Stage 3 modular self-hosted compiler & verify SHA-256 fixpoint
         run: .\tools\build\build_stage3.ps1
 
-      - name: Run Stage 3 test suite (256 tests)
+      - name: Run Stage 3 test suite (261 tests)
         run: |
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py
@@ -242,6 +242,8 @@ jobs:
           echo "[AVON Linux] av run hello.av -> $out"
           test "$out" = "Hello, World!"
 
+          /tmp/av_linux_gen2 run tools/build/selfhost.av /tmp/av_linux_gen2
+
           python3 - <<'PY'
           import json, subprocess
           def send(p, obj):
@@ -263,6 +265,7 @@ jobs:
           send(p, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": None, "capabilities": {}}})
           r = recv(p)
           assert r["result"]["serverInfo"]["name"] == "avon-lsp", r
+          assert "completionProvider" in r["result"]["capabilities"], r
           send(p, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
           uri = "file:///tmp/test_lsp.av"
           send(p, {"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "avon", "version": 1, "text": "fn greet(n: i32) -> i32 { return n }\nfn main() { print(greet(1)) }\n"}}})

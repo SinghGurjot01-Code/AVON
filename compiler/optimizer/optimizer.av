@@ -1,11 +1,43 @@
-// AVON Stage 3 Modular Compiler — A-IR optimizer (string dedup & constant folding)
+// AVON Stage 3 Modular Compiler — A-IR Optimizer (v0.9.0)
+// Passes:
+//   1. String-pool deduplication
+//   2. Straight-line constant propagation, arithmetic/bitwise/unary folding,
+//      safe algebraic identities, and constant branch folding
+//   3. Unreachable post-terminator & jump-to-next elimination
+//   4. Dead pure-temporary elimination (2 sweeps per function)
 
 import types.types
+import ast.ast
 import ir.ir
+
+pub fn opt_mask_ty(v: i64, ty: i64) -> i64 {
+    if ty == 7 { return __bit_and(v, 255) }
+    if ty == 8 { return __bit_and(v, 65535) }
+    if ty == 9 { return __bit_and(v, 4294967295) }
+    if ty == 2 {
+        let m = __bit_and(v, 255)
+        if m >= 128 { return m - 256 }
+        return m
+    }
+    if ty == 3 {
+        let m = __bit_and(v, 65535)
+        if m >= 32768 { return m - 65536 }
+        return m
+    }
+    if ty == 4 {
+        let m = __bit_and(v, 4294967295)
+        if m >= 2147483648 { return m - 4294967296 }
+        return m
+    }
+    if ty == 12 {
+        if v != 0 { return 1 }
+        return 0
+    }
+    return v
+}
 
 pub fn opt_try_fold(op: i64, ty: i64, a: i64, b: i64, out_ptr: i64) -> bool {
     if ty == 15 || ty == 16 || ty == 14 || ty >= 17 { return false }
-    if op >= 14 { return false }
     if op == 6 {
         if a == b { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
         return true
@@ -39,7 +71,31 @@ pub fn opt_try_fold(op: i64, ty: i64, a: i64, b: i64, out_ptr: i64) -> bool {
         if r { i64_set(out_ptr, 0, 1) } else { i64_set(out_ptr, 0, 0) }
         return true
     }
-    // Fold +, -, * only when provably safe inside [-1000000000, 1000000000] & fits in target ty
+    // Bitwise ops: 14=&, 15=|, 16=^, 17=<<, 18=>>
+    if op == 14 {
+        i64_set(out_ptr, 0, opt_mask_ty(__bit_and(a, b), ty))
+        return true
+    }
+    if op == 15 {
+        i64_set(out_ptr, 0, opt_mask_ty(__bit_or(a, b), ty))
+        return true
+    }
+    if op == 16 {
+        i64_set(out_ptr, 0, opt_mask_ty(__bit_xor(a, b), ty))
+        return true
+    }
+    if op == 17 {
+        if b < 0 || b >= 64 { return false }
+        i64_set(out_ptr, 0, opt_mask_ty(__bit_shl(a, b), ty))
+        return true
+    }
+    if op == 18 {
+        if b < 0 || b >= 64 { return false }
+        if !uns && a < 0 { return false }
+        i64_set(out_ptr, 0, opt_mask_ty(__bit_shr(a, b), ty))
+        return true
+    }
+    // Fold +, -, * only when provably safe inside [-1000000, 1000000] & fits in target ty
     if op == 1 || op == 2 || op == 3 {
         if a < -1000000 || a > 1000000 || b < -1000000 || b > 1000000 { return false }
         mut res: i64 = 0
@@ -64,11 +120,17 @@ pub fn opt_try_fold(op: i64, ty: i64, a: i64, b: i64, out_ptr: i64) -> bool {
     return false
 }
 
+pub fn opt_mark_used(used: i64, slot: i64) {
+    if slot >= 0 && slot < 65536 { u8_set(used, slot, 1) }
+}
+
 pub fn opt_run(s: i64) -> bool {
     gset(s, 288, 0)
     gset(s, 304, 0)
     gset(s, 312, 0)
     gset(s, 320, 0)
+    gset(s, 1856, 0)
+    gset(s, 1864, 0)
     let ir = gget(s, 232)
     let icnt = gget(s, 240)
     let sraw = gget(s, 40)
@@ -76,6 +138,7 @@ pub fn opt_run(s: i64) -> bool {
     let pm = gget(s, 296)
     let s2p = gget(s, 264)
 
+    // Pass 1: String-pool deduplication
     mut i: i64 = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
@@ -135,51 +198,405 @@ pub fn opt_run(s: i64) -> bool {
         i = i + 1
     }
 
-    // Pass 2: Safe straight-line constant folding (track max cleared index for speed!)
+    // Pass 2: Straight-line constant propagation, folding, algebraic identities & constant branch folding
     let isc = gget(s, 328)
     let cval = gget(s, 336)
     let out_slot = gget(s, 408)
+    let addr_taken = __mem_alloc(65536)
     mem_zero(isc, 65536)
     mut max_c: i64 = 0
+    mut max_at: i64 = 0
     i = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
         let op = i64_get(p, 0)
-        if op == 20 || op == 1 || op == 26 || op == 25 || op == 54 {
-            if max_c > 0 { mem_zero(isc, max_c) }
-            max_c = 0
+        if op == 1 {
+            if max_c > 0 { mem_zero(isc, max_c); max_c = 0 }
+            if max_at > 0 { mem_zero(addr_taken, max_at); max_at = 0 }
+            // Pre-scan this function for ADDR_OF (op == 28)
+            mut k = i + 1
+            while k < icnt {
+                let kp = ir + __bit_shl(k, 6)
+                let kop = i64_get(kp, 0)
+                if kop == 5 { break }
+                if kop == 28 {
+                    let lid = i64_get(kp, 16)
+                    if lid >= 0 && lid < 65536 {
+                        u8_set(addr_taken, lid, 1)
+                        if lid + 1 > max_at { max_at = lid + 1 }
+                    }
+                }
+                k = k + 1
+            }
+        } else if op == 20 || op == 25 || op == 26 || op == 54 || op == 31 || op == 39 || op == 50 {
+            if max_c > 0 { mem_zero(isc, max_c); max_c = 0 }
+        } else if op == 8 {
+            let ty = i64_get(p, 8)
+            let d = i64_get(p, 16)
+            if d >= 0 && d < 65536 {
+                if ty <= 13 && u8_get(addr_taken, d) == 0 {
+                    u8_set(isc, d, 1)
+                    i64_set(cval, __bit_shl(d, 3), i64_get(p, 24))
+                    if d + 1 > max_c { max_c = d + 1 }
+                } else {
+                    u8_set(isc, d, 0)
+                }
+            }
         } else if op == 13 {
             let d = i64_get(p, 8)
-            u8_set(isc, d, 1)
-            i64_set(cval, __bit_shl(d, 3), i64_get(p, 24))
-            if d + 1 > max_c { max_c = d + 1 }
+            if d >= 0 && d < 65536 {
+                u8_set(isc, d, 1)
+                i64_set(cval, __bit_shl(d, 3), i64_get(p, 24))
+                if d + 1 > max_c { max_c = d + 1 }
+            }
+        } else if op == 14 {
+            let d = i64_get(p, 8)
+            let src_id = i64_get(p, 16)
+            let ty = i64_get(p, 24)
+            if d >= 0 && d < 65536 {
+                if ty <= 13 && src_id >= 0 && src_id < 65536 && u8_get(addr_taken, src_id) == 0 && u8_get(isc, src_id) != 0 {
+                    u8_set(isc, d, 1)
+                    i64_set(cval, __bit_shl(d, 3), i64_get(cval, __bit_shl(src_id, 3)))
+                    if d + 1 > max_c { max_c = d + 1 }
+                } else {
+                    u8_set(isc, d, 0)
+                }
+            }
+        } else if op == 15 {
+            let ty = i64_get(p, 8)
+            let d = i64_get(p, 16)
+            let src_id = i64_get(p, 24)
+            if d >= 0 && d < 65536 {
+                if ty <= 13 && u8_get(addr_taken, d) == 0 && src_id >= 0 && src_id < 65536 && u8_get(isc, src_id) != 0 {
+                    u8_set(isc, d, 1)
+                    i64_set(cval, __bit_shl(d, 3), i64_get(cval, __bit_shl(src_id, 3)))
+                    if d + 1 > max_c { max_c = d + 1 }
+                } else {
+                    u8_set(isc, d, 0)
+                }
+            }
+        } else if op == 24 {
+            let d = i64_get(p, 8)
+            let src_id = i64_get(p, 16)
+            if d >= 0 && d < 65536 {
+                if src_id >= 0 && src_id < 65536 && u8_get(isc, src_id) != 0 {
+                    u8_set(isc, d, 1)
+                    i64_set(cval, __bit_shl(d, 3), i64_get(cval, __bit_shl(src_id, 3)))
+                    if d + 1 > max_c { max_c = d + 1 }
+                } else {
+                    u8_set(isc, d, 0)
+                }
+            }
+        } else if op == 18 {
+            let d = i64_get(p, 8)
+            let meta = i64_get(p, 16)
+            let uop = __bit_shr(meta, 32)
+            let oty = __bit_and(meta, 65535)
+            let src_id = i64_get(p, 24)
+            mut folded = false
+            if oty <= 13 && src_id >= 0 && src_id < 65536 && u8_get(isc, src_id) != 0 {
+                let v = i64_get(cval, __bit_shl(src_id, 3))
+                mut res: i64 = 0
+                if uop == 1 {
+                    if !ty_is_unsigned(oty) && v > -1000000000 && v < 1000000000 {
+                        let nv = -v
+                        if (nv >= 0 && int_fits(nv, 0, oty)) || (nv < 0 && int_fits(-nv, 1, oty)) {
+                            res = nv
+                            folded = true
+                        }
+                    }
+                } else if uop == 2 {
+                    if v == 0 { res = 1 } else { res = 0 }
+                    folded = true
+                } else if uop == 3 {
+                    res = opt_mask_ty(__bit_xor(v, -1), oty)
+                    folded = true
+                }
+                if folded {
+                    i64_set(p, 0, 13)
+                    i64_set(p, 16, oty)
+                    i64_set(p, 24, res)
+                    i64_set(p, 32, 2)
+                    if d >= 0 && d < 65536 {
+                        u8_set(isc, d, 1)
+                        i64_set(cval, __bit_shl(d, 3), res)
+                        if d + 1 > max_c { max_c = d + 1 }
+                    }
+                    gset(s, 320, gget(s, 320) + 1)
+                }
+            }
+            if !folded && d >= 0 && d < 65536 { u8_set(isc, d, 0) }
         } else if op == 17 {
+            let d = i64_get(p, 8)
             let meta = i64_get(p, 16)
             let bop = __bit_shr(meta, 32)
             let oty = __bit_and(meta, 65535)
             let ops = i64_get(p, 24)
             let lt = __bit_shr(ops, 32)
             let rt = __bit_and(ops, 4294967295)
-            if u8_get(isc, lt) != 0 && u8_get(isc, rt) != 0 {
+            let lc = lt >= 0 && lt < 65536 && u8_get(isc, lt) != 0
+            let rc = rt >= 0 && rt < 65536 && u8_get(isc, rt) != 0
+            mut simplified = false
+            if lc && rc {
                 let lv = i64_get(cval, __bit_shl(lt, 3))
                 let rv = i64_get(cval, __bit_shl(rt, 3))
                 if opt_try_fold(bop, oty, lv, rv, out_slot) {
                     let fval = i64_get(out_slot, 0)
                     mut rty = oty
-                    if bop >= 6 { rty = 12 }
+                    if bop >= 6 && bop <= 11 { rty = 12 }
                     i64_set(p, 0, 13)
                     i64_set(p, 16, rty)
                     i64_set(p, 24, fval)
                     i64_set(p, 32, 2)
-                    let d = i64_get(p, 8)
-                    u8_set(isc, d, 1)
-                    i64_set(cval, __bit_shl(d, 3), fval)
-                    if d + 1 > max_c { max_c = d + 1 }
+                    if d >= 0 && d < 65536 {
+                        u8_set(isc, d, 1)
+                        i64_set(cval, __bit_shl(d, 3), fval)
+                        if d + 1 > max_c { max_c = d + 1 }
+                    }
                     gset(s, 320, gget(s, 320) + 1)
+                    simplified = true
                 }
             }
+            // Safe algebraic identities on scalar integers/bool (never drop overflow traps)
+            if !simplified && oty <= 13 {
+                if rc {
+                    let rv = i64_get(cval, __bit_shl(rt, 3))
+                    if (rv == 0 && (bop == 1 || bop == 2 || bop == 15 || bop == 16 || bop == 17 || bop == 18)) || (rv == 1 && (bop == 3 || bop == 4)) {
+                        i64_set(p, 0, 24)
+                        i64_set(p, 16, lt)
+                        i64_set(p, 24, 0)
+                        if d >= 0 && d < 65536 { u8_set(isc, d, 0) }
+                        gset(s, 1864, gget(s, 1864) + 1)
+                        simplified = true
+                    } else if rv == 0 && (bop == 3 || bop == 14) {
+                        i64_set(p, 0, 13)
+                        i64_set(p, 16, oty)
+                        i64_set(p, 24, 0)
+                        if d >= 0 && d < 65536 {
+                            u8_set(isc, d, 1)
+                            i64_set(cval, __bit_shl(d, 3), 0)
+                            if d + 1 > max_c { max_c = d + 1 }
+                        }
+                        gset(s, 1864, gget(s, 1864) + 1)
+                        simplified = true
+                    }
+                } else if lc {
+                    let lv = i64_get(cval, __bit_shl(lt, 3))
+                    if (lv == 0 && (bop == 1 || bop == 15 || bop == 16)) || (lv == 1 && bop == 3) {
+                        i64_set(p, 0, 24)
+                        i64_set(p, 16, rt)
+                        i64_set(p, 24, 0)
+                        if d >= 0 && d < 65536 { u8_set(isc, d, 0) }
+                        gset(s, 1864, gget(s, 1864) + 1)
+                        simplified = true
+                    } else if lv == 0 && (bop == 3 || bop == 14) {
+                        i64_set(p, 0, 13)
+                        i64_set(p, 16, oty)
+                        i64_set(p, 24, 0)
+                        if d >= 0 && d < 65536 {
+                            u8_set(isc, d, 1)
+                            i64_set(cval, __bit_shl(d, 3), 0)
+                            if d + 1 > max_c { max_c = d + 1 }
+                        }
+                        gset(s, 1864, gget(s, 1864) + 1)
+                        simplified = true
+                    }
+                } else if lt == rt {
+                    if bop == 2 || bop == 16 {
+                        i64_set(p, 0, 13)
+                        i64_set(p, 16, oty)
+                        i64_set(p, 24, 0)
+                        if d >= 0 && d < 65536 {
+                            u8_set(isc, d, 1)
+                            i64_set(cval, __bit_shl(d, 3), 0)
+                            if d + 1 > max_c { max_c = d + 1 }
+                        }
+                        gset(s, 1864, gget(s, 1864) + 1)
+                        simplified = true
+                    } else if bop == 14 || bop == 15 {
+                        i64_set(p, 0, 24)
+                        i64_set(p, 16, lt)
+                        i64_set(p, 24, 0)
+                        if d >= 0 && d < 65536 { u8_set(isc, d, 0) }
+                        gset(s, 1864, gget(s, 1864) + 1)
+                        simplified = true
+                    }
+                }
+            }
+            if !simplified && d >= 0 && d < 65536 { u8_set(isc, d, 0) }
+        } else if op == 22 || op == 23 {
+            let cond = i64_get(p, 16)
+            if cond >= 0 && cond < 65536 && u8_get(isc, cond) != 0 {
+                let cv = i64_get(cval, __bit_shl(cond, 3))
+                mut take = false
+                if op == 22 && cv == 0 { take = true }
+                if op == 23 && cv != 0 { take = true }
+                if take {
+                    i64_set(p, 0, 21)
+                    i64_set(p, 16, 0)
+                } else {
+                    i64_set(p, 0, 6)
+                }
+                gset(s, 1864, gget(s, 1864) + 1)
+            }
+        } else if op == 10 {
+            let d = i64_get(p, 16)
+            if d >= 0 && d < 65536 { u8_set(isc, d, 0) }
+        } else if op == 9 || op == 19 || op == 28 || op == 29 || op == 30 || op == 33 || op == 34 || op == 37 || op == 38 || op == 40 || op == 41 || op == 43 || op == 44 || op == 48 || op == 52 || op == 53 {
+            let d = i64_get(p, 8)
+            if d >= 0 && d < 65536 { u8_set(isc, d, 0) }
         }
         i = i + 1
+    }
+
+    // Pass 3: Unreachable post-terminator code & jump-to-next-label elimination
+    mut dead = false
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        let op = i64_get(p, 0)
+        if op == 1 || op == 5 || op == 20 {
+            dead = false
+        } else if dead {
+            if op != 6 {
+                i64_set(p, 0, 6)
+                gset(s, 1856, gget(s, 1856) + 1)
+            }
+        } else if op == 4 || op == 21 || op == 27 || op == 42 {
+            if op == 21 {
+                let tgt_lbl = i64_get(p, 8)
+                mut nxt = i + 1
+                while nxt < icnt && i64_get(ir + __bit_shl(nxt, 6), 0) == 6 { nxt = nxt + 1 }
+                if nxt < icnt {
+                    let np = ir + __bit_shl(nxt, 6)
+                    if i64_get(np, 0) == 20 && i64_get(np, 8) == tgt_lbl {
+                        i64_set(p, 0, 6)
+                        gset(s, 1856, gget(s, 1856) + 1)
+                        i = i + 1
+                        continue
+                    }
+                }
+            }
+            dead = true
+        }
+        i = i + 1
+    }
+
+    // Pass 4: Dead pure-temp elimination (2 sweeps per function)
+    let used = __mem_alloc(65536)
+    let ir_args = gget(s, 248)
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        if i64_get(p, 0) != 1 { i = i + 1; continue }
+        let fid = i64_get(p, 8)
+        let fp = gget(s, 104) + __bit_shl(fid, 7)
+        let lcnt = i64_get(fp, 72)
+        let total = lcnt + i64_get(fp, 80)
+        mut fn_end = i + 1
+        while fn_end < icnt && i64_get(ir + __bit_shl(fn_end, 6), 0) != 5 { fn_end = fn_end + 1 }
+        if total > 0 && total < 65536 {
+            mut sweep: i64 = 0
+            while sweep < 2 {
+                mem_zero(used, total)
+                mut k = i + 1
+                while k < fn_end {
+                    let kp = ir + __bit_shl(k, 6)
+                    let kop = i64_get(kp, 0)
+                    if kop == 6 { k = k + 1; continue }
+                    if kop == 10 || kop == 15 {
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 11 || kop == 16 || kop == 14 || kop == 22 || kop == 23 || kop == 24 || kop == 27 || kop == 28 || kop == 36 || kop == 37 || kop == 40 || kop == 45 || kop == 47 || kop == 52 {
+                        opt_mark_used(used, i64_get(kp, 16))
+                    } else if kop == 18 || kop == 19 || kop == 35 {
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 17 {
+                        let ops = i64_get(kp, 24)
+                        opt_mark_used(used, __bit_shr(ops, 32))
+                        opt_mark_used(used, __bit_and(ops, 4294967295))
+                    } else if kop == 29 {
+                        opt_mark_used(used, i64_get(kp, 16))
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 30 || kop == 43 {
+                        let ops = i64_get(kp, 24)
+                        opt_mark_used(used, __bit_shr(ops, 32))
+                        opt_mark_used(used, __bit_and(ops, 4294967295))
+                    } else if kop == 31 {
+                        let ops = i64_get(kp, 16)
+                        opt_mark_used(used, __bit_shr(ops, 32))
+                        opt_mark_used(used, __bit_and(ops, 4294967295))
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 32 || kop == 33 || kop == 34 {
+                        opt_mark_used(used, i64_get(kp, 8))
+                        let op0 = i64_get(kp, 16)
+                        opt_mark_used(used, op0)
+                        opt_mark_used(used, __bit_shr(op0, 32))
+                        let op1 = i64_get(kp, 24)
+                        opt_mark_used(used, __bit_shr(op1, 32))
+                        opt_mark_used(used, __bit_and(op1, 4294967295))
+                    } else if kop == 38 {
+                        let ops = i64_get(kp, 24)
+                        opt_mark_used(used, __bit_shr(ops, 32))
+                    } else if kop == 39 {
+                        let ops = i64_get(kp, 16)
+                        opt_mark_used(used, __bit_shr(ops, 32))
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 42 {
+                        opt_mark_used(used, i64_get(kp, 16))
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 46 {
+                        opt_mark_used(used, i64_get(kp, 16))
+                    } else if kop == 48 {
+                        opt_mark_used(used, i64_get(kp, 16))
+                    } else if kop == 49 {
+                        opt_mark_used(used, i64_get(kp, 8))
+                        opt_mark_used(used, i64_get(kp, 16))
+                        opt_mark_used(used, i64_get(kp, 24))
+                    } else if kop == 50 || kop == 51 {
+                        opt_mark_used(used, i64_get(kp, 8))
+                    } else if kop == 26 {
+                        let argc = __bit_and(i64_get(kp, 16), 65535)
+                        let ir_as = __bit_and(i64_get(kp, 24), 4294967295)
+                        mut a: i64 = 0
+                        while a < argc {
+                            opt_mark_used(used, i64_get(ir_args, __bit_shl(ir_as + a, 3)))
+                            a = a + 1
+                        }
+                    } else if kop == 54 {
+                        let argc = __bit_and(i64_get(kp, 16), 65535)
+                        let ir_as = __bit_and(i64_get(kp, 24), 4294967295)
+                        mut a: i64 = 0
+                        while a <= argc {
+                            opt_mark_used(used, i64_get(ir_args, __bit_shl(ir_as + a, 3)))
+                            a = a + 1
+                        }
+                    }
+                    k = k + 1
+                }
+                k = i + 1
+                while k < fn_end {
+                    let kp = ir + __bit_shl(k, 6)
+                    let kop = i64_get(kp, 0)
+                    let dst = i64_get(kp, 8)
+                    if dst >= lcnt && dst < total && u8_get(used, dst) == 0 {
+                        mut is_pure = false
+                        if kop == 13 || kop == 9 || kop == 24 || kop == 14 || kop == 28 || kop == 37 || kop == 40 || kop == 53 || kop == 19 {
+                            is_pure = true
+                        } else if kop == 17 {
+                            let bop = __bit_shr(i64_get(kp, 16), 32)
+                            if bop >= 6 { is_pure = true }
+                        }
+                        if is_pure {
+                            i64_set(kp, 0, 6)
+                            gset(s, 1856, gget(s, 1856) + 1)
+                        }
+                    }
+                    k = k + 1
+                }
+                sweep = sweep + 1
+            }
+        }
+        i = fn_end + 1
     }
     return true
 }

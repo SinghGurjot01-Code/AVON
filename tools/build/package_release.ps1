@@ -1,9 +1,9 @@
-﻿# AVON v0.8.0 Release Packager (Windows x86-64)
+﻿# AVON v0.9.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "0.8.0"
+$Version = "0.9.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage2.ps1 first."
@@ -61,9 +61,10 @@ $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 **Self-hosted native compiled programming language by LaRoft** — zero LLVM, zero CRT/libc, verified self-hosting fixpoint on both Windows and Linux.
 
 ## Highlights
-- **Native Linux x86-64 Host Compiler & Linux-on-Linux Fixpoint:** Full Linux syscall parity (`_start` `argc`/`argv`/`envp` capture, `getdents64`, `fork`/`execve`/`wait4`, `0755` executable output, cross-platform `/` paths & runtime host-OS auto-detection). Ships both `avon-v__VERSION__-windows-x86_64.zip` and `avon-v__VERSION__-linux-x86_64.tar.gz`.
-- **Pure-AVON Language Server (`av lsp`) & VS Code IntelliSense:** Built-in JSON-RPC 2.0 LSP server written in AVON (`compiler/lsp/lsp.av`) providing live compiler diagnostics, hover signatures, and go-to-definition, wired into `editors/vscode/extension.js` with zero external dependencies.
-- **Permanent Windows/npm Installer Fix:** Both `install.ps1` and `avon-lang` npm postinstall register `HKCU:\Software\Classes\AVON.SourceFile\shell\open\command` (VS Code / Notepad fallback) so double-clicking `.av` files preserves the AVON File Explorer icon, and `npm install -g avon-lang` now supports both Windows & Linux x86-64 and auto-installs the VS Code extension.
+- **Practical A-IR & x86-64 Optimizer:** Multi-pass constant propagation, bitwise/unary/arithmetic folding, safe algebraic identity simplification, constant branch folding, unreachable-code & dead pure-temp elimination (DCE), compact x86-64 immediate encoding, and safe adjacent-instruction `rax` register caching — shrinking the self-hosted compiler itself by **11.7%** (`1,437 KB -> 1,269 KB`) while preserving checked overflow traps.
+- **Project Dependencies (`av.toml` `[dependencies]` + `av.lock`):** Local path dependencies (`dep = { path = "../dep" }`) resolved cleanly by `import`, with deterministic auto-generated `av.lock`.
+- **Documentation Generator (`av doc`) & `av lsp` Code Completion:** Pure-AVON `av doc` extracts `pub` APIs and `///` doc comments into Markdown; `av lsp` now serves `textDocument/completion` (struct fields/methods, `std.*` modules, locals & keywords) wired straight into VS Code.
+- **Zero-Foreign-Tool Self-Hosting Tooling:** Pure-AVON `tools/build/selfhost.av` verifies the 2-stage SHA-256 self-hosting fixpoint natively in ~1.5s on both Windows and Linux with zero Python or PowerShell, plus recursive `av test [--release] <dir>` directory discovery.
 
 ## Verified Windows Checksums (SHA-256)
 - `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`

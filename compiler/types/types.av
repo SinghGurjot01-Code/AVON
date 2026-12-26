@@ -268,7 +268,27 @@ pub fn state_init() -> i64 {
     gset(s, 1792, 0)                      // lsp_diag_count
     gset(s, 1800, 0)                      // lsp_mem_src
     gset(s, 1808, -1)                     // lsp_mem_len (-1 = read from disk)
+    gset(s, 1816, 0)                      // cg_rax_cached_off
+    gset(s, 1824, __mem_alloc(8192))      // ptr_deps (64 * 128B)
+    gset(s, 1832, 0)                      // dep_count
+    gset(s, 1840, __mem_alloc(32768))     // ptr_dep_str
+    gset(s, 1848, 0)                      // dep_str_len
+    gset(s, 1856, 0)                      // opt_dce_count
+    gset(s, 1864, 0)                      // opt_alg_count
     return s
+}
+
+pub fn dep_at(s: i64, id: i64) -> i64 { return gget(s, 1824) + __bit_shl(id, 7) }
+
+pub fn dep_lookup(s: i64, name_p: i64, name_len: i64) -> i64 {
+    let cnt = gget(s, 1832)
+    mut i: i64 = 0
+    while i < cnt {
+        let dp = dep_at(s, i)
+        if i64_get(dp, 8) == name_len && mem_eq(i64_get(dp, 0), name_p, name_len) { return i }
+        i = i + 1
+    }
+    return -1
 }
 
 pub fn lsp_record_diag(s: i64, code: str, msg: str, line: i64, col: i64) {

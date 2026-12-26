@@ -1,0 +1,22 @@
+/// 2D integer vector exported by mathlib.
+pub struct Vec2 {
+    x: i64,
+    y: i64,
+}
+
+impl Vec2 {
+    /// Returns the squared Euclidean length of this vector.
+    pub fn len_sq(&self) -> i64 {
+        return self.x * self.x + self.y * self.y
+    }
+}
+
+/// Returns the square of n.
+pub fn square(n: i64) -> i64 {
+    return n * n
+}
+
+/// Returns the cube of n.
+pub fn cube(n: i64) -> i64 {
+    return n * n * n
+}

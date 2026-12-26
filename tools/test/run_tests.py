@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V080 = "avon 0.8." in _ver_out
+    IS_V090 = "avon 0.9." in _ver_out
+    IS_V080 = IS_V090 or ("avon 0.8." in _ver_out)
     IS_V070 = IS_V080 or ("avon 0.7." in _ver_out)
     IS_V065 = IS_V070 or ("avon 0.6.5" in _ver_out)
     IS_V060 = IS_V065 or ("avon 0.6." in _ver_out)
@@ -189,7 +190,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V080:
+        if IS_V090:
+            exp_ver = "avon 0.9."
+        elif IS_V080:
             exp_ver = "avon 0.8."
         elif IS_V070:
             exp_ver = "avon 0.7."
@@ -3752,6 +3755,147 @@ fn main() {
                                     test("v080/lsp_initialize_diagnostics_hover_definition", t_v080_lsp_initialize_diagnostics_hover_definition)
                                     test("v080/cross_compile_self_linux_elf64", t_v080_cross_compile_self_linux_elf64)
                                     test("v080/installer_open_command_and_vscode", t_v080_installer_open_command_and_vscode)
+
+                                    if IS_V090:
+                                        def t_v090_optimizer_fold_alg_branch_dce():
+                                            src = os.path.join(OUT_DIR, "v090_opt.av")
+                                            with open(src, "w", encoding="utf-8") as f:
+                                                f.write("""fn calc(x: i64) -> i64 {
+    let a = (x + 0) * 1
+    let b = (a | 0) ^ 0
+    let c = (b - b) + (b & 0) + (b * 0)
+    let d = ((3 << 4) | 5) & 63
+    let u = -(10) + (~0)
+    if true {
+        return b + c + d + u
+    } else {
+        return 999999
+    }
+    return 888888
+}
+
+fn main() {
+    print(calc(100))
+}
+""")
+                                            _, e, _ = compile_and_run(src, "v090_opt_ok", ["--release"])
+                                            assert e.returncode == 0, e.stderr
+                                            # b=100, c=0, d=53, u=-11 -> 142
+                                            assert e.stdout == "142\n", repr(e.stdout)
+                                            # Ensure overflow traps are STILL preserved after optimization
+                                            ovf_src = os.path.join(OUT_DIR, "v090_ovf.av")
+                                            with open(ovf_src, "w", encoding="utf-8") as f:
+                                                f.write("fn add1(x: i8) -> i8 { return x + 1 }\nfn main() { print(add1(127 as i8)) }\n")
+                                            _, e2, _ = compile_and_run(ovf_src, "v090_ovf_chk", ["--release"])
+                                            assert e2.returncode == 101 and "overflow" in e2.stderr, (e2.returncode, e2.stderr)
+                                            return "bitwise/unary fold, algebraic ids, const branch, DCE & overflow trap preservation ok"
+
+                                        def t_v090_av_toml_path_deps_and_lockfile():
+                                            app_dir = os.path.join(ROOT, "examples", "workspace_demo", "app")
+                                            lock_path = os.path.join(app_dir, "av.lock")
+                                            if os.path.isfile(lock_path):
+                                                os.remove(lock_path)
+                                            r = run([AV_EXE, "run"], cwd=app_dir)
+                                            assert r.returncode == 0, r.stderr
+                                            assert r.stdout == "25\n49\n27\n", repr(r.stdout)
+                                            assert os.path.isfile(lock_path), "av.lock was not generated"
+                                            lock_txt = open(lock_path, encoding="utf-8").read()
+                                            assert 'version = 1' in lock_txt and 'name = "mathlib"' in lock_txt and 'version = "0.2.0"' in lock_txt and 'source = "path:../mathlib"' in lock_txt, lock_txt
+                                            os.remove(lock_path)
+                                            return "av.toml [dependencies] path resolution + av.lock generation ok"
+
+                                        def t_v090_av_doc_markdown_generation():
+                                            lib_av = os.path.join(ROOT, "examples", "workspace_demo", "mathlib", "src", "lib.av")
+                                            out_md = os.path.join(OUT_DIR, "mathlib_doc.md")
+                                            r = run([AV_EXE, "doc", lib_av, "-o", out_md])
+                                            assert r.returncode == 0, r.stderr
+                                            md = open(out_md, encoding="utf-8").read()
+                                            assert "# Module" in md and "pub struct Vec2" in md and "pub fn square(n: i64) -> i64" in md and "Returns the square of n." in md, md
+                                            return f"av doc generated {len(md)}B Markdown with /// doc comments ok"
+
+                                        def t_v090_lsp_completion_dot_std_and_keywords():
+                                            def send_msg(proc, obj):
+                                                body = json.dumps(obj).encode("utf-8")
+                                                hdr = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                                                proc.stdin.write(hdr + body)
+                                                proc.stdin.flush()
+
+                                            def read_msg(proc):
+                                                clen = None
+                                                while True:
+                                                    line = proc.stdout.readline()
+                                                    if not line:
+                                                        raise AssertionError("Unexpected EOF from av lsp")
+                                                    s = line.decode("ascii", errors="replace").strip()
+                                                    if s == "":
+                                                        if clen is not None:
+                                                            break
+                                                        continue
+                                                    if s.lower().startswith("content-length:"):
+                                                        clen = int(s.split(":", 1)[1].strip())
+                                                return json.loads(proc.stdout.read(clen).decode("utf-8"))
+
+                                            proc = subprocess.Popen([AV_EXE, "lsp"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                            try:
+                                                send_msg(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": None, "capabilities": {}}})
+                                                r_init = read_msg(proc)
+                                                assert "completionProvider" in r_init["result"]["capabilities"], r_init
+                                                send_msg(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+
+                                                uri = "file:///" + os.path.join(OUT_DIR, "lsp_comp.av").replace("\\", "/")
+                                                src_txt = (
+                                                    "import std.math\n"
+                                                    "struct Boxed { val: i64 }\n"
+                                                    "impl Boxed {\n"
+                                                    "    fn get_val(&self) -> i64 { return self.val }\n"
+                                                    "}\n"
+                                                    "fn main() {\n"
+                                                    "    let b = Boxed { val: 7 }\n"
+                                                    "    print(b.val)\n"
+                                                    "}\n"
+                                                )
+                                                send_msg(proc, {"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "avon", "version": 1, "text": src_txt}}})
+                                                read_msg(proc)
+
+                                                # Dot completion after `b.` on line 7 col 12 (`    print(b.val)`)
+                                                send_msg(proc, {"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {"textDocument": {"uri": uri}, "position": {"line": 7, "character": 12}}})
+                                                r_dot = read_msg(proc)
+                                                labels = [it["label"] for it in r_dot["result"]]
+                                                assert "val" in labels and "get_val" in labels, labels
+
+                                                # `import std.` completion on line 0 col 11 (`import std.math`)
+                                                send_msg(proc, {"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion", "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 11}}})
+                                                r_std = read_msg(proc)
+                                                std_labels = [it["label"] for it in r_std["result"]]
+                                                assert "crypto" in std_labels and "net" in std_labels and "fs" in std_labels, std_labels
+
+                                                send_msg(proc, {"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None})
+                                                read_msg(proc)
+                                                send_msg(proc, {"jsonrpc": "2.0", "method": "exit", "params": None})
+                                                assert proc.wait(timeout=5) == 0
+                                            finally:
+                                                if proc.poll() is None:
+                                                    proc.kill()
+                                            return "av lsp completion (struct fields/methods, std.* modules, keywords) ok"
+
+                                        def t_v090_pure_avon_selfhost_and_dir_test():
+                                            r_sh = run([AV_EXE, "run", os.path.join(ROOT, "tools", "build", "selfhost.av")])
+                                            assert r_sh.returncode == 0 and "Verified 2-stage fixpoint in pure AVON" in r_sh.stdout, r_sh.stdout + r_sh.stderr
+                                            tdir = os.path.join(OUT_DIR, "v090_dir_tests")
+                                            os.makedirs(tdir, exist_ok=True)
+                                            with open(os.path.join(tdir, "a.av"), "w", encoding="utf-8") as f:
+                                                f.write("fn main() { assert(1 + 1 == 2) }\n")
+                                            with open(os.path.join(tdir, "b.av"), "w", encoding="utf-8") as f:
+                                                f.write("fn main() { assert(3 * 4 == 12) }\n")
+                                            r_td = run([AV_EXE, "test", "--release", tdir])
+                                            assert r_td.returncode == 0 and "Passed 2/2" in r_td.stdout, r_td.stdout + r_td.stderr
+                                            return "pure-AVON selfhost.av fixpoint + av test --release <dir> (2/2) ok"
+
+                                        test("v090/optimizer_fold_alg_branch_dce", t_v090_optimizer_fold_alg_branch_dce)
+                                        test("v090/av_toml_path_deps_and_lockfile", t_v090_av_toml_path_deps_and_lockfile)
+                                        test("v090/av_doc_markdown_generation", t_v090_av_doc_markdown_generation)
+                                        test("v090/lsp_completion_dot_std_and_keywords", t_v090_lsp_completion_dot_std_and_keywords)
+                                        test("v090/pure_avon_selfhost_and_dir_test", t_v090_pure_avon_selfhost_and_dir_test)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

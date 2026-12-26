@@ -1,0 +1,30 @@
+// AVON v0.9.0 Benchmark — Recursive Fibonacci + Arithmetic Loop + Constant Folding
+import std.time
+
+fn fib(n: i64) -> i64 {
+    if n <= 1 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn work_loop(limit: i64) -> i64 {
+    mut acc: i64 = 0
+    mut i: i64 = 0
+    while i < limit {
+        // Exercises algebraic simplification, constant folding & rax caching
+        let a = (i + 0) * 1
+        let b = (a ^ 0) + ((10 * 4) + (2 << 1) - 44)
+        acc = acc + (b & 255)
+        i = i + 1
+    }
+    return acc
+}
+
+fn main() {
+    let t0 = now_ms()
+    let f = fib(30)
+    let w = work_loop(2000000)
+    let dt = now_ms() - t0
+    print(f"fib(30)={f}")
+    print(f"loop_sum={w}")
+    print(f"elapsed_ms={dt}")
+}

@@ -822,6 +822,233 @@ pub fn lsp_handle_definition(dp: i64, req_id: i64, line0: i64, col0: i64, out: i
     lsp_send_json(out, i64_get(pos_p, 0))
 }
 
+// ---- Code Completion handler ----
+
+pub fn lsp_prefix_eq(cand: i64, clen: i64, pfx: i64, plen: i64) -> bool {
+    if plen == 0 { return true }
+    if clen < plen { return false }
+    return mem_eq(cand, pfx, plen)
+}
+
+pub fn lsp_emit_comp_item(out: i64, pos_p: i64, cap: i64, cnt_p: i64, label: i64, llen: i64, kind: i64, detail: str) {
+    let c = i64_get(cnt_p, 0)
+    if c > 0 { ob_put_ch(out, pos_p, cap, 44) }
+    ob_put_str(out, pos_p, cap, "{\"label\":")
+    ob_put_json_str(out, pos_p, cap, label, llen)
+    ob_put_str(out, pos_p, cap, ",\"kind\":")
+    ob_put_int(out, pos_p, cap, kind)
+    if __str_len(detail) > 0 {
+        ob_put_str(out, pos_p, cap, ",\"detail\":")
+        ob_put_json_str(out, pos_p, cap, __str_ptr(detail), __str_len(detail))
+    }
+    ob_put_ch(out, pos_p, cap, 125)
+    i64_set(cnt_p, 0, c + 1)
+}
+
+pub fn lsp_emit_comp_str(out: i64, pos_p: i64, cap: i64, cnt_p: i64, lbl: str, kind: i64, detail: str, pfx: i64, plen: i64) {
+    if lsp_prefix_eq(__str_ptr(lbl), __str_len(lbl), pfx, plen) {
+        lsp_emit_comp_item(out, pos_p, cap, cnt_p, __str_ptr(lbl), __str_len(lbl), kind, detail)
+    }
+}
+
+pub fn lsp_handle_completion(dp: i64, req_id: i64, line0: i64, col0: i64, out: i64, cap: i64) {
+    let pos_p = __mem_alloc(8)
+    let cnt_p = __mem_alloc(8)
+    i64_set(pos_p, 0, 0)
+    i64_set(cnt_p, 0, 0)
+
+    ob_put_str(out, pos_p, cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+    ob_put_int(out, pos_p, cap, req_id)
+    ob_put_str(out, pos_p, cap, ",\"result\":[")
+
+    let text = i64_get(dp, 32)
+    let tlen = i64_get(dp, 40)
+    let s = i64_get(dp, 48)
+
+    // Find start of line0 and cursor offset
+    mut lstart: i64 = 0
+    mut cur_ln: i64 = 0
+    while cur_ln < line0 && lstart < tlen {
+        if u8_get(text, lstart) == 10 { cur_ln = cur_ln + 1 }
+        lstart = lstart + 1
+    }
+    mut cursor = lstart + col0
+    if cursor > tlen { cursor = tlen }
+
+    // Extract partial identifier prefix before cursor
+    mut pst = cursor
+    while pst > lstart && is_alnum(u8_get(text, pst - 1)) { pst = pst - 1 }
+    let pfx = text + pst
+    let plen = cursor - pst
+
+    // Check if preceded by '.'
+    mut is_dot = false
+    mut recv_p: i64 = 0
+    mut recv_len: i64 = 0
+    if pst > lstart && u8_get(text, pst - 1) == 46 {
+        is_dot = true
+        mut ren = pst - 1
+        mut rst = ren
+        while rst > lstart && is_alnum(u8_get(text, rst - 1)) { rst = rst - 1 }
+        recv_p = text + rst
+        recv_len = ren - rst
+    }
+
+    if is_dot && recv_len == 3 && str_eq_buf(recv_p, 3, "std") {
+        // import std.<module>
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "io", 9, "std.io", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "math", 9, "std.math", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "string", 9, "std.string", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "array", 9, "std.array", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "fs", 9, "std.fs", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "path", 9, "std.path", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "collections", 9, "std.collections", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "env", 9, "std.env", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "time", 9, "std.time", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "memory", 9, "std.memory", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "process", 9, "std.process", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "net", 9, "std.net", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "http", 9, "std.http", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "thread", 9, "std.thread", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "sync", 9, "std.sync", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "crypto", 9, "std.crypto", pfx, plen)
+    } else if is_dot && s != 0 && recv_len > 0 {
+        let src = gget(s, 0)
+        // Find receiver type in sym table
+        mut rty: i64 = 0
+        let symcnt = gget(s, 176)
+        mut i: i64 = 0
+        while i < symcnt {
+            let smp = gget(s, 168) + __bit_shl(i, 6)
+            if i64_get(smp, 8) == recv_len && mem_eq(src + i64_get(smp, 0), recv_p, recv_len) {
+                rty = i64_get(smp, 16)
+            }
+            i = i + 1
+        }
+        if ty_is_ref(s, rty) || ty_is_box(s, rty) { rty = ty_elem(s, rty) }
+        if ty_is_struct(s, rty) {
+            let sid = ty_elem(s, rty)
+            let sp = struct_at(s, sid)
+            let fs = i64_get(sp, 16)
+            let fc = i64_get(sp, 24)
+            mut k: i64 = 0
+            while k < fc {
+                let flp = field_at(s, fs + k)
+                let fn_p = src + i64_get(flp, 0)
+                let fn_l = i64_get(flp, 8)
+                if lsp_prefix_eq(fn_p, fn_l, pfx, plen) {
+                    lsp_emit_comp_item(out, pos_p, cap, cnt_p, fn_p, fn_l, 5, "field")
+                }
+                k = k + 1
+            }
+            // impl methods on this struct
+            let fcnt = gget(s, 112)
+            i = 0
+            while i < fcnt {
+                let fp = fn_at(s, i)
+                if i64_get(fp, 112) == rty && i64_get(fp, 120) != 0 {
+                    let mp = src + i64_get(fp, 0)
+                    let ml = i64_get(fp, 8)
+                    if lsp_prefix_eq(mp, ml, pfx, plen) {
+                        lsp_emit_comp_item(out, pos_p, cap, cnt_p, mp, ml, 2, "method")
+                    }
+                }
+                i = i + 1
+            }
+        } else if rty == 14 {
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "len", 2, "fn(&self) -> usize", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "byte_at", 2, "fn(&self, idx: i64) -> u8", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "slice", 2, "fn(&self, start: i64, end: i64) -> str", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "starts_with", 2, "fn(&self, prefix: str) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "ends_with", 2, "fn(&self, suffix: str) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "contains", 2, "fn(&self, sub: str) -> bool", pfx, plen)
+        } else if ty_is_vec(s, rty) {
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "push", 2, "fn(&mut self, val)", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "pop", 2, "fn(&mut self) -> Option<T>", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "len", 2, "fn(&self) -> usize", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_empty", 2, "fn(&self) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "as_slice", 2, "fn(&self) -> [T]", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "clear", 2, "fn(&mut self)", pfx, plen)
+        } else if ty_is_option(s, rty) {
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_some", 2, "fn(&self) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_none", 2, "fn(&self) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap", 2, "fn(self) -> T", pfx, plen)
+        } else if ty_is_result(s, rty) {
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_ok", 2, "fn(&self) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "is_err", 2, "fn(&self) -> bool", pfx, plen)
+            lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unwrap", 2, "fn(self) -> T", pfx, plen)
+        }
+    } else {
+        if s != 0 {
+            let src = gget(s, 0)
+            let fcnt = gget(s, 112)
+            mut i: i64 = 0
+            while i < fcnt && i64_get(cnt_p, 0) < 128 {
+                let fp = fn_at(s, i)
+                if i64_get(fp, 112) == 0 && (i64_get(fp, 96) == 0 || i64_get(fp, 104) != 0) {
+                    let np = src + i64_get(fp, 0)
+                    let nl = i64_get(fp, 8)
+                    if lsp_prefix_eq(np, nl, pfx, plen) {
+                        lsp_emit_comp_item(out, pos_p, cap, cnt_p, np, nl, 3, "fn")
+                    }
+                }
+                i = i + 1
+            }
+            let scnt = gget(s, 936)
+            i = 0
+            while i < scnt && i64_get(cnt_p, 0) < 160 {
+                let sp = struct_at(s, i)
+                let np = src + i64_get(sp, 0)
+                let nl = i64_get(sp, 8)
+                if lsp_prefix_eq(np, nl, pfx, plen) {
+                    lsp_emit_comp_item(out, pos_p, cap, cnt_p, np, nl, 22, "struct")
+                }
+                i = i + 1
+            }
+            let ecnt = gget(s, 968)
+            i = 0
+            while i < ecnt && i64_get(cnt_p, 0) < 192 {
+                let ep = enum_at(s, i)
+                let np = src + i64_get(ep, 0)
+                let nl = i64_get(ep, 8)
+                if lsp_prefix_eq(np, nl, pfx, plen) {
+                    lsp_emit_comp_item(out, pos_p, cap, cnt_p, np, nl, 13, "enum")
+                }
+                i = i + 1
+            }
+            let symcnt = gget(s, 176)
+            i = 0
+            while i < symcnt && i64_get(cnt_p, 0) < 224 {
+                let smp = gget(s, 168) + __bit_shl(i, 6)
+                let np = src + i64_get(smp, 0)
+                let nl = i64_get(smp, 8)
+                if lsp_prefix_eq(np, nl, pfx, plen) {
+                    lsp_emit_comp_item(out, pos_p, cap, cnt_p, np, nl, 6, "local")
+                }
+                i = i + 1
+            }
+        }
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "fn", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "let", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "mut", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "struct", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "enum", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "trait", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "impl", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "match", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "import", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "pub", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "const", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "type", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "unsafe", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "return", 14, "keyword", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "print", 3, "builtin", pfx, plen)
+    }
+
+    ob_put_str(out, pos_p, cap, "]}")
+    lsp_send_json(out, i64_get(pos_p, 0))
+}
+
 // ---- Main LSP stdio server loop ----
 
 pub fn run_lsp() {
@@ -853,7 +1080,7 @@ pub fn run_lsp() {
             i64_set(pos_p, 0, 0)
             ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
             ob_put_int(out, pos_p, out_cap, req_id)
-            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"0.8.0\"}}}")
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"0.9.0\"}}}")
             lsp_send_json(out, i64_get(pos_p, 0))
         } else if str_eq_buf(meth, m_n, "initialized") {
             // notification: no response
@@ -935,6 +1162,23 @@ pub fn run_lsp() {
                 ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
                 ob_put_int(out, pos_p, out_cap, req_id)
                 ob_put_str(out, pos_p, out_cap, ",\"result\":null}")
+                lsp_send_json(out, i64_get(pos_p, 0))
+            }
+        } else if str_eq_buf(meth, m_n, "textDocument/completion") {
+            let ulen = json_get_str(msg, mlen, 0, "uri", uri, 1024)
+            let ppos = json_find_key_from(msg, mlen, 0, "position")
+            mut pstart: i64 = 0
+            if ppos > 0 { pstart = ppos }
+            let ln0 = json_get_int(msg, mlen, pstart, "line", ok_p)
+            let cl0 = json_get_int(msg, mlen, pstart, "character", ok_p)
+            let idx = lsp_doc_find(docs, i64_get(dcnt_p, 0), uri, ulen)
+            if idx >= 0 {
+                lsp_handle_completion(docs + __bit_shl(idx, 6), req_id, ln0, cl0, out, out_cap)
+            } else {
+                i64_set(pos_p, 0, 0)
+                ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+                ob_put_int(out, pos_p, out_cap, req_id)
+                ob_put_str(out, pos_p, out_cap, ",\"result\":[]}")
                 lsp_send_json(out, i64_get(pos_p, 0))
             }
         } else if has_id {

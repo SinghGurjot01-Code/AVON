@@ -276,7 +276,27 @@ function activate(context) {
         );
         return new vscode.Location(uri, range);
       }
-    })
+    }),
+    vscode.languages.registerCompletionItemProvider(
+      "avon",
+      {
+        async provideCompletionItems(doc, pos) {
+          if (!client || !client.ready) return [];
+          const res = await client.sendRequest("textDocument/completion", {
+            textDocument: { uri: doc.uri.toString() },
+            position: { line: pos.line, character: pos.character }
+          });
+          if (!Array.isArray(res)) return [];
+          return res.map((it) => {
+            const ci = new vscode.CompletionItem(it.label, it.kind || vscode.CompletionItemKind.Text);
+            if (it.detail) ci.detail = it.detail;
+            return ci;
+          });
+        }
+      },
+      ".",
+      ":"
+    )
   );
 }
 

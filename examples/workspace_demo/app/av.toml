@@ -1,0 +1,7 @@
+[package]
+name = "workspace_app"
+version = "0.1.0"
+entry = "src/main.av"
+
+[dependencies]
+mathlib = { path = "../mathlib" }

@@ -1,0 +1,343 @@
+// AVON Stage 3 Modular Compiler — Documentation Generator (av doc)
+// Extracts `pub` declarations and leading `///` doc comments into Markdown.
+
+import types.types
+import lexer.lexer
+import ast.ast
+import parser.parser
+import semantic.semantic
+import lsp.lsp
+
+pub fn doc_line_bounds(src: i64, slen: i64, target_line: i64, out_st: i64, out_en: i64) -> bool {
+    if target_line <= 0 { return false }
+    mut pos: i64 = 0
+    mut cur: i64 = 1
+    while cur < target_line && pos < slen {
+        let ch = u8_get(src, pos)
+        if ch == 13 {
+            pos = pos + 1
+            if pos < slen && u8_get(src, pos) == 10 { pos = pos + 1 }
+            cur = cur + 1
+        } else if ch == 10 {
+            pos = pos + 1
+            cur = cur + 1
+        } else {
+            pos = pos + 1
+        }
+    }
+    if cur != target_line || pos >= slen { return false }
+    mut end = pos
+    while end < slen && u8_get(src, end) != 10 && u8_get(src, end) != 13 { end = end + 1 }
+    i64_set(out_st, 0, pos)
+    i64_set(out_en, 0, end)
+    return true
+}
+
+pub fn doc_extract_comment(src: i64, slen: i64, decl_line: i64, out: i64, pos_p: i64, cap: i64) {
+    if decl_line <= 1 { return }
+    let st_p = __mem_alloc(8)
+    let en_p = __mem_alloc(8)
+    // Walk backward to find first contiguous `///` line
+    mut first_ln = decl_line
+    mut ln = decl_line - 1
+    while ln >= 1 {
+        if !doc_line_bounds(src, slen, ln, st_p, en_p) { break }
+        mut s0 = i64_get(st_p, 0)
+        let e0 = i64_get(en_p, 0)
+        while s0 < e0 && (u8_get(src, s0) == 32 || u8_get(src, s0) == 9) { s0 = s0 + 1 }
+        if s0 + 3 <= e0 && u8_get(src, s0) == 47 && u8_get(src, s0 + 1) == 47 && u8_get(src, s0 + 2) == 47 {
+            first_ln = ln
+            ln = ln - 1
+        } else {
+            break
+        }
+    }
+    if first_ln >= decl_line { return }
+    mut k = first_ln
+    while k < decl_line {
+        if doc_line_bounds(src, slen, k, st_p, en_p) {
+            mut s0 = i64_get(st_p, 0)
+            let e0 = i64_get(en_p, 0)
+            while s0 < e0 && (u8_get(src, s0) == 32 || u8_get(src, s0) == 9) { s0 = s0 + 1 }
+            s0 = s0 + 3
+            if s0 < e0 && u8_get(src, s0) == 32 { s0 = s0 + 1 }
+            ob_put_bytes(out, pos_p, cap, src + s0, e0 - s0)
+            ob_put_ch(out, pos_p, cap, 10)
+        }
+        k = k + 1
+    }
+    ob_put_ch(out, pos_p, cap, 10)
+}
+
+pub fn doc_generate_file(path_p: i64, path_len: i64, out: i64, pos_p: i64, cap: i64) -> bool {
+    let s = state_init()
+    __mem_copy(gget(s, 432), path_p, path_len)
+    gset(s, 440, path_len)
+    if !parse_program(s) { return false }
+    sem_check(s)
+
+    let mp0 = mod_at(s, 0)
+    let src = gget(s, 0) + i64_get(mp0, 16)
+    let slen = i64_get(mp0, 24)
+    let all_src = gget(s, 0)
+
+    ob_put_str(out, pos_p, cap, "# Module `")
+    ob_put_bytes(out, pos_p, cap, path_p, path_len)
+    ob_put_str(out, pos_p, cap, "`\n\n")
+
+    // 1. Constants
+    let ccnt = gget(s, 1560)
+    mut has_sec = false
+    mut i: i64 = 0
+    while i < ccnt {
+        let cp = const_at(s, i)
+        let own = __bit_and(i64_get(cp, 48), 65535)
+        let is_p = __bit_shr(i64_get(cp, 48), 32)
+        if own == 0 && is_p != 0 {
+            if !has_sec { ob_put_str(out, pos_p, cap, "## Constants\n\n"); has_sec = true }
+            let cln = __bit_and(i64_get(cp, 56), 4294967295)
+            ob_put_str(out, pos_p, cap, "### `pub const ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(cp, 0), i64_get(cp, 8))
+            ob_put_str(out, pos_p, cap, ": ")
+            lsp_fmt_type(s, i64_get(cp, 16), out, pos_p, cap, 0)
+            ob_put_str(out, pos_p, cap, "`\n\n")
+            doc_extract_comment(src, slen, cln, out, pos_p, cap)
+        }
+        i = i + 1
+    }
+
+    // 2. Type Aliases
+    let acnt = gget(s, 1576)
+    has_sec = false
+    i = 0
+    while i < acnt {
+        let ap = alias_at(s, i)
+        if i64_get(ap, 24) == 0 && i64_get(ap, 32) != 0 {
+            if !has_sec { ob_put_str(out, pos_p, cap, "## Type Aliases\n\n"); has_sec = true }
+            let aln = __bit_and(i64_get(ap, 40), 4294967295)
+            ob_put_str(out, pos_p, cap, "### `pub type ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(ap, 0), i64_get(ap, 8))
+            ob_put_str(out, pos_p, cap, " = ")
+            lsp_fmt_type(s, i64_get(ap, 16), out, pos_p, cap, 0)
+            ob_put_str(out, pos_p, cap, "`\n\n")
+            doc_extract_comment(src, slen, aln, out, pos_p, cap)
+        }
+        i = i + 1
+    }
+
+    // 3. Traits
+    let tcnt = gget(s, 1592)
+    has_sec = false
+    i = 0
+    while i < tcnt {
+        let tp = trait_at(s, i)
+        if i64_get(tp, 32) == 0 && i64_get(tp, 40) != 0 {
+            if !has_sec { ob_put_str(out, pos_p, cap, "## Traits\n\n"); has_sec = true }
+            let tln = __bit_and(i64_get(tp, 48), 4294967295)
+            ob_put_str(out, pos_p, cap, "### `pub trait ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(tp, 0), i64_get(tp, 8))
+            ob_put_str(out, pos_p, cap, "`\n\n")
+            doc_extract_comment(src, slen, tln, out, pos_p, cap)
+        }
+        i = i + 1
+    }
+
+    // 4. Structs
+    let scnt = gget(s, 936)
+    has_sec = false
+    i = 0
+    while i < scnt {
+        if struct_owner(s, i) == 0 && struct_is_pub(s, i) != 0 {
+            if !has_sec { ob_put_str(out, pos_p, cap, "## Structs\n\n"); has_sec = true }
+            let sp = struct_at(s, i)
+            ob_put_str(out, pos_p, cap, "### `pub struct ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(sp, 0), i64_get(sp, 8))
+            ob_put_str(out, pos_p, cap, "`\n\n")
+            doc_extract_comment(src, slen, i64_get(sp, 48), out, pos_p, cap)
+            ob_put_str(out, pos_p, cap, "```avon\npub struct ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(sp, 0), i64_get(sp, 8))
+            ob_put_str(out, pos_p, cap, " {\n")
+            let fs = i64_get(sp, 16)
+            let fc = i64_get(sp, 24)
+            mut k: i64 = 0
+            while k < fc {
+                let flp = field_at(s, fs + k)
+                ob_put_str(out, pos_p, cap, "    ")
+                ob_put_bytes(out, pos_p, cap, all_src + i64_get(flp, 0), i64_get(flp, 8))
+                ob_put_str(out, pos_p, cap, ": ")
+                lsp_fmt_type(s, i64_get(flp, 16), out, pos_p, cap, 0)
+                ob_put_str(out, pos_p, cap, ",\n")
+                k = k + 1
+            }
+            ob_put_str(out, pos_p, cap, "}\n```\n\n")
+        }
+        i = i + 1
+    }
+
+    // 5. Enums
+    let ecnt = gget(s, 968)
+    has_sec = false
+    i = 0
+    while i < ecnt {
+        if enum_owner(s, i) == 0 && enum_is_pub(s, i) != 0 {
+            if !has_sec { ob_put_str(out, pos_p, cap, "## Enums\n\n"); has_sec = true }
+            let ep = enum_at(s, i)
+            ob_put_str(out, pos_p, cap, "### `pub enum ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(ep, 0), i64_get(ep, 8))
+            ob_put_str(out, pos_p, cap, "`\n\n")
+            doc_extract_comment(src, slen, i64_get(ep, 48), out, pos_p, cap)
+            ob_put_str(out, pos_p, cap, "```avon\npub enum ")
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(ep, 0), i64_get(ep, 8))
+            ob_put_str(out, pos_p, cap, " {\n")
+            let vs = i64_get(ep, 16)
+            let vc = i64_get(ep, 24)
+            mut k: i64 = 0
+            while k < vc {
+                let vp = variant_at(s, vs + k)
+                ob_put_str(out, pos_p, cap, "    ")
+                ob_put_bytes(out, pos_p, cap, all_src + i64_get(vp, 0), i64_get(vp, 8))
+                ob_put_str(out, pos_p, cap, ",\n")
+                k = k + 1
+            }
+            ob_put_str(out, pos_p, cap, "}\n```\n\n")
+        }
+        i = i + 1
+    }
+
+    // 6. Functions & Methods
+    let fcnt = gget(s, 112)
+    has_sec = false
+    i = 0
+    while i < fcnt {
+        let fp = fn_at(s, i)
+        if i64_get(fp, 96) == 0 && i64_get(fp, 104) != 0 {
+            if !has_sec { ob_put_str(out, pos_p, cap, "## Functions\n\n"); has_sec = true }
+            ob_put_str(out, pos_p, cap, "### `pub ")
+            if i64_get(gget(s, 1720), __bit_shl(i, 3)) != 0 { ob_put_str(out, pos_p, cap, "unsafe ") }
+            ob_put_str(out, pos_p, cap, "fn ")
+            let ity = i64_get(fp, 112)
+            if ity != 0 {
+                lsp_fmt_type(s, ity, out, pos_p, cap, 0)
+                ob_put_str(out, pos_p, cap, "::")
+            }
+            ob_put_bytes(out, pos_p, cap, all_src + i64_get(fp, 0), i64_get(fp, 8))
+            ob_put_ch(out, pos_p, cap, 40)
+            let ps = i64_get(fp, 16)
+            let pc = i64_get(fp, 24)
+            mut k: i64 = 0
+            while k < pc {
+                if k > 0 { ob_put_str(out, pos_p, cap, ", ") }
+                let pp = gget(s, 120) + __bit_shl(ps + k, 6)
+                ob_put_bytes(out, pos_p, cap, all_src + i64_get(pp, 0), i64_get(pp, 8))
+                ob_put_str(out, pos_p, cap, ": ")
+                lsp_fmt_type(s, i64_get(pp, 16), out, pos_p, cap, 0)
+                k = k + 1
+            }
+            ob_put_ch(out, pos_p, cap, 41)
+            let rty = i64_get(fp, 32)
+            if rty != 1 {
+                ob_put_str(out, pos_p, cap, " -> ")
+                lsp_fmt_type(s, rty, out, pos_p, cap, 0)
+            }
+            ob_put_str(out, pos_p, cap, "`\n\n")
+            doc_extract_comment(src, slen, i64_get(fp, 56), out, pos_p, cap)
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn doc_walk(path_p: i64, path_len: i64, out: i64, pos_p: i64, cap: i64) -> bool {
+    let attrs = __file_attrs(path_p, path_len)
+    if attrs < 0 {
+        put_str(1, "error[E009]: path not found: ")
+        put_bytes(1, path_p, path_len)
+        put_nl(1)
+        return false
+    }
+    if __bit_and(attrs, 16) == 0 {
+        if path_len >= 3 && u8_get(path_p, path_len - 3) == 46 && __bit_or(u8_get(path_p, path_len - 2), 32) == 97 && __bit_or(u8_get(path_p, path_len - 1), 32) == 118 {
+            return doc_generate_file(path_p, path_len, out, pos_p, cap)
+        }
+        return true
+    }
+    let pat = __mem_alloc(1024)
+    __mem_copy(pat, path_p, path_len)
+    mut plen = path_len
+    if plen > 0 && u8_get(pat, plen - 1) != 92 && u8_get(pat, plen - 1) != 47 {
+        u8_set(pat, plen, 47)
+        plen = plen + 1
+    }
+    u8_set(pat, plen, 42)
+    let lbuf = __mem_alloc(65536)
+    let n = __dir_list(pat, plen + 1, lbuf, 65536)
+    if n < 0 { return true }
+    let child = __mem_alloc(1024)
+    mut st: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        if u8_get(lbuf, i) == 10 {
+            let elen = i - st
+            if elen > 0 {
+                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
+                if !skip {
+                    __mem_copy(child, pat, plen)
+                    __mem_copy(child + plen, lbuf + st, elen)
+                    if !doc_walk(child, plen + elen, out, pos_p, cap) { return false }
+                }
+            }
+            st = i + 1
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn cmd_doc(s: i64, argc: i64) -> bool {
+    let tmp = gget(s, 768)
+    let target = __mem_alloc(1024)
+    mut tlen: i64 = 0
+    let out_path = __mem_alloc(1024)
+    mut olen: i64 = 0
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "-o") {
+            i = i + 1
+            if i >= argc {
+                diag_err(s, "E001", "missing output path after '-o'")
+                return false
+            }
+            olen = __arg_copy(i, out_path, 1020)
+            i = i + 1
+            continue
+        }
+        __mem_copy(target, tmp, alen)
+        tlen = alen
+        i = i + 1
+    }
+    if tlen == 0 {
+        u8_set(target, 0, 46)
+        tlen = 1
+    }
+    let cap: i64 = 2097152
+    let out = __mem_alloc(cap)
+    let pos_p = __mem_alloc(8)
+    i64_set(pos_p, 0, 0)
+    if !doc_walk(target, tlen, out, pos_p, cap) { return false }
+    let dlen = i64_get(pos_p, 0)
+    if olen > 0 {
+        if __file_write(out_path, olen, out, dlen) < 0 {
+            diag_err(s, "E009", "unable to write documentation output file")
+            return false
+        }
+        put_str(0, "Generated docs -> ")
+        put_bytes(0, out_path, olen)
+        put_str(0, " (")
+        put_u64(s, 0, dlen)
+        put_str(0, " bytes)\n")
+    } else {
+        put_bytes(0, out, dlen)
+    }
+    return true
+}

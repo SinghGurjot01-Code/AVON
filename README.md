@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.8.0-0D0E12">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.9.0-0D0E12">
   <img alt="Stage" src="https://img.shields.io/badge/stage-3%20modular%20self--hosted-0D0E12">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-256%2F256%20passing-2EA043">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-261%2F261%20passing-2EA043">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
   <img alt="Targets" src="https://img.shields.io/badge/targets-Windows%20x64%20%7C%20Linux%20x64-0D0E12">
@@ -29,9 +29,9 @@ AVON is an independent, open-source, statically typed, ahead-of-time (AOT) nativ
 
 - **Source extension:** `.av`
 - **Compiler command:** `av`
-- **Current milestone:** **`v0.8.0` — Native Linux x86-64 Host Compiler (Linux-on-Linux Fixpoint), Pure-AVON `av lsp` (VS Code IntelliSense), Networking/Threads/Crypto & Modular Stage 3 Self-Hosted Compiler** (`256/256` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`)
+- **Current milestone:** **`v0.9.0` — 4-Pass A-IR & x86-64 Optimizer, `av.toml` Path Dependencies & `av.lock`, `av doc`, `av lsp` Completion (VS Code), Pure-AVON Self-Hosting Tooling & Dual Windows/Linux Host Compilers** (`261/261` tests passing on modular `build/compiler/av.exe`, `113/113` on `av1`)
 
-## Quick Start (`v0.8.0` Modular Self-Hosted `av`)
+## Quick Start (`v0.9.0` Modular Self-Hosted `av`)
 
 ```avon
 fn main() {

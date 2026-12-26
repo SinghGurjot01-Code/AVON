@@ -110,6 +110,23 @@ pub fn erbp(s: i64, rex: i64, opc: i64, reg: i64, d: i64) {
 
 pub fn load_rax(s: i64, d: i64) { erbp(s, 72, 139, 0, d) }
 
+pub fn load_rax_c(s: i64, d: i64, prev_rax: i64) {
+    if prev_rax != 0 && prev_rax == d { return }
+    erbp(s, 72, 139, 0, d)
+}
+
+pub fn emit_mov_rax_imm(s: i64, val: i64) {
+    if val == 0 {
+        eb(s, 49); eb(s, 192)
+    } else if val > 0 && val <= 2147483647 {
+        eb(s, 184); ed(s, val)
+    } else if val >= -2147483648 && val < 0 {
+        eb(s, 72); eb(s, 199); eb(s, 192); ed(s, val)
+    } else {
+        eb(s, 72); eb(s, 184); eq(s, val)
+    }
+}
+
 pub fn load_rcx(s: i64, d: i64) { erbp(s, 72, 139, 1, d) }
 
 pub fn load_rdx(s: i64, d: i64) { erbp(s, 72, 139, 2, d) }
@@ -750,10 +767,18 @@ pub fn codegen_x64(s: i64) -> bool {
     let ir_args = gget(s, 248)
     let pm = gget(s, 296)
     mut cur_fn_sret: i64 = 0
+    gset(s, 1816, 0)
     i = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
         let op = i64_get(p, 0)
+        let prev_rax = gget(s, 1816)
+        gset(s, 1816, 0)
+        if op == 6 {
+            gset(s, 1816, prev_rax)
+            i = i + 1
+            continue
+        }
         if op == 1 {
             let fid = i64_get(p, 8)
             if ty_is_agg(s, i64_get(p, 24)) { cur_fn_sret = 1 } else { cur_fn_sret = 0 }
@@ -947,7 +972,7 @@ pub fn codegen_x64(s: i64) -> bool {
         } else if op == 27 {
             let ty = i64_get(p, 8)
             let soff = loc_off(s, i64_get(p, 16))
-            load_rax(s, soff)
+            load_rax_c(s, soff, prev_rax)
             if ty_is_float(ty) { movq_xmm_rax(s, 0) }
             else if ty_is_pair(s, ty) { load_rdx(s, soff - 8) }
             emit_epilogue(s)
@@ -969,15 +994,17 @@ pub fn codegen_x64(s: i64) -> bool {
             ehex(s, "4889C2")
             ecall(s, 28, 0)
         } else if op == 8 {
-            eb(s, 72); eb(s, 184); eq(s, i64_get(p, 24))
-            store_rax(s, loc_off(s, i64_get(p, 16)))
+            let doff = loc_off(s, i64_get(p, 16))
+            emit_mov_rax_imm(s, i64_get(p, 24))
+            store_rax(s, doff)
+            gset(s, 1816, doff)
         } else if op == 9 {
             let pid = i64_get(p, 16)
             let doff = loc_off(s, i64_get(p, 8))
             ehex(s, "488D05")
             erip(s, 4, pid)
             store_rax(s, doff)
-            eb(s, 72); eb(s, 184); eq(s, i64_get(pm + __bit_shl(pid, 5), 16))
+            emit_mov_rax_imm(s, i64_get(pm + __bit_shl(pid, 5), 16))
             store_rax(s, doff - 8)
         } else if op == 10 {
             let ty = __bit_and(__bit_shr(i64_get(p, 8), 16), 65535)
@@ -986,11 +1013,13 @@ pub fn codegen_x64(s: i64) -> bool {
             if ty_is_agg(s, ty) {
                 emit_copy_mem(s, doff, soff, ty_size(s, ty))
             } else {
-                load_rax(s, soff)
+                load_rax_c(s, soff, prev_rax)
                 store_rax(s, doff)
                 if ty_is_pair(s, ty) {
                     load_rax(s, soff - 8)
                     store_rax(s, doff - 8)
+                } else {
+                    gset(s, 1816, doff)
                 }
             }
         } else if op == 11 || op == 16 {
@@ -1014,8 +1043,10 @@ pub fn codegen_x64(s: i64) -> bool {
             eb(s, 72); eb(s, 186); eq(s, i64_get(p, 16))
             call_rt_ty(s, i64_get(p, 8))
         } else if op == 13 {
-            eb(s, 72); eb(s, 184); eq(s, i64_get(p, 24))
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            let doff = loc_off(s, i64_get(p, 8))
+            emit_mov_rax_imm(s, i64_get(p, 24))
+            store_rax(s, doff)
+            gset(s, 1816, doff)
         } else if op == 14 {
             let ty = i64_get(p, 24)
             let soff = loc_off(s, i64_get(p, 16))
@@ -1023,11 +1054,13 @@ pub fn codegen_x64(s: i64) -> bool {
             if ty_is_agg(s, ty) {
                 emit_copy_mem(s, doff, soff, ty_size(s, ty))
             } else {
-                load_rax(s, soff)
+                load_rax_c(s, soff, prev_rax)
                 store_rax(s, doff)
                 if ty_is_pair(s, ty) {
                     load_rax(s, soff - 8)
                     store_rax(s, doff - 8)
+                } else {
+                    gset(s, 1816, doff)
                 }
             }
         } else if op == 15 {
@@ -1037,16 +1070,20 @@ pub fn codegen_x64(s: i64) -> bool {
             if ty_is_agg(s, ty) {
                 emit_copy_mem(s, doff, soff, ty_size(s, ty))
             } else {
-                load_rax(s, soff)
+                load_rax_c(s, soff, prev_rax)
                 store_rax(s, doff)
                 if ty_is_pair(s, ty) {
                     load_rax(s, soff - 8)
                     store_rax(s, doff - 8)
+                } else {
+                    gset(s, 1816, doff)
                 }
             }
         } else if op == 24 {
-            load_rax(s, loc_off(s, i64_get(p, 16)))
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            let doff = loc_off(s, i64_get(p, 8))
+            load_rax_c(s, loc_off(s, i64_get(p, 16)), prev_rax)
+            store_rax(s, doff)
+            gset(s, 1816, doff)
         } else if op == 28 {
             lea_rax(s, loc_off(s, i64_get(p, 16)))
             store_rax(s, loc_off(s, i64_get(p, 8)))
@@ -1116,10 +1153,12 @@ pub fn codegen_x64(s: i64) -> bool {
                 }
             }
         } else if op == 37 {
-            load_rax(s, loc_off(s, i64_get(p, 16)))
+            let doff = loc_off(s, i64_get(p, 8))
+            load_rax_c(s, loc_off(s, i64_get(p, 16)), prev_rax)
             let boff = i64_get(p, 24)
             if boff != 0 { eb(s, 72); eb(s, 5); ed(s, boff) }
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            store_rax(s, doff)
+            gset(s, 1816, doff)
         } else if op == 38 {
             let doff = loc_off(s, i64_get(p, 8))
             let vty = i64_get(p, 16)
@@ -1163,8 +1202,10 @@ pub fn codegen_x64(s: i64) -> bool {
                 }
             }
         } else if op == 40 {
-            load_rax(s, loc_off(s, i64_get(p, 16)))
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            let doff = loc_off(s, i64_get(p, 8))
+            load_rax_c(s, loc_off(s, i64_get(p, 16)), prev_rax)
+            store_rax(s, doff)
+            gset(s, 1816, doff)
         } else if op == 43 {
             let doff = loc_off(s, i64_get(p, 8))
             let stride = i64_get(p, 16)
@@ -1305,7 +1346,7 @@ pub fn codegen_x64(s: i64) -> bool {
             let bop = __bit_shr(meta, 32)
             let ty = __bit_and(meta, 65535)
             let ops = i64_get(p, 24)
-            load_rax(s, loc_off(s, __bit_shr(ops, 32)))
+            load_rax_c(s, loc_off(s, __bit_shr(ops, 32)), prev_rax)
             load_rcx(s, loc_off(s, __bit_and(ops, 4294967295)))
             let uns = ty_is_unsigned(ty)
             if ty_is_float(ty) {
@@ -1403,11 +1444,13 @@ pub fn codegen_x64(s: i64) -> bool {
                 eb(s, sc)
                 ehex(s, "C00FB6C0")
             }
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            let doff17 = loc_off(s, i64_get(p, 8))
+            store_rax(s, doff17)
+            gset(s, 1816, doff17)
         } else if op == 18 {
             let uop = __bit_shr(i64_get(p, 16), 32)
             let ty = __bit_and(i64_get(p, 16), 65535)
-            load_rax(s, loc_off(s, i64_get(p, 24)))
+            load_rax_c(s, loc_off(s, i64_get(p, 24)), prev_rax)
             if uop == 1 {
                 if ty == 16 {
                     ehex(s, "48B900000000000000804831C8")
@@ -1424,22 +1467,26 @@ pub fn codegen_x64(s: i64) -> bool {
             } else {
                 ehex(s, "3401")
             }
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            let doff18 = loc_off(s, i64_get(p, 8))
+            store_rax(s, doff18)
+            gset(s, 1816, doff18)
         } else if op == 19 {
             let dty = __bit_shr(i64_get(p, 16), 32)
-            load_rax(s, loc_off(s, i64_get(p, 24)))
+            load_rax_c(s, loc_off(s, i64_get(p, 24)), prev_rax)
             emit_ext_rax(s, dty)
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            let doff19 = loc_off(s, i64_get(p, 8))
+            store_rax(s, doff19)
+            gset(s, 1816, doff19)
         } else if op == 20 {
             i64_set(gget(s, 352), __bit_shl(i64_get(p, 8), 3), gget(s, 400))
         } else if op == 21 {
             ejmp(s, 11, i64_get(p, 8))
         } else if op == 22 {
-            load_rax(s, loc_off(s, i64_get(p, 16)))
+            load_rax_c(s, loc_off(s, i64_get(p, 16)), prev_rax)
             ehex(s, "4885C0")
             ejcc(s, 132, 11, i64_get(p, 8))
         } else if op == 23 {
-            load_rax(s, loc_off(s, i64_get(p, 16)))
+            load_rax_c(s, loc_off(s, i64_get(p, 16)), prev_rax)
             ehex(s, "4885C0")
             ejcc(s, 133, 11, i64_get(p, 8))
         }

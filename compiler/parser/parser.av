@@ -2739,6 +2739,62 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     __mem_copy(sbuf + slen, __str_ptr(".av"), 3); slen = slen + 3
                 }
                 plen = resolve_std_mod(sbuf, slen, pbuf)
+            } else if dep_lookup(s, src + s0_off, s0_len) >= 0 {
+                let did = dep_lookup(s, src + s0_off, s0_len)
+                let dp = dep_at(s, did)
+                let d_path = i64_get(dp, 16)
+                let d_plen = i64_get(dp, 24)
+                __mem_copy(pbuf, d_path, d_plen)
+                mut base_len = d_plen
+                if base_len > 0 && u8_get(pbuf, base_len - 1) != 47 && u8_get(pbuf, base_len - 1) != 92 {
+                    u8_set(pbuf, base_len, 47)
+                    base_len = base_len + 1
+                }
+                if scnt == 1 {
+                    // Try <dep>/src/<name>.av, then <dep>/src/lib.av, then <dep>/<name>.av
+                    __mem_copy(pbuf + base_len, __str_ptr("src/"), 4)
+                    __mem_copy(pbuf + base_len + 4, src + s0_off, s0_len)
+                    __mem_copy(pbuf + base_len + 4 + s0_len, __str_ptr(".av"), 3)
+                    plen = base_len + 4 + s0_len + 3
+                    if __file_attrs(pbuf, plen) < 0 {
+                        __mem_copy(pbuf + base_len, __str_ptr("src/lib.av"), 10)
+                        plen = base_len + 10
+                        if __file_attrs(pbuf, plen) < 0 {
+                            __mem_copy(pbuf + base_len, src + s0_off, s0_len)
+                            __mem_copy(pbuf + base_len + s0_len, __str_ptr(".av"), 3)
+                            plen = base_len + s0_len + 3
+                        }
+                    }
+                } else {
+                    // Try <dep>/src/<seg1>/.../<segN>.av, then <dep>/<seg1>/.../<segN>.av
+                    __mem_copy(pbuf + base_len, __str_ptr("src/"), 4)
+                    mut rlen3 = base_len + 4
+                    mut k: i64 = 1
+                    while k < scnt {
+                        if k > 1 { u8_set(pbuf, rlen3, 47); rlen3 = rlen3 + 1 }
+                        let so = i64_get(seg_offs, __bit_shl(k, 3))
+                        let sl = i64_get(seg_lens, __bit_shl(k, 3))
+                        __mem_copy(pbuf + rlen3, src + so, sl)
+                        rlen3 = rlen3 + sl
+                        k = k + 1
+                    }
+                    __mem_copy(pbuf + rlen3, __str_ptr(".av"), 3)
+                    plen = rlen3 + 3
+                    if __file_attrs(pbuf, plen) < 0 {
+                        rlen3 = base_len
+                        k = 1
+                        while k < scnt {
+                            if k > 1 { u8_set(pbuf, rlen3, 47); rlen3 = rlen3 + 1 }
+                            let so = i64_get(seg_offs, __bit_shl(k, 3))
+                            let sl = i64_get(seg_lens, __bit_shl(k, 3))
+                            __mem_copy(pbuf + rlen3, src + so, sl)
+                            rlen3 = rlen3 + sl
+                            k = k + 1
+                        }
+                        __mem_copy(pbuf + rlen3, __str_ptr(".av"), 3)
+                        plen = rlen3 + 3
+                    }
+                }
             } else {
                 let mp = mod_at(s, mid)
                 let cur_p = gget(s, 1216) + i64_get(mp, 0)

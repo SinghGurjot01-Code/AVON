@@ -1,0 +1,8 @@
+import mathlib
+
+fn main() {
+    let v = Vec2 { x: 3, y: 4 }
+    print(v.len_sq())
+    print(square(7))
+    print(cube(3))
+}
