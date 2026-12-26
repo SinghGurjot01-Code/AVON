@@ -1,25 +1,39 @@
 {
   "name": "avon-lang",
   "displayName": "AVON Language Support",
-  "description": "Syntax highlighting, live diagnostics, hover, go-to-definition (av lsp), and snippets for the AVON programming language (.av).",
+  "description": "Official AVON (.av) language support: one-click Run & Build, file icon logo, live av lsp diagnostics/hover/go-to-def/completion, syntax highlighting, and snippets.",
   "version": "1.1.0",
   "publisher": "laroft",
   "icon": "icons/avon-icon.png",
   "license": "MIT",
+  "homepage": "https://github.com/SinghGurjot01-Code/AVON",
+  "bugs": {
+    "url": "https://github.com/SinghGurjot01-Code/AVON/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/SinghGurjot01-Code/AVON"
+  },
+  "qna": "marketplace",
+  "galleryBanner": {
+    "color": "#0D1117",
+    "theme": "dark"
   },
   "engines": {
     "vscode": "^1.75.0"
   },
   "categories": [
     "Programming Languages",
-    "Snippets"
+    "Snippets",
+    "Formatters",
+    "Themes"
   ],
   "keywords": [
     "avon",
     "av",
+    "runner",
+    "icons",
+    "lsp",
     "systems",
     "native",
     "compiler"
@@ -35,7 +49,17 @@
         "avon.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the AVON compiler executable (av / av.exe) for the built-in av lsp server."
+          "description": "Path to the AVON compiler executable (av / av.exe). Leave empty to auto-detect on PATH."
+        },
+        "avon.saveBeforeRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically save modified .av files before running, building, checking, or formatting."
+        },
+        "avon.promptForIcons": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prompt once to enable the bundled AVON File Icons theme so .av files display the AVON logo in the Explorer sidebar."
         }
       }
     },
@@ -54,6 +78,136 @@
           "dark": "./icons/avon-dark.svg"
         },
         "configuration": "./language-configuration.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "avon-icons",
+        "label": "AVON File Icons",
+        "path": "./icons/avon-icon-theme.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "avon.runFile",
+        "title": "Run File",
+        "category": "AVON",
+        "icon": "$(play)"
+      },
+      {
+        "command": "avon.buildFile",
+        "title": "Build Release Executable",
+        "category": "AVON",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "avon.checkFile",
+        "title": "Check File",
+        "category": "AVON",
+        "icon": "$(check)"
+      },
+      {
+        "command": "avon.formatFile",
+        "title": "Format File",
+        "category": "AVON",
+        "icon": "$(wand)"
+      },
+      {
+        "command": "avon.runProject",
+        "title": "Run Project (av.toml)",
+        "category": "AVON",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "avon.testProject",
+        "title": "Run Tests",
+        "category": "AVON",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "avon.packageApp",
+        "title": "Package App",
+        "category": "AVON",
+        "icon": "$(package)"
+      },
+      {
+        "command": "avon.enableIcons",
+        "title": "Enable AVON File Icons",
+        "category": "AVON",
+        "icon": "$(symbol-color)"
+      },
+      {
+        "command": "avon.restartServer",
+        "title": "Restart Language Server",
+        "category": "AVON",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "avon.runFile",
+          "when": "editorLangId == avon",
+          "group": "navigation@1"
+        },
+        {
+          "command": "avon.buildFile",
+          "when": "editorLangId == avon",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "avon.runFile",
+          "when": "editorLangId == avon",
+          "group": "1_run@1"
+        },
+        {
+          "command": "avon.buildFile",
+          "when": "editorLangId == avon",
+          "group": "1_run@2"
+        },
+        {
+          "command": "avon.checkFile",
+          "when": "editorLangId == avon",
+          "group": "1_run@3"
+        },
+        {
+          "command": "avon.formatFile",
+          "when": "editorLangId == avon",
+          "group": "1_run@4"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "avon.runFile",
+          "when": "resourceExtname == .av",
+          "group": "navigation@1"
+        },
+        {
+          "command": "avon.buildFile",
+          "when": "resourceExtname == .av",
+          "group": "navigation@2"
+        },
+        {
+          "command": "avon.formatFile",
+          "when": "resourceExtname == .av",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "avon.runFile",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorLangId == avon"
+      },
+      {
+        "command": "avon.buildFile",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b",
+        "when": "editorLangId == avon"
       }
     ],
     "grammars": [

@@ -16,6 +16,7 @@ build/binaries/*
 dist/releases/*.zip
 dist/releases/*.exe
 dist/releases/RELEASE_NOTES_*.md
+dist/vscode/*.vsix
 
 # Local temporary test outputs
 tests/integration/.out/

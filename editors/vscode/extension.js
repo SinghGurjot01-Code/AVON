@@ -6,6 +6,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+const RELEASES_URL = "https://github.com/SinghGurjot01-Code/AVON/releases/latest";
+
 let client = null;
 let diagCollection = null;
 
@@ -29,6 +31,7 @@ function resolveServerBinary() {
         process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs", "AVON", "bin", "av.exe")
       ]
     : [
+        path.join(os.homedir(), ".local", "avon", "bin", "av"),
         path.join(os.homedir(), ".local", "bin", "av"),
         "/usr/local/bin/av",
         "/usr/bin/av"
@@ -38,6 +41,79 @@ function resolveServerBinary() {
     if (cand && fs.existsSync(cand)) return cand;
   }
   return null;
+}
+
+async function requireCompilerBinary() {
+  const binPath = resolveServerBinary();
+  if (binPath) return binPath;
+
+  const choice = await vscode.window.showErrorMessage(
+    "AVON compiler (av / av.exe) not found on PATH. Install AVON or set 'avon.serverPath'.",
+    "Download AVON",
+    "Open Settings"
+  );
+  if (choice === "Download AVON") {
+    vscode.env.openExternal(vscode.Uri.parse(RELEASES_URL));
+  } else if (choice === "Open Settings") {
+    vscode.commands.executeCommand("workbench.action.openSettings", "avon.serverPath");
+  }
+  return null;
+}
+
+function getTargetUri(uri) {
+  if (uri && uri.fsPath) return uri;
+  const editor = vscode.window.activeTextEditor;
+  if (editor && editor.document && editor.document.uri) {
+    return editor.document.uri;
+  }
+  return null;
+}
+
+function findProjectRoot(startDir) {
+  let dir = startDir;
+  while (dir) {
+    if (fs.existsSync(path.join(dir, "av.toml"))) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+async function saveIfNeeded(uri) {
+  const cfg = vscode.workspace.getConfiguration("avon");
+  if (!cfg.get("saveBeforeRun", true)) return;
+
+  for (const doc of vscode.workspace.textDocuments) {
+    if (!doc.isDirty) continue;
+    if ((uri && doc.uri.toString() === uri.toString()) || (!uri && doc.languageId === "avon")) {
+      await doc.save();
+    }
+  }
+}
+
+async function runAvonTask(label, args, cwd) {
+  const binPath = await requireCompilerBinary();
+  if (!binPath) return;
+
+  const execution = new vscode.ProcessExecution(binPath, args, { cwd });
+  const task = new vscode.Task(
+    { type: "avon", command: args[0] || "run" },
+    vscode.TaskScope.Workspace,
+    label,
+    "AVON",
+    execution,
+    []
+  );
+  task.presentationOptions = {
+    reveal: vscode.TaskRevealKind.Always,
+    panel: vscode.TaskPanelKind.Shared,
+    clear: true,
+    focus: false
+  };
+  await vscode.tasks.executeTask(task);
 }
 
 class AvonLspClient {
@@ -86,18 +162,27 @@ class AvonLspClient {
 
   stop() {
     if (!this.proc) return;
+    const proc = this.proc;
+    this.proc = null;
+    this.ready = false;
     try {
       this.sendRequest("shutdown", null).finally(() => {
-        this.sendNotification("exit", null);
-        if (this.proc) {
-          this.proc.kill();
-          this.proc = null;
+        try {
+          this.sendNotification("exit", null);
+        } catch (_) {
+          // ignore shutdown race
+        }
+        try {
+          proc.kill();
+        } catch (_) {
+          // ignore already exited
         }
       });
     } catch (_) {
-      if (this.proc) {
-        this.proc.kill();
-        this.proc = null;
+      try {
+        proc.kill();
+      } catch (_) {
+        // ignore already exited
       }
     }
   }
@@ -205,17 +290,139 @@ class AvonLspClient {
   }
 }
 
-function activate(context) {
-  const binPath = resolveServerBinary();
-  if (!binPath) {
-    return;
+function startLsp(diags) {
+  if (client) {
+    client.stop();
+    client = null;
   }
+  const binPath = resolveServerBinary();
+  if (!binPath) return false;
+  client = new AvonLspClient(binPath, diags);
+  client.start();
+  return true;
+}
 
+async function maybePromptForIconTheme(context) {
+  const cfg = vscode.workspace.getConfiguration("avon");
+  if (!cfg.get("promptForIcons", true)) return;
+  if (context.globalState.get("avon.iconPromptDismissed")) return;
+
+  const currentTheme = vscode.workspace.getConfiguration("workbench").get("iconTheme");
+  if (currentTheme === "avon-icons") return;
+
+  const choice = await vscode.window.showInformationMessage(
+    "Enable 'AVON File Icons' so .av, av.toml, and av.lock files display the AVON logo in the Explorer sidebar (keeps standard Seti icons for other languages)?",
+    "Enable AVON Icons",
+    "Not Now"
+  );
+  if (choice === "Enable AVON Icons") {
+    await vscode.workspace.getConfiguration("workbench").update("iconTheme", "avon-icons", vscode.ConfigurationTarget.Global);
+  } else if (choice === "Not Now") {
+    await context.globalState.update("avon.iconPromptDismissed", true);
+  }
+}
+
+function registerCommands(context) {
+  context.subscriptions.push(
+    vscode.commands.registerCommand("avon.runFile", async (uri) => {
+      const target = getTargetUri(uri);
+      if (!target || !target.fsPath.toLowerCase().endsWith(".av")) {
+        vscode.window.showWarningMessage("Open or select an .av file to run.");
+        return;
+      }
+      await saveIfNeeded(target);
+      const cwd = path.dirname(target.fsPath);
+      await runAvonTask(`Run ${path.basename(target.fsPath)}`, ["run", target.fsPath], cwd);
+    }),
+    vscode.commands.registerCommand("avon.buildFile", async (uri) => {
+      const target = getTargetUri(uri);
+      if (!target || !target.fsPath.toLowerCase().endsWith(".av")) {
+        vscode.window.showWarningMessage("Open or select an .av file to build.");
+        return;
+      }
+      await saveIfNeeded(target);
+      const cwd = path.dirname(target.fsPath);
+      await runAvonTask(`Build ${path.basename(target.fsPath)} (--release)`, ["build", target.fsPath, "--release"], cwd);
+    }),
+    vscode.commands.registerCommand("avon.checkFile", async (uri) => {
+      const target = getTargetUri(uri);
+      if (!target || !target.fsPath.toLowerCase().endsWith(".av")) {
+        vscode.window.showWarningMessage("Open or select an .av file to check.");
+        return;
+      }
+      await saveIfNeeded(target);
+      const cwd = path.dirname(target.fsPath);
+      await runAvonTask(`Check ${path.basename(target.fsPath)}`, ["check", target.fsPath], cwd);
+    }),
+    vscode.commands.registerCommand("avon.formatFile", async (uri) => {
+      const target = getTargetUri(uri);
+      if (!target || !target.fsPath.toLowerCase().endsWith(".av")) {
+        vscode.window.showWarningMessage("Open or select an .av file to format.");
+        return;
+      }
+      await saveIfNeeded(target);
+      const cwd = path.dirname(target.fsPath);
+      await runAvonTask(`Format ${path.basename(target.fsPath)}`, ["fmt", target.fsPath], cwd);
+    }),
+    vscode.commands.registerCommand("avon.runProject", async () => {
+      const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+      const editorUri = getTargetUri(null);
+      const startDir = editorUri ? path.dirname(editorUri.fsPath) : folder ? folder.uri.fsPath : null;
+      const root = startDir ? findProjectRoot(startDir) : null;
+      if (!root) {
+        vscode.window.showWarningMessage("No av.toml found in the current workspace or parent directories.");
+        return;
+      }
+      await saveIfNeeded(null);
+      await runAvonTask("Run AVON Project", ["run"], root);
+    }),
+    vscode.commands.registerCommand("avon.testProject", async () => {
+      const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+      const editorUri = getTargetUri(null);
+      const startDir = editorUri ? path.dirname(editorUri.fsPath) : folder ? folder.uri.fsPath : null;
+      const root = (startDir && findProjectRoot(startDir)) || (folder && folder.uri.fsPath);
+      if (!root) {
+        vscode.window.showWarningMessage("Open a workspace folder to run AVON tests.");
+        return;
+      }
+      await saveIfNeeded(null);
+      await runAvonTask("Test AVON Project", ["test"], root);
+    }),
+    vscode.commands.registerCommand("avon.packageApp", async () => {
+      const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+      const editorUri = getTargetUri(null);
+      const startDir = editorUri ? path.dirname(editorUri.fsPath) : folder ? folder.uri.fsPath : null;
+      const root = startDir ? findProjectRoot(startDir) : null;
+      if (!root) {
+        vscode.window.showWarningMessage("No av.toml found. AVON packaging requires an av.toml project manifest.");
+        return;
+      }
+      await saveIfNeeded(null);
+      const args = process.platform === "win32" ? ["package", "--installer"] : ["package"];
+      await runAvonTask("Package AVON App", args, root);
+    }),
+    vscode.commands.registerCommand("avon.enableIcons", async () => {
+      await vscode.workspace.getConfiguration("workbench").update("iconTheme", "avon-icons", vscode.ConfigurationTarget.Global);
+      vscode.window.showInformationMessage("Enabled AVON File Icons theme.");
+    }),
+    vscode.commands.registerCommand("avon.restartServer", async () => {
+      const ok = startLsp(diagCollection);
+      if (ok) {
+        vscode.window.showInformationMessage("AVON Language Server restarted.");
+      } else {
+        await requireCompilerBinary();
+      }
+    })
+  );
+}
+
+function activate(context) {
   diagCollection = vscode.languages.createDiagnosticCollection("avon");
   context.subscriptions.push(diagCollection);
 
-  client = new AvonLspClient(binPath, diagCollection);
-  client.start();
+  registerCommands(context);
+  startLsp(diagCollection);
+  maybePromptForIconTheme(context);
 
   const timers = new Map();
 
