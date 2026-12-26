@@ -32,7 +32,7 @@ jobs:
       - name: Build Stage 3 modular self-hosted compiler & verify SHA-256 fixpoint
         run: .\tools\build\build_stage3.ps1
 
-      - name: Run Stage 3 test suite (267 tests)
+      - name: Run Stage 3 test suite (269 tests)
         run: |
           $env:AV_COMPILER = ".\build\compiler\av.exe"
           python .\tools\test\run_tests.py

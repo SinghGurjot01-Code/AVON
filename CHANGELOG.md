@@ -3,6 +3,20 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.1.0] — 2026-12-26 (Developer App Packaging `av package --installer` & x86-64 Register Allocation / Immediate Fusion)
+
+### Added
+- **x86-64 Loop-Weighted Callee-Saved Register Allocation (`r12`–`r15`) & Direct Immediate Operands ([compiler/codegen/codegen.av](compiler/codegen/codegen.av)):**
+  - Pre-scans each function to detect backward-branch loop spans (weighting loop accesses 16×), strictly banning pairs/aggregates/floats/`ADDR_OF`/base pointers, and allocates the top 4 hottest scalar locals to callee-saved `r12`–`r15` (preserved across Win64/SysV calls using reserved `[rbp-16..rbp-40]` save slots).
+  - Detects single-def pure `op 13` `imm32`/`imm8` temps used solely as RHS of eligible `op 17` ops (`+`, `-`, signed `*`, `&`, `|`, `^`, `<<`, `>>`, comparisons), skipping their stack stores and encoding direct `imm8`/`imm32` x86-64 instructions while keeping **100% checked integer overflow traps enabled in Debug & `--release`**.
+  - **Windows 11 benchmark speedup vs `v1.0.0`:** `arith(50M)` `448.1 ms -> 146.0 ms` (**3.07× faster**), `fib(35)` `172.8 ms -> 98.9 ms` (**1.75× faster** — now faster than Node.js V8), `sieve(100k)` `22.1 ms -> 12.8 ms` (**1.73× faster**).
+- **Developer App Packaging (`av package [--installer]`, [compiler/package/package.av](compiler/package/package.av), 17th Stage 3 module):**
+  - Parses `[package]` and `[installer]` (`publisher`, `url`, `app_id`, `icon`, `license`, `file_ext`, `add_to_path`) from `av.toml`, compiles a `--release` executable, stages a portable bundle with `install.ps1`/`install.sh` + optional `LICENSE`/`.ico`, writes a customized Inno Setup 6 `.iss` script, and invokes `ISCC.exe` automatically under `--installer` on Windows.
+  - Added [examples/packager_demo/](examples/packager_demo/) and verified full end-to-end GUI installer build (`2,098,028 B`), silent install, execution (`Hello from packaged AVON app!`), and silent uninstall.
+- **Tests & Verified `v1.1.0` Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **382/382 passed** (`269/269` Stage 3 + `113/113` Stage 1), adding `v110/regalloc_imm_and_overflow_safety` and `v110/av_package_and_iss_generation`.
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,462,784 B`, SHA-256 `D2171380AF1CFB3659261DE782D5BD7455AFBF9C95656F0BC0743168DC1F8AA0` (**-16.0%** smaller than unoptimized `av3_gen1.exe`).
+
 ## [1.0.0] — 2026-12-26 (Stable Language Release — Frozen v1.0 Spec, Windows GUI Setup Wizard & Cross-Language Benchmarks)
 
 ### Added

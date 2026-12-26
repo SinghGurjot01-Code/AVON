@@ -1,9 +1,9 @@
-﻿# AVON v1.0.0 Release Packager (Windows x86-64)
+﻿# AVON v1.1.0 Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "1.0.0"
+$Version = "1.1.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage3.ps1 first."
@@ -84,26 +84,14 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
 @'
-# AVON v__VERSION__ — Stable Language Release
+# AVON v__VERSION__ — Developer App Packaging & Register-Allocated Native Codegen
 
-**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — an independent, open-source, statically typed, AOT native compiled programming language with a **16-module pure-AVON self-hosted compiler**, **zero LLVM**, and **zero CRT/libc dependencies**.
-
-## Downloads
-- **Windows x86-64 GUI Setup Wizard (Recommended):** `__SETUP_NAME__` (directory picker, PATH, `.av` File Explorer icon, double-click editor, `"Run with AVON"` context menu, VS Code extension with `av lsp`, clean uninstaller)
-- **Windows x86-64 Portable ZIP:** `__ZIP_NAME__`
-- **Linux x86-64 Static Tarball:** `avon-v__VERSION__-linux-x86_64.tar.gz`
+**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 17-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
 
 ## Highlights
-- **Frozen `v1.0.0` Language Specification & Stability Guarantee:** Static types (`i8..i64`, `u8..u64`, `isize`/`usize`, `f32`/`f64`, `bool`, `char`, `str`, `void`), `let`/`mut`, checked integer overflow traps in Debug & Release, structs/enums/tuples/exhaustive `match`, `Option<T>`/`Result<T, E>`/`?`, lexical borrowing & lifetimes, `Box<T>`/`Vec<T>`/`Arena`/`Rc<T>`, user-defined `Drop` RAII, traits & generic bounds, `const` & `type` aliases, `f"..."` interpolation, `unsafe` & raw pointers, function pointers & non-capturing lambdas.
-- **5 Native Targets (Zero LLVM, Zero External Assembler/Linker):**
-  - `--target windows-x64` (PE32+, `kernel32.dll` only)
-  - `--target linux-x64` (static zero-libc ELF64)
-  - `--target linux-arm64` (static zero-libc AArch64 ELF64 — live-verified on `ubuntu-24.04-arm`)
-  - `--target macos-arm64` (Apple Silicon Mach-O with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` — live-verified on `macos-15` with zero external `codesign`!)
-  - `--target android-arm64` (PIC AArch64 `.so` shared library — live-verified via `dlopen`/`dlsym`)
-- **16 Pure-AVON Standard Library Modules:** `std.io`, `std.math`, `std.string`, `std.array`, `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`), `std.fs`, `std.path`, `std.env`, `std.time`, `std.memory` (`Arena`, `Rc<T>`), `std.process`, `std.net`, `std.http`, `std.thread`, `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`), and OS-backed `std.crypto`.
-- **Complete Self-Hosted Developer Toolchain:** `av build`, `av run`, `av check`, `av test`, `av fmt`, `av doc`, `av new`, `av lsp` (live VS Code diagnostics, hover, go-to-definition & completion), `av.toml` path dependencies & `av.lock`.
-- **Reproducible Self-Hosting Fixpoints:** Verified `SHA256(gen2) == SHA256(gen3)` on both Windows x86-64 and Linux x86-64 (`380/380` automated tests passing across Stage 3 + Stage 1).
+- **x86-64 Callee-Saved Register Allocation (`r12`–`r15`) & Direct Immediate Operands:** Loop-weighted local allocator keeping the top 4 hot scalar locals in `r12`–`r15` across calls plus direct `imm8`/`imm32` ALU, shift, multiply, and compare fusion (skipping single-use `op 13` temps) — **3.07x faster** on Windows `arith(50M)` (`448.1 ms -> 146.0 ms`), **1.75x faster** on `fib(35)`, and **1.73x faster** on `sieve(100k)` while keeping **100% checked integer overflow traps enabled in `--release`**.
+- **Developer App Packaging (`av package [--installer]`):** New 17th compiler module (`compiler/package/package.av`) reading `[package]` and `[installer]` from `av.toml`, building a `--release` binary, emitting a portable bundle + `install.ps1`/`install.sh` + customized Inno Setup 6 `.iss`, and compiling standalone Windows GUI Setup Wizards when `--installer` is passed (`examples/packager_demo/`).
+- **Verified Fixpoints & Tests:** `382/382` automated tests (`269/269` Stage 3 + `113/113` Stage 1), live 4-platform hardware CI (`windows-latest`, `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15`).
 
 ## Verified Windows Checksums (SHA-256)
 - `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`

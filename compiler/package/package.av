@@ -1,0 +1,547 @@
+// AVON Stage 3 Modular Compiler — Developer App Packager (`av package [--installer]`)
+// Reads [package] and [installer] from av.toml, builds a --release binary,
+// creates a portable bundle + install/uninstall scripts + customized Inno Setup 6 (.iss),
+// and compiles a standalone GUI Windows Setup Wizard when --installer is passed and ISCC.exe is available.
+
+import types.types
+
+pub fn pk_put_s(buf: i64, pos_p: i64, cap: i64, text: str) {
+    let p = __str_ptr(text)
+    let n = __str_len(text)
+    let pos = i64_get(pos_p, 0)
+    if pos + n <= cap {
+        __mem_copy(buf + pos, p, n)
+        i64_set(pos_p, 0, pos + n)
+    }
+}
+
+pub fn pk_put_b(buf: i64, pos_p: i64, cap: i64, p: i64, n: i64) {
+    let pos = i64_get(pos_p, 0)
+    if n > 0 && pos + n <= cap {
+        __mem_copy(buf + pos, p, n)
+        i64_set(pos_p, 0, pos + n)
+    }
+}
+
+pub fn pk_put_ch(buf: i64, pos_p: i64, cap: i64, ch: i64) {
+    let pos = i64_get(pos_p, 0)
+    if pos < cap {
+        u8_set(buf, pos, ch)
+        i64_set(pos_p, 0, pos + 1)
+    }
+}
+
+pub fn pk_dup(arena: i64, ap_p: i64, p: i64, n: i64) -> i64 {
+    let off = i64_get(ap_p, 0)
+    if off + n + 1 > 65536 { return arena }
+    let dst = arena + off
+    if n > 0 { __mem_copy(dst, p, n) }
+    u8_set(dst, n, 0)
+    i64_set(ap_p, 0, off + n + 1)
+    return dst
+}
+
+pub fn pk_ensure_dir(path_p: i64, n: i64) {
+    if __file_attrs(path_p, n) >= 0 { return }
+    // Create parent components left-to-right
+    let tmp = __mem_alloc(1024)
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(path_p, i)
+        if (ch == 47 || ch == 92) && i > 0 {
+            __mem_copy(tmp, path_p, i)
+            if __file_attrs(tmp, i) < 0 {
+                __dir_create(tmp, i)
+            }
+        }
+        i = i + 1
+    }
+    __dir_create(path_p, n)
+}
+
+pub fn pk_copy_file(src_p: i64, src_n: i64, dst_p: i64, dst_n: i64) -> bool {
+    let cap: i64 = 16777216
+    let buf = __mem_alloc(cap)
+    let r = __file_read(src_p, src_n, buf, cap)
+    if r < 0 { return false }
+    if __file_write(dst_p, dst_n, buf, r) < 0 { return false }
+    return true
+}
+
+pub fn pk_join2(out: i64, p1: i64, n1: i64, lit2: str) -> i64 {
+    __mem_copy(out, p1, n1)
+    mut len = n1
+    if len > 0 && u8_get(out, len - 1) != 47 && u8_get(out, len - 1) != 92 {
+        u8_set(out, len, 47)
+        len = len + 1
+    }
+    let s2 = __str_ptr(lit2)
+    let l2 = __str_len(lit2)
+    __mem_copy(out + len, s2, l2)
+    u8_set(out, len + l2, 0)
+    return len + l2
+}
+
+pub fn pk_join_b(out: i64, p1: i64, n1: i64, p2: i64, n2: i64) -> i64 {
+    __mem_copy(out, p1, n1)
+    mut len = n1
+    if len > 0 && u8_get(out, len - 1) != 47 && u8_get(out, len - 1) != 92 {
+        u8_set(out, len, 47)
+        len = len + 1
+    }
+    __mem_copy(out + len, p2, n2)
+    u8_set(out, len + n2, 0)
+    return len + n2
+}
+
+pub fn pk_hex_nibble(out: i64, pos: i64, v: i64) {
+    let n = __bit_and(v, 15)
+    if n < 10 { u8_set(out, pos, 48 + n) }
+    else { u8_set(out, pos, 65 + (n - 10)) }
+}
+
+pub fn pk_make_guid(name_p: i64, name_n: i64, out: i64) -> i64 {
+    // Deterministic UUID-shaped AppId derived from package name (overflow-safe rolling hash)
+    mut h1: i64 = 1315423911
+    mut h2: i64 = 2166136261
+    mut i: i64 = 0
+    while i < name_n {
+        let b = u8_get(name_p, i)
+        h1 = __bit_and(__bit_xor(__bit_shl(__bit_and(h1, 268435455), 5) + __bit_shr(h1, 2) + b, h1), 4294967295)
+        h2 = __bit_and(__bit_xor(__bit_shl(__bit_and(h2, 268435455), 7) + __bit_shr(h2, 3) + b + i * 31, h2), 4294967295)
+        i = i + 1
+    }
+    let lo1 = __bit_and(__bit_xor(h1, __bit_shl(__bit_and(h2, 65535), 16)), 4294967295)
+    let lo2 = __bit_and(__bit_xor(h2, __bit_shr(h1, 8)), 4294967295)
+    let hi = __bit_or(__bit_shl(h1, 32), lo1)
+    let hj = __bit_or(__bit_shl(h2, 32), lo2)
+    // Format: {{XXXXXXXX-XXXX-4XXX-AXXX-XXXXXXXXXXXX}} (40 chars inside Inno Setup)
+    u8_set(out, 0, 123)
+    u8_set(out, 1, 123)
+    mut pos: i64 = 2
+    i = 0
+    while i < 8 { pk_hex_nibble(out, pos, __bit_shr(hi, 60 - i * 4)); pos = pos + 1; i = i + 1 }
+    u8_set(out, pos, 45); pos = pos + 1
+    i = 0
+    while i < 4 { pk_hex_nibble(out, pos, __bit_shr(hi, 28 - i * 4)); pos = pos + 1; i = i + 1 }
+    u8_set(out, pos, 45); pos = pos + 1
+    u8_set(out, pos, 52); pos = pos + 1
+    i = 0
+    while i < 3 { pk_hex_nibble(out, pos, __bit_shr(hi, 8 - i * 4)); pos = pos + 1; i = i + 1 }
+    u8_set(out, pos, 45); pos = pos + 1
+    u8_set(out, pos, 65); pos = pos + 1
+    i = 0
+    while i < 3 { pk_hex_nibble(out, pos, __bit_shr(hj, 60 - i * 4)); pos = pos + 1; i = i + 1 }
+    u8_set(out, pos, 45); pos = pos + 1
+    i = 0
+    while i < 12 { pk_hex_nibble(out, pos, __bit_shr(hj, 44 - i * 4)); pos = pos + 1; i = i + 1 }
+    u8_set(out, pos, 125)
+    u8_set(out, pos + 1, 125)
+    return pos + 2
+}
+
+pub fn pk_file_exists(p: i64, n: i64) -> bool {
+    return __file_attrs(p, n) >= 0
+}
+
+pub fn pk_find_iscc(out: i64) -> i64 {
+    let c1 = "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe"
+    if pk_file_exists(__str_ptr(c1), __str_len(c1)) {
+        __mem_copy(out, __str_ptr(c1), __str_len(c1))
+        return __str_len(c1)
+    }
+    let c2 = "C:\\Program Files\\Inno Setup 6\\ISCC.exe"
+    if pk_file_exists(__str_ptr(c2), __str_len(c2)) {
+        __mem_copy(out, __str_ptr(c2), __str_len(c2))
+        return __str_len(c2)
+    }
+    let la = __mem_alloc(512)
+    let ev = "LOCALAPPDATA"
+    let ln = __env_get(__str_ptr(ev), __str_len(ev), la, 500)
+    if ln > 0 {
+        let sz = pk_join2(out, la, ln, "Programs\\Inno Setup 6\\ISCC.exe")
+        if pk_file_exists(out, sz) { return sz }
+    }
+    return 0
+}
+
+pub fn pk_run_cmd_str(cmd: i64, len: i64) -> i64 {
+    u8_set(cmd, len, 0)
+    return __run_exe(cmd, len)
+}
+
+pub fn cmd_package(s: i64, argc: i64) -> bool {
+    let tmp = gget(s, 768)
+    mut build_installer = false
+    mut ver_ovr_p: i64 = 0
+    mut ver_ovr_n: i64 = 0
+    mut out_dir_p: i64 = 0
+    mut out_dir_n: i64 = 0
+    let arena = __mem_alloc(65536)
+    let ap_p = __mem_alloc(8)
+    i64_set(ap_p, 0, 0)
+
+    mut ai: i64 = 2
+    while ai < argc {
+        let alen = __arg_copy(ai, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--installer") {
+            build_installer = true
+        } else if str_eq_buf(tmp, alen, "--version") {
+            ai = ai + 1
+            if ai >= argc {
+                diag_err(s, "E001", "missing version string after '--version'")
+                return false
+            }
+            let vl = __arg_copy(ai, tmp, 1020)
+            ver_ovr_p = pk_dup(arena, ap_p, tmp, vl)
+            ver_ovr_n = vl
+        } else if str_eq_buf(tmp, alen, "-o") {
+            ai = ai + 1
+            if ai >= argc {
+                diag_err(s, "E001", "missing output directory after '-o'")
+                return false
+            }
+            let ol = __arg_copy(ai, tmp, 1020)
+            out_dir_p = pk_dup(arena, ap_p, tmp, ol)
+            out_dir_n = ol
+        } else {
+            diag_err(s, "E001", "unknown flag passed to 'av package' (supported: --installer, --version <v>, -o <dir>)")
+            return false
+        }
+        ai = ai + 1
+    }
+
+    // Parse av.toml ([package] and [installer])
+    let tbuf = __mem_alloc(16384)
+    let tname = "av.toml"
+    let tlen = __file_read(__str_ptr(tname), 7, tbuf, 16380)
+    if tlen < 0 {
+        diag_err(s, "E009", "av.toml not found in current directory (run 'av new <name>' first)")
+        return false
+    }
+
+    mut name_p: i64 = 0
+    mut name_n: i64 = 0
+    mut ver_p: i64 = __str_ptr("0.1.0")
+    mut ver_n: i64 = 5
+    mut entry_p: i64 = __str_ptr("src/main.av")
+    mut entry_n: i64 = 11
+    mut pub_p: i64 = 0
+    mut pub_n: i64 = 0
+    mut url_p: i64 = 0
+    mut url_n: i64 = 0
+    mut desc_p: i64 = 0
+    mut desc_n: i64 = 0
+    mut appid_p: i64 = 0
+    mut appid_n: i64 = 0
+    mut icon_p: i64 = 0
+    mut icon_n: i64 = 0
+    mut lic_p: i64 = 0
+    mut lic_n: i64 = 0
+    mut ext_p: i64 = 0
+    mut ext_n: i64 = 0
+    mut add_path = true
+    mut sec: i64 = 0 // 1=package, 2=installer
+
+    mut i: i64 = 0
+    while i < tlen {
+        while i < tlen && (u8_get(tbuf, i) == 32 || u8_get(tbuf, i) == 9 || u8_get(tbuf, i) == 13 || u8_get(tbuf, i) == 10) { i = i + 1 }
+        if i >= tlen { break }
+        let ls = i
+        while i < tlen && u8_get(tbuf, i) != 10 && u8_get(tbuf, i) != 13 { i = i + 1 }
+        let le = i
+        if u8_get(tbuf, ls) == 35 { continue }
+        if u8_get(tbuf, ls) == 91 {
+            mut se = ls + 1
+            while se < le && u8_get(tbuf, se) != 93 { se = se + 1 }
+            if str_eq_buf(tbuf + ls + 1, se - (ls + 1), "package") { sec = 1 }
+            else if str_eq_buf(tbuf + ls + 1, se - (ls + 1), "installer") { sec = 2 }
+            else { sec = 0 }
+            continue
+        }
+        mut ke = ls
+        while ke < le && u8_get(tbuf, ke) != 61 && u8_get(tbuf, ke) != 32 && u8_get(tbuf, ke) != 9 { ke = ke + 1 }
+        mut eq_i = ke
+        while eq_i < le && u8_get(tbuf, eq_i) != 61 { eq_i = eq_i + 1 }
+        if eq_i >= le { continue }
+        mut vs = eq_i + 1
+        while vs < le && (u8_get(tbuf, vs) == 32 || u8_get(tbuf, vs) == 9) { vs = vs + 1 }
+        mut ve = le
+        while ve > vs && (u8_get(tbuf, ve - 1) == 32 || u8_get(tbuf, ve - 1) == 9) { ve = ve - 1 }
+        let klen = ke - ls
+        if vs < ve && u8_get(tbuf, vs) == 34 {
+            let qs = vs + 1
+            mut qe = qs
+            while qe < le && u8_get(tbuf, qe) != 34 { qe = qe + 1 }
+            let vl = qe - qs
+            let dup = pk_dup(arena, ap_p, tbuf + qs, vl)
+            if sec == 1 {
+                if str_eq_buf(tbuf + ls, klen, "name") { name_p = dup; name_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "version") { ver_p = dup; ver_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "entry") { entry_p = dup; entry_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "description") { desc_p = dup; desc_n = vl }
+            } else if sec == 2 {
+                if str_eq_buf(tbuf + ls, klen, "publisher") { pub_p = dup; pub_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "url") { url_p = dup; url_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "app_id") { appid_p = dup; appid_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "icon") { icon_p = dup; icon_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "license") { lic_p = dup; lic_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "file_ext") { ext_p = dup; ext_n = vl }
+                else if str_eq_buf(tbuf + ls, klen, "description") { desc_p = dup; desc_n = vl }
+            }
+        } else if sec == 2 && str_eq_buf(tbuf + ls, klen, "add_to_path") {
+            add_path = !str_eq_buf(tbuf + vs, ve - vs, "false")
+        }
+    }
+
+    if name_n <= 0 {
+        diag_err(s, "E009", "av.toml [package] is missing 'name'")
+        return false
+    }
+    if ver_ovr_n > 0 { ver_p = ver_ovr_p; ver_n = ver_ovr_n }
+    if pub_n <= 0 { pub_p = name_p; pub_n = name_n }
+    if appid_n <= 0 {
+        let gb = __mem_alloc(64)
+        appid_n = pk_make_guid(name_p, name_n, gb)
+        appid_p = gb
+    }
+    if out_dir_n <= 0 {
+        let od = "dist/package"
+        out_dir_p = __str_ptr(od)
+        out_dir_n = __str_len(od)
+    }
+
+    // Prepare output directories
+    pk_ensure_dir(out_dir_p, out_dir_n)
+    let is_lin = host_is_linux()
+    let stage_dir = __mem_alloc(1024)
+    let sp_p = __mem_alloc(8)
+    i64_set(sp_p, 0, 0)
+    pk_put_b(stage_dir, sp_p, 1020, out_dir_p, out_dir_n)
+    pk_put_s(stage_dir, sp_p, 1020, "/")
+    pk_put_b(stage_dir, sp_p, 1020, name_p, name_n)
+    pk_put_s(stage_dir, sp_p, 1020, "-v")
+    pk_put_b(stage_dir, sp_p, 1020, ver_p, ver_n)
+    let stage_n = i64_get(sp_p, 0)
+    pk_ensure_dir(stage_dir, stage_n)
+
+    let bin_dir = __mem_alloc(1024)
+    let bin_dn = pk_join2(bin_dir, stage_dir, stage_n, "bin")
+    pk_ensure_dir(bin_dir, bin_dn)
+
+    // Build --release binary using current av executable (arg 0)
+    let av_exe = __mem_alloc(1024)
+    let av_n = __arg_copy(0, av_exe, 1020)
+    let out_bin = __mem_alloc(1024)
+    mut out_bn: i64 = 0
+    if is_lin {
+        out_bn = pk_join_b(out_bin, bin_dir, bin_dn, name_p, name_n)
+    } else {
+        let bnm = __mem_alloc(512)
+        let bp = __mem_alloc(8)
+        i64_set(bp, 0, 0)
+        pk_put_b(bnm, bp, 500, name_p, name_n)
+        pk_put_s(bnm, bp, 500, ".exe")
+        out_bn = pk_join_b(out_bin, bin_dir, bin_dn, bnm, i64_get(bp, 0))
+    }
+
+    let bcmd = __mem_alloc(4096)
+    let bcp = __mem_alloc(8)
+    i64_set(bcp, 0, 0)
+    pk_put_s(bcmd, bcp, 4090, "\"")
+    pk_put_b(bcmd, bcp, 4090, av_exe, av_n)
+    pk_put_s(bcmd, bcp, 4090, "\" build --release \"")
+    pk_put_b(bcmd, bcp, 4090, entry_p, entry_n)
+    pk_put_s(bcmd, bcp, 4090, "\" -o \"")
+    pk_put_b(bcmd, bcp, 4090, out_bin, out_bn)
+    pk_put_s(bcmd, bcp, 4090, "\"")
+    let brc = pk_run_cmd_str(bcmd, i64_get(bcp, 0))
+    if brc != 0 {
+        diag_err(s, "E009", "failed to compile release binary during 'av package'")
+        return false
+    }
+
+    // Copy optional license & icon into stage directory
+    let has_lic = lic_n > 0 && pk_file_exists(lic_p, lic_n)
+    if has_lic {
+        let dst_lic = __mem_alloc(1024)
+        let dl_n = pk_join2(dst_lic, stage_dir, stage_n, "LICENSE")
+        pk_copy_file(lic_p, lic_n, dst_lic, dl_n)
+    }
+    let has_ico = icon_n > 0 && pk_file_exists(icon_p, icon_n)
+    if has_ico {
+        let dst_ico = __mem_alloc(1024)
+        let di_n = pk_join2(dst_ico, stage_dir, stage_n, "app.ico")
+        pk_copy_file(icon_p, icon_n, dst_ico, di_n)
+    }
+
+    // Generate Inno Setup 6 .iss script (always generated so packaging is reproducible/editable)
+    let iss_cap: i64 = 65536
+    let iss = __mem_alloc(iss_cap)
+    let ip = __mem_alloc(8)
+    i64_set(ip, 0, 0)
+    pk_put_s(iss, ip, iss_cap, "; Generated by AVON v1.1.0 (av package --installer)\n[Setup]\nAppId=")
+    pk_put_b(iss, ip, iss_cap, appid_p, appid_n)
+    pk_put_s(iss, ip, iss_cap, "\nAppName=")
+    pk_put_b(iss, ip, iss_cap, name_p, name_n)
+    pk_put_s(iss, ip, iss_cap, "\nAppVersion=")
+    pk_put_b(iss, ip, iss_cap, ver_p, ver_n)
+    pk_put_s(iss, ip, iss_cap, "\nAppPublisher=")
+    pk_put_b(iss, ip, iss_cap, pub_p, pub_n)
+    if url_n > 0 {
+        pk_put_s(iss, ip, iss_cap, "\nAppPublisherURL=")
+        pk_put_b(iss, ip, iss_cap, url_p, url_n)
+    }
+    pk_put_s(iss, ip, iss_cap, "\nWizardStyle=modern\nPrivilegesRequired=lowest\nPrivilegesRequiredOverridesAllowed=dialog\nDefaultDirName={autopf}\\")
+    pk_put_b(iss, ip, iss_cap, name_p, name_n)
+    pk_put_s(iss, ip, iss_cap, "\nDisableProgramGroupPage=yes\nOutputDir=.\nOutputBaseFilename=")
+    pk_put_b(iss, ip, iss_cap, name_p, name_n)
+    pk_put_s(iss, ip, iss_cap, "-v")
+    pk_put_b(iss, ip, iss_cap, ver_p, ver_n)
+    pk_put_s(iss, ip, iss_cap, "-windows-x86_64-setup\nCompression=lzma2/max\nSolidCompression=yes\nArchitecturesAllowed=x64compatible\nArchitecturesInstallIn64BitMode=x64compatible\nChangesEnvironment=yes\n")
+    if has_lic {
+        pk_put_s(iss, ip, iss_cap, "LicenseFile=")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, "-v")
+        pk_put_b(iss, ip, iss_cap, ver_p, ver_n)
+        pk_put_s(iss, ip, iss_cap, "\\LICENSE\n")
+    }
+    if has_ico {
+        pk_put_s(iss, ip, iss_cap, "SetupIconFile=")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, "-v")
+        pk_put_b(iss, ip, iss_cap, ver_p, ver_n)
+        pk_put_s(iss, ip, iss_cap, "\\app.ico\nUninstallDisplayIcon={app}\\app.ico\n")
+    }
+    if ext_n > 0 {
+        pk_put_s(iss, ip, iss_cap, "ChangesAssociations=yes\n")
+    }
+    pk_put_s(iss, ip, iss_cap, "\n[Tasks]\n")
+    if add_path {
+        pk_put_s(iss, ip, iss_cap, "Name: \"addtopath\"; Description: \"Add ")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, " to PATH\"\n")
+    }
+    if ext_n > 0 {
+        pk_put_s(iss, ip, iss_cap, "Name: \"fileassoc\"; Description: \"Associate ")
+        pk_put_b(iss, ip, iss_cap, ext_p, ext_n)
+        pk_put_s(iss, ip, iss_cap, " files with ")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, "\"\n")
+    }
+    pk_put_s(iss, ip, iss_cap, "\n[Files]\nSource: \"")
+    pk_put_b(iss, ip, iss_cap, name_p, name_n)
+    pk_put_s(iss, ip, iss_cap, "-v")
+    pk_put_b(iss, ip, iss_cap, ver_p, ver_n)
+    pk_put_s(iss, ip, iss_cap, "\\*\"; DestDir: \"{app}\"; Flags: ignoreversion recursesubdirs createallsubdirs\n")
+    if ext_n > 0 {
+        pk_put_s(iss, ip, iss_cap, "\n[Registry]\nRoot: HKA; Subkey: \"Software\\Classes\\")
+        pk_put_b(iss, ip, iss_cap, ext_p, ext_n)
+        pk_put_s(iss, ip, iss_cap, "\"; ValueType: string; ValueName: \"\"; ValueData: \"")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, ".File\"; Flags: uninsdeletevalue; Tasks: fileassoc\nRoot: HKA; Subkey: \"Software\\Classes\\")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, ".File\"; ValueType: string; ValueName: \"\"; ValueData: \"")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, " File\"; Flags: uninsdeletekey; Tasks: fileassoc\nRoot: HKA; Subkey: \"Software\\Classes\\")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, ".File\\shell\\open\\command\"; ValueType: string; ValueName: \"\"; ValueData: \"\"\"{app}\\bin\\")
+        pk_put_b(iss, ip, iss_cap, name_p, name_n)
+        pk_put_s(iss, ip, iss_cap, ".exe\"\" \"\"%1\"\"\"; Tasks: fileassoc\n")
+    }
+    if add_path {
+        pk_put_s(iss, ip, iss_cap, "\n[Code]\nprocedure CurStepChanged(CurStep: TSetupStep);\nvar P: string;\nbegin\n  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then begin\n    if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', P) then P := '';\n    if Pos(';' + UpperCase(ExpandConstant('{app}\\bin')) + ';', ';' + UpperCase(P) + ';') = 0 then begin\n      if (P <> '') and (P[Length(P)] <> ';') then P := P + ';';\n      RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', P + ExpandConstant('{app}\\bin'));\n    end;\n  end;\nend;\n")
+    }
+
+    let iss_path = __mem_alloc(1024)
+    let iss_nm = __mem_alloc(512)
+    let inp = __mem_alloc(8)
+    i64_set(inp, 0, 0)
+    pk_put_b(iss_nm, inp, 500, name_p, name_n)
+    pk_put_s(iss_nm, inp, 500, "_setup.iss")
+    let iss_pn = pk_join_b(iss_path, out_dir_p, out_dir_n, iss_nm, i64_get(inp, 0))
+    if __file_write(iss_path, iss_pn, iss, i64_get(ip, 0)) < 0 {
+        diag_err(s, "E009", "failed to write generated Inno Setup script")
+        return false
+    }
+
+    // Write portable install script (PowerShell on Windows, POSIX sh on Linux)
+    if is_lin {
+        let sh = __mem_alloc(2048)
+        let shp = __mem_alloc(8)
+        i64_set(shp, 0, 0)
+        pk_put_s(sh, shp, 2040, "#!/bin/sh\nset -e\nDEST=\"${1:-$HOME/.local/bin}\"\nmkdir -p \"$DEST\"\ncp bin/")
+        pk_put_b(sh, shp, 2040, name_p, name_n)
+        pk_put_s(sh, shp, 2040, " \"$DEST/")
+        pk_put_b(sh, shp, 2040, name_p, name_n)
+        pk_put_s(sh, shp, 2040, "\"\nchmod 0755 \"$DEST/")
+        pk_put_b(sh, shp, 2040, name_p, name_n)
+        pk_put_s(sh, shp, 2040, "\"\necho \"Installed ")
+        pk_put_b(sh, shp, 2040, name_p, name_n)
+        pk_put_s(sh, shp, 2040, " to $DEST\"\n")
+        let sh_path = __mem_alloc(1024)
+        let sh_pn = pk_join2(sh_path, stage_dir, stage_n, "install.sh")
+        __file_write(sh_path, sh_pn, sh, i64_get(shp, 0))
+    } else {
+        let ps = __mem_alloc(2048)
+        let psp = __mem_alloc(8)
+        i64_set(psp, 0, 0)
+        pk_put_s(ps, psp, 2040, "param([string]$InstallDir = (Join-Path $env:LOCALAPPDATA \"Programs\\")
+        pk_put_b(ps, psp, 2040, name_p, name_n)
+        pk_put_s(ps, psp, 2040, "\"))\nNew-Item -ItemType Directory -Force -Path (Join-Path $InstallDir \"bin\") | Out-Null\nCopy-Item -Force (Join-Path $PSScriptRoot \"bin\\")
+        pk_put_b(ps, psp, 2040, name_p, name_n)
+        pk_put_s(ps, psp, 2040, ".exe\") (Join-Path $InstallDir \"bin\\")
+        pk_put_b(ps, psp, 2040, name_p, name_n)
+        pk_put_s(ps, psp, 2040, ".exe\")\nWrite-Host \"Installed ")
+        pk_put_b(ps, psp, 2040, name_p, name_n)
+        pk_put_s(ps, psp, 2040, " to $InstallDir\"\n")
+        let ps_path = __mem_alloc(1024)
+        let ps_pn = pk_join2(ps_path, stage_dir, stage_n, "install.ps1")
+        __file_write(ps_path, ps_pn, ps, i64_get(psp, 0))
+    }
+
+    put_str(0, "Packaged ")
+    put_bytes(0, name_p, name_n)
+    put_str(0, " v")
+    put_bytes(0, ver_p, ver_n)
+    put_str(0, " -> ")
+    put_bytes(0, stage_dir, stage_n)
+    put_nl(0)
+    put_str(0, "Generated installer script -> ")
+    put_bytes(0, iss_path, iss_pn)
+    put_nl(0)
+
+    if build_installer {
+        if is_lin {
+            put_str(0, "Note: GUI .exe compilation via Inno Setup requires Windows; portable install.sh and .iss script generated.\n")
+            return true
+        }
+        let iscc = __mem_alloc(1024)
+        let iscc_n = pk_find_iscc(iscc)
+        if iscc_n <= 0 {
+            diag_err(s, "E009", "Inno Setup 6 (ISCC.exe) not found; install Inno Setup 6 or run the generated .iss manually")
+            return false
+        }
+        let icmd = __mem_alloc(4096)
+        let icp = __mem_alloc(8)
+        i64_set(icp, 0, 0)
+        pk_put_s(icmd, icp, 4090, "\"")
+        pk_put_b(icmd, icp, 4090, iscc, iscc_n)
+        pk_put_s(icmd, icp, 4090, "\" \"")
+        pk_put_b(icmd, icp, 4090, iss_path, iss_pn)
+        pk_put_s(icmd, icp, 4090, "\"")
+        let irc = pk_run_cmd_str(icmd, i64_get(icp, 0))
+        if irc != 0 {
+            diag_err(s, "E009", "Inno Setup compiler (ISCC.exe) failed")
+            return false
+        }
+        put_str(0, "Built Windows GUI installer -> ")
+        put_bytes(0, out_dir_p, out_dir_n)
+        put_str(0, "/")
+        put_bytes(0, name_p, name_n)
+        put_str(0, "-v")
+        put_bytes(0, ver_p, ver_n)
+        put_str(0, "-windows-x86_64-setup.exe\n")
+    }
+    return true
+}

@@ -1,0 +1,11 @@
+[package]
+name = "hello_app"
+version = "1.0.0"
+entry = "src/main.av"
+
+[installer]
+publisher = "LaRoft"
+url = "https://github.com/SinghGurjot01-Code/AVON"
+description = "Sample AVON application packaged with av package --installer"
+add_to_path = true
+file_ext = ".hlav"

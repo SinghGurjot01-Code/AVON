@@ -122,6 +122,8 @@ def main():
 
         # 1. AVON v1.0.0 (--release)
         av_ver = tool_version([av_bin, "--version"])
+        av_num = av_ver.split()[1] if len(av_ver.split()) > 1 else "1.x"
+        av_label = f"AVON {av_num} (`--release`)"
         av_res = {"version": av_ver}
         for name in ("fib35", "sieve100k", "arith50m", "hello"):
             out_bin = os.path.join(tmp, f"av_{name}{EXE}")
@@ -134,7 +136,7 @@ def main():
                 out_v, av_res[name] = bench_cmd([out_bin], EXPECTED[name], runs=args.runs)
                 if EXPECTED[name] is None:
                     EXPECTED[name] = out_v
-        results["AVON 1.0.0 (`--release`)"] = av_res
+        results[av_label] = av_res
 
         # 2. C (gcc -O2 and gcc -O0) if available
         gcc = shutil.which("gcc")

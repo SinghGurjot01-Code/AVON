@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V100 = "avon 1.0." in _ver_out
+    IS_V110 = "avon 1.1." in _ver_out
+    IS_V100 = IS_V110 or ("avon 1.0." in _ver_out)
     IS_V095 = IS_V100 or ("avon 0.9.5" in _ver_out)
     IS_V090 = IS_V095 or ("avon 0.9." in _ver_out)
     IS_V080 = IS_V090 or ("avon 0.8." in _ver_out)
@@ -192,7 +193,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V100:
+        if IS_V110:
+            exp_ver = "avon 1.1."
+        elif IS_V100:
             exp_ver = "avon 1.0."
         elif IS_V090:
             exp_ver = "avon 0.9."
@@ -4090,7 +4093,7 @@ fn main() {
 
                                                 def t_v100_toolchain_and_installer_gate():
                                                     rv = run([AV_EXE, "--version"])
-                                                    assert rv.returncode == 0 and "avon 1.0.0" in rv.stdout, rv.stdout
+                                                    assert rv.returncode == 0 and ("avon 1.0.0" in rv.stdout or "avon 1.1." in rv.stdout), rv.stdout
                                                     rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
                                                     assert rd.returncode == 0, rd.stderr
                                                     rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
@@ -4111,6 +4114,90 @@ fn main() {
                                                 test("v100/all_16_stdlib_modules", t_v100_all_16_stdlib_modules)
                                                 test("v100/all_5_targets_matrix", t_v100_all_5_targets_matrix)
                                                 test("v100/v1_toolchain_and_installer_gate", t_v100_toolchain_and_installer_gate)
+
+                                                if IS_V110:
+                                                    def t_v110_regalloc_imm_and_overflow_safety():
+                                                        src = os.path.join(OUT_DIR, "v110_regalloc.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("""fn inner(n: i64) -> i64 {
+    mut acc: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        acc = (acc + ((i * 3) ^ (i >> 2))) & 2147483647
+        i = i + 1
+    }
+    return acc
+}
+
+fn fib(n: i64) -> i64 {
+    if n <= 1 { return n }
+    let a = fib(n - 1)
+    let b = fib(n - 2)
+    return a + b
+}
+
+fn addr_safe(x: i64) -> i64 {
+    mut v = x
+    let r: &mut i64 = &mut v
+    mut k: i64 = 0
+    while k < 5 {
+        *r = *r + 2
+        k = k + 1
+    }
+    return v
+}
+
+fn main() {
+    let w = inner(10000)
+    let f = fib(15)
+    let p = addr_safe(10)
+    print(f"{w}|{f}|{p}")
+}
+""")
+                                                        _, e, _ = compile_and_run(src, "v110_regalloc_ok", ["--release"])
+                                                        assert e.returncode == 0, e.stderr
+                                                        # Verify exact checksum against Python
+                                                        acc = 0
+                                                        for i in range(10000):
+                                                            acc = (acc + ((i * 3) ^ (i >> 2))) & 2147483647
+                                                        assert e.stdout == f"{acc}|610|20\n", repr(e.stdout)
+
+                                                        # Checked overflow trap must STILL fire for reg-allocated immediate ops!
+                                                        ovf = os.path.join(OUT_DIR, "v110_ovf.av")
+                                                        with open(ovf, "w", encoding="utf-8") as f:
+                                                            f.write("fn boom(x: i64) -> i64 {\n    mut i: i64 = x\n    while i > 0 { i = i + 10 }\n    return i\n}\nfn main() { print(boom(9223372036854775805)) }\n")
+                                                        _, e2, _ = compile_and_run(ovf, "v110_ovf_chk", ["--release"])
+                                                        assert e2.returncode == 101 and "overflow" in e2.stderr, (e2.returncode, e2.stderr)
+
+                                                        # Signed mul imm overflow trap check
+                                                        ovf_m = os.path.join(OUT_DIR, "v110_ovf_mul.av")
+                                                        with open(ovf_m, "w", encoding="utf-8") as f:
+                                                            f.write("fn boom_mul(x: i64) -> i64 { return x * 10 }\nfn main() { print(boom_mul(1000000000000000000)) }\n")
+                                                        _, e3, _ = compile_and_run(ovf_m, "v110_ovf_mul_chk", ["--release"])
+                                                        assert e3.returncode == 101 and "overflow" in e3.stderr, (e3.returncode, e3.stderr)
+                                                        return "r12-r15 regalloc + imm32/imm8 fusion + addr_taken safety + overflow traps ok"
+
+                                                    def t_v110_av_package_and_iss_generation():
+                                                        demo_dir = os.path.join(ROOT, "examples", "packager_demo")
+                                                        pkg_out = os.path.join(OUT_DIR, "v110_pkg_out")
+                                                        if os.path.exists(pkg_out):
+                                                            shutil.rmtree(pkg_out)
+                                                        r = run([AV_EXE, "package", "--version", "1.2.3", "-o", pkg_out], cwd=demo_dir)
+                                                        assert r.returncode == 0, r.stdout + r.stderr
+                                                        bin_exe = os.path.join(pkg_out, "hello_app-v1.2.3", "bin", "hello_app.exe")
+                                                        iss_f = os.path.join(pkg_out, "hello_app_setup.iss")
+                                                        ps_f = os.path.join(pkg_out, "hello_app-v1.2.3", "install.ps1")
+                                                        assert os.path.isfile(bin_exe), f"missing {bin_exe}"
+                                                        assert os.path.isfile(iss_f), f"missing {iss_f}"
+                                                        assert os.path.isfile(ps_f), f"missing {ps_f}"
+                                                        iss_txt = open(iss_f, encoding="utf-8").read()
+                                                        assert "AppName=hello_app" in iss_txt and "AppVersion=1.2.3" in iss_txt and "AppPublisher=LaRoft" in iss_txt and ".hlav" in iss_txt, iss_txt
+                                                        rexe = run([bin_exe])
+                                                        assert rexe.returncode == 0 and rexe.stdout == "Hello from packaged AVON app!\n", repr(rexe.stdout)
+                                                        return f"av package generated bundle ({os.path.getsize(bin_exe)}B) + .iss + install.ps1 ok"
+
+                                                    test("v110/regalloc_imm_and_overflow_safety", t_v110_regalloc_imm_and_overflow_safety)
+                                                    test("v110/av_package_and_iss_generation", t_v110_av_package_and_iss_generation)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
