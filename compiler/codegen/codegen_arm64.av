@@ -2183,7 +2183,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             if sop == 1 { a64_bl(s, 31, 0); a64_store_loc(s, reg_map, 0, did) }
             else if sop == 2 {
                 a64_bl(s, 31, 0)
-                a64_w(s, 3523215360) // eor x0, x0, #1 = 0xD2000000
+                a64_w(s, 3527409664) // eor x0, x0, #1 = 0xD2400000 (N=1)
                 a64_store_loc(s, reg_map, 0, did)
             } else if sop == 3 { a64_bl(s, 32, 0); a64_store_loc(s, reg_map, 0, did) }
             else if sop == 4 { a64_bl(s, 33, 0); a64_store_loc(s, reg_map, 0, did) }
@@ -2392,7 +2392,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_w(s, 2854814697) // mvn x9, x9 = 0xAA2903E9
                 a64_ext_x9(s, ty)
             } else {
-                a64_w(s, 3523215657) // eor x9, x9, #1 = 0xD2000129
+                a64_w(s, 3527409961) // eor x9, x9, #1 = 0xD2400129 (N=1)
             }
             a64_store_loc(s, reg_map, 9, i64_get(p, 8))
         } else if op == 19 {
