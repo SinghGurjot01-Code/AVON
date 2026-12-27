@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V170 = "avon 1.7." in _ver_out
+    IS_V180 = "avon 1.8." in _ver_out
+    IS_V170 = IS_V180 or ("avon 1.7." in _ver_out)
     IS_V160 = IS_V170 or ("avon 1.6." in _ver_out)
     IS_V150 = IS_V160 or ("avon 1.5." in _ver_out)
     IS_V140 = IS_V150 or ("avon 1.4." in _ver_out)
@@ -199,7 +200,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V170:
+        if IS_V180:
+            exp_ver = "avon 1.8."
+        elif IS_V170:
             exp_ver = "avon 1.7."
         elif IS_V160:
             exp_ver = "avon 1.6."
@@ -5136,16 +5139,108 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        assert '"hal"' in lsp_src and '1.7.0' in lsp_src
+                                                        assert '"hal"' in lsp_src and ('1.8.0' in lsp_src if IS_V180 else '1.7.0' in lsp_src)
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
-                                                        return "std.hal (23rd module) + av lsp completion + version 1.7.0 ok"
+                                                        return "std.hal (23rd module) + av lsp completion ok"
 
                                                     if IS_V170:
                                                         test("v170/cortex_m3_elf32_and_raw_bin", t_v170_cortex_m3_elf32_and_raw_bin)
                                                         test("v170/cortex_m3_constants_and_e115", t_v170_cortex_m3_constants_and_e115)
                                                         test("v170/mmio_intrinsics_host_runtime", t_v170_mmio_intrinsics_host_runtime)
                                                         test("v170/all_23_stdlib_and_lsp", t_v170_all_23_stdlib_and_lsp)
+
+                                                    def t_v180_wasm32_demo_and_determinism():
+                                                        src = os.path.join(ROOT, "examples", "web", "wasm_demo.av")
+                                                        w1 = os.path.join(OUT_DIR, "v180_demo1.wasm")
+                                                        w2 = os.path.join(OUT_DIR, "v180_demo2.wasm")
+                                                        r1 = run([AV_EXE, "build", "--target", "wasm32", src, "-o", w1])
+                                                        assert r1.returncode == 0, (r1.stdout, r1.stderr)
+                                                        r2 = run([AV_EXE, "build", "--target", "wasm32", src, "-o", w2])
+                                                        assert r2.returncode == 0, (r2.stdout, r2.stderr)
+                                                        b1 = open(w1, "rb").read()
+                                                        b2 = open(w2, "rb").read()
+                                                        assert b1 == b2, "wasm32 output must be deterministic"
+                                                        assert b1[:8] == b"\x00asm\x01\x00\x00\x00"
+                                                        if shutil.which("node"):
+                                                            rn = run(["node", os.path.join(ROOT, "examples", "web", "run_wasm.mjs"), w1])
+                                                            assert rn.returncode == 0, (rn.stdout, rn.stderr)
+                                                            exp = ["AVON v1.8.0 WebAssembly OK!", "42", "55", "5050", "39", "wasm32", "32", "export fib(12)=144"]
+                                                            assert [ln.strip() for ln in rn.stdout.strip().splitlines()] == exp, rn.stdout
+                                                            return f"wasm32={len(b1)}B deterministic + live Node.js output verified"
+                                                        return f"wasm32={len(b1)}B deterministic (node not installed)"
+
+                                                    def t_v180_wasm32_freestanding_zero_imports():
+                                                        code = (
+                                                            'import std.alloc\n'
+                                                            'enum Op { Add, Mul }\n'
+                                                            'pub fn calc(n: i64) -> i64 {\n'
+                                                            '    mut buf: [i64; 8] = [0; 8]\n'
+                                                            '    mut bump = BumpBuffer::from_raw(((&mut buf[0]) as *mut i64) as *mut u8, 64)\n'
+                                                            '    let p = bump.alloc_i64(n)\n'
+                                                            '    return unsafe { *p } * 2 + 1\n'
+                                                            '}\n'
+                                                            'pub fn eval(k: i64, a: i64, b: i64) -> i64 {\n'
+                                                            '    mut op = Op::Add\n'
+                                                            '    if k == 1 { op = Op::Mul }\n'
+                                                            '    match op { Op::Add => { return a + b }, Op::Mul => { return a * b } }\n'
+                                                            '}\n'
+                                                            'fn main() {}\n'
+                                                        )
+                                                        src = os.path.join(OUT_DIR, "v180_pure.av")
+                                                        out = os.path.join(OUT_DIR, "v180_pure.wasm")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", "--target", "wasm32", "--freestanding", src, "-o", out])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        if shutil.which("node"):
+                                                            js = "const fs=require('fs'); const b=fs.readFileSync(process.argv[1]); WebAssembly.instantiate(b).then(({instance})=>{ const m=new WebAssembly.Module(b); if(WebAssembly.Module.imports(m).length!==0) process.exit(2); if(instance.exports.calc(20n)!==41n||instance.exports.eval(0n,3n,4n)!==7n||instance.exports.eval(1n,3n,4n)!==12n) process.exit(3); });"
+                                                            rn = run(["node", "-e", js, out])
+                                                            assert rn.returncode == 0, (rn.stdout, rn.stderr)
+                                                        return "freestanding wasm32 zero imports + std.alloc + enum/match ok"
+
+                                                    def t_v180_wasm32_strings_vec_floats():
+                                                        code = (
+                                                            'fn main() {\n'
+                                                            '    let c = str_concat("AVON ", "WASM")\n'
+                                                            '    print(c)\n'
+                                                            '    print(c == "AVON WASM")\n'
+                                                            '    print(c != "NOPE")\n'
+                                                            '    mut v: Vec<i64> = Vec::new()\n'
+                                                            '    v.push(10); v.push(20); v.push(30); v.push(40); v.push(50)\n'
+                                                            '    print(v.len())\n'
+                                                            '    print(v[0] + v[4])\n'
+                                                            '    let x: f64 = 1.5; let y: f64 = 2.0\n'
+                                                            '    print(x * y)\n'
+                                                            '}\n'
+                                                        )
+                                                        src = os.path.join(OUT_DIR, "v180_svf.av")
+                                                        out = os.path.join(OUT_DIR, "v180_svf.wasm")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", "--target", "wasm32", src, "-o", out])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        if shutil.which("node"):
+                                                            rn = run(["node", os.path.join(ROOT, "examples", "web", "run_wasm.mjs"), out])
+                                                            assert rn.returncode == 0, (rn.stdout, rn.stderr)
+                                                            assert [ln.strip() for ln in rn.stdout.strip().splitlines()] == ["AVON WASM", "true", "true", "5", "60", "3"], rn.stdout
+                                                        return "wasm32 str_concat/eq/ne + Vec grow/index + f64 ok"
+
+                                                    def t_v180_wasm32_e115_and_docs():
+                                                        bad = os.path.join(OUT_DIR, "v180_bad.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write('fn main() { print("nope") }\n')
+                                                        rb = run([AV_EXE, "build", "--target", "wasm32", "--freestanding", bad, "-o", os.path.join(OUT_DIR, "v180_bad.wasm")])
+                                                        assert rb.returncode != 0 and "E115" in (rb.stdout + rb.stderr)
+                                                        assert os.path.isfile(os.path.join(ROOT, "docs", "WEBASSEMBLY.md"))
+                                                        assert os.path.isfile(os.path.join(ROOT, "examples", "web", "index.html"))
+                                                        return "wasm32 --freestanding E115 guard + WEBASSEMBLY.md + index.html ok"
+
+                                                    if IS_V180:
+                                                        test("v180/wasm32_demo_and_determinism", t_v180_wasm32_demo_and_determinism)
+                                                        test("v180/wasm32_freestanding_zero_imports", t_v180_wasm32_freestanding_zero_imports)
+                                                        test("v180/wasm32_strings_vec_floats", t_v180_wasm32_strings_vec_floats)
+                                                        test("v180/wasm32_e115_and_docs", t_v180_wasm32_e115_and_docs)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

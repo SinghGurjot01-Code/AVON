@@ -227,7 +227,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "thumbv7m-none-eabi ELF32 build failed" }
           .\build\compiler\av.exe build --target thumbv7m-none-eabi examples\embedded\lm3s_hello.av -o "$OutCm\lm3s_hello.bin"
           if ($LASTEXITCODE -ne 0) { throw "thumbv7m-none-eabi .bin build failed" }
-          Write-Host "[AVON CI] Cross-compiled lm3s_hello.elf ($((Get-Item "$OutCm\lm3s_hello.elf").Length) B) & lm3s_hello.bin ($((Get-Item "$OutCm\lm3s_hello.bin").Length) B)"
+          .\build\compiler\av.exe build --target wasm32 examples\web\wasm_demo.av -o "$OutCm\wasm_demo.wasm"
+          if ($LASTEXITCODE -ne 0) { throw "wasm32 build failed" }
+          Write-Host "[AVON CI] Cross-compiled lm3s_hello.elf ($((Get-Item "$OutCm\lm3s_hello.elf").Length) B), lm3s_hello.bin ($((Get-Item "$OutCm\lm3s_hello.bin").Length) B) & wasm_demo.wasm ($((Get-Item "$OutCm\wasm_demo.wasm").Length) B)"
 
       - name: Upload Cortex-M3 firmware artifacts
         uses: actions/upload-artifact@v4
@@ -374,6 +376,15 @@ jobs:
           printf "AVON v1.7.0 Cortex-M3 OK!\nfib(10)=55\nbump=42\nptr_bits=32\n" > /tmp/exp_cm3.txt
           diff -u /tmp/exp_cm3.txt /tmp/out_cm3.txt
           echo "[PASS] Bare-metal ARM Cortex-M3 (thumbv7m-none-eabi) executed live in QEMU lm3s6965evb!"
+
+      - name: Run AVON WebAssembly (wasm32) binary live in Node.js
+        run: |
+          set -euo pipefail
+          node examples/web/run_wasm.mjs arm_cm_ci/wasm_demo.wasm > /tmp/out_wasm.txt
+          cat /tmp/out_wasm.txt
+          printf "AVON v1.8.0 WebAssembly OK!\n42\n55\n5050\n39\nwasm32\n32\nexport fib(12)=144\n" > /tmp/exp_wasm.txt
+          diff -u /tmp/exp_wasm.txt /tmp/out_wasm.txt
+          echo "[PASS] WebAssembly (wasm32) executed live in Node.js!"
 
       - name: Run honest cross-language benchmarks on Ubuntu x86-64 (AVON vs C, Rust, Go, Node, Python)
         run: |

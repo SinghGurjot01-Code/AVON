@@ -169,7 +169,7 @@ fn state_init() -> i64 {
     gset(s, 16, 4194304)
     gset(s, 24, __mem_alloc(16777216))    // tok 262144 * 64B
     gset(s, 40, __mem_alloc(2097152))     // str_raw 2 MiB
-    gset(s, 56, __mem_alloc(8388608))     // ast 131072 * 64B (8 qwords/node -> super simple!)
+    gset(s, 56, __mem_alloc(16777216))    // ast 262144 * 64B (8 qwords/node -> super simple!)
     gset(s, 72, __mem_alloc(1048576))     // stmt_list 131072 * 8B
     gset(s, 88, __mem_alloc(65536))       // stmt_tmp 8192 * 8B
     gset(s, 104, __mem_alloc(262144))     // fn 2048 * 128B (16 qwords)
@@ -1649,7 +1649,7 @@ fn ast_at(s: i64, idx: i64) -> i64 {
 
 fn ast_alloc(s: i64, kind: i64, line: i64, col: i64) -> i64 {
     let idx = gget(s, 64)
-    if idx >= 131072 {
+    if idx >= 262144 {
         diag_err(s, "E013", "AST buffer capacity exceeded")
         return -1
     }

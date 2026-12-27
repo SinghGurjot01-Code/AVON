@@ -1,0 +1,1202 @@
+// AVON Stage 3 Modular Compiler — Pure-AVON WebAssembly (wasm32) Binary Emitter
+// Target: wasm32 (target_os == 6)
+// Zero LLVM, zero Binaryen, zero external toolchain: emits standard Wasm 1.0 MVP (.wasm) directly.
+//
+// Features:
+//   - Native 64-bit i64 & f64 ops + 32-bit linear memory (min 4 pages = 256 KB, auto-grow)
+//   - Shadow stack growing down from 0x20000 ($sp global); bump heap growing up from 0x20000 ($hp global)
+//   - Arbitrary CFG (if/else/while/for/break/continue/match) lowered via Wasm br_table block dispatcher
+//   - All `pub fn` exported by exact name + `_start` calling `main()` + exported `memory`
+//   - Hosted mode imports minimal `avon.print_*` helpers from JS host; `--freestanding` emits ZERO imports!
+
+import types.types
+import ast.ast
+import semantic.semantic
+import ir.ir
+import codegen.codegen
+
+// ---- Byte buffer & LEB128 helpers ----
+
+pub fn wb(buf: i64, pos_p: i64, b: i64) {
+    let pos = i64_get(pos_p, 0)
+    u8_set(buf, pos, b)
+    i64_set(pos_p, 0, pos + 1)
+}
+
+pub fn wbytes(buf: i64, pos_p: i64, src: i64, n: i64) {
+    if n <= 0 { return }
+    let pos = i64_get(pos_p, 0)
+    __mem_copy(buf + pos, src, n)
+    i64_set(pos_p, 0, pos + n)
+}
+
+pub fn wuleb(buf: i64, pos_p: i64, val: i64) {
+    mut v = val
+    mut more = true
+    while more {
+        mut b = __bit_and(v, 127)
+        v = __bit_shr(v, 7)
+        if v != 0 { b = __bit_or(b, 128) }
+        else { more = false }
+        wb(buf, pos_p, b)
+    }
+}
+
+pub fn wsleb(buf: i64, pos_p: i64, val: i64) {
+    mut v = val
+    mut more = true
+    while more {
+        mut b = __bit_and(v, 127)
+        // Arithmetic right shift by 7 (preserve sign bit)
+        let neg = v < 0
+        v = __bit_shr(v, 7)
+        if neg { v = __bit_or(v, -144115188075855872) } // sign-extend top 7 bits (0xFE00000000000000)
+        let sign_bit = __bit_and(b, 64)
+        if (v == 0 && sign_bit == 0) || (v == -1 && sign_bit != 0) {
+            more = false
+        } else {
+            b = __bit_or(b, 128)
+        }
+        wb(buf, pos_p, b)
+    }
+}
+
+pub fn wstr(buf: i64, pos_p: i64, s_lit: str) {
+    let n = __str_len(s_lit)
+    wuleb(buf, pos_p, n)
+    wbytes(buf, pos_p, __str_ptr(s_lit), n)
+}
+
+pub fn wname(buf: i64, pos_p: i64, p: i64, n: i64) {
+    wuleb(buf, pos_p, n)
+    wbytes(buf, pos_p, p, n)
+}
+
+pub fn wsec(out: i64, out_p: i64, sec_id: i64, payload: i64, pay_len: i64) {
+    if pay_len <= 0 { return }
+    wb(out, out_p, sec_id)
+    wuleb(out, out_p, pay_len)
+    wbytes(out, out_p, payload, pay_len)
+}
+
+// ---- Micro Wasm instruction emitters ----
+
+pub fn w_i32_const(b: i64, p: i64, v: i64) { wb(b, p, 65); wsleb(b, p, v) }
+pub fn w_i64_const(b: i64, p: i64, v: i64) { wb(b, p, 66); wsleb(b, p, v) }
+pub fn w_lget(b: i64, p: i64, idx: i64) { wb(b, p, 32); wuleb(b, p, idx) }
+pub fn w_lset(b: i64, p: i64, idx: i64) { wb(b, p, 33); wuleb(b, p, idx) }
+pub fn w_ltee(b: i64, p: i64, idx: i64) { wb(b, p, 34); wuleb(b, p, idx) }
+pub fn w_gget(b: i64, p: i64, idx: i64) { wb(b, p, 35); wuleb(b, p, idx) }
+pub fn w_gset(b: i64, p: i64, idx: i64) { wb(b, p, 36); wuleb(b, p, idx) }
+pub fn w_call(b: i64, p: i64, fidx: i64) { wb(b, p, 16); wuleb(b, p, fidx) }
+pub fn w_br(b: i64, p: i64, depth: i64) { wb(b, p, 12); wuleb(b, p, depth) }
+pub fn w_br_if(b: i64, p: i64, depth: i64) { wb(b, p, 13); wuleb(b, p, depth) }
+pub fn w_drop(b: i64, p: i64) { wb(b, p, 26) }
+pub fn w_ret(b: i64, p: i64) { wb(b, p, 15) }
+pub fn w_end(b: i64, p: i64) { wb(b, p, 11) }
+pub fn w_unreach(b: i64, p: i64) { wb(b, p, 0) }
+pub fn w_block_void(b: i64, p: i64) { wb(b, p, 2); wb(b, p, 64) } // 0x02 0x40
+pub fn w_loop_void(b: i64, p: i64) { wb(b, p, 3); wb(b, p, 64) }  // 0x03 0x40
+pub fn w_if_void(b: i64, p: i64) { wb(b, p, 4); wb(b, p, 64) }    // 0x04 0x40
+pub fn w_else(b: i64, p: i64) { wb(b, p, 5) }
+pub fn w_i64_load(b: i64, p: i64, off: i64) { wb(b, p, 41); wb(b, p, 0); wuleb(b, p, off) }
+pub fn w_i64_load8u(b: i64, p: i64, off: i64) { wb(b, p, 49); wb(b, p, 0); wuleb(b, p, off) }
+pub fn w_i64_store(b: i64, p: i64, off: i64) { wb(b, p, 55); wb(b, p, 0); wuleb(b, p, off) }
+pub fn w_i64_store8(b: i64, p: i64, off: i64) { wb(b, p, 60); wb(b, p, 0); wuleb(b, p, off) }
+pub fn w_wrap_i32(b: i64, p: i64) { wb(b, p, 167) } // 0xA7
+pub fn w_ext_i64u(b: i64, p: i64) { wb(b, p, 173) } // 0xAD
+
+// Shadow frame slot helpers (fp is local idx_fp, t0 is idx_t0)
+pub fn w_lea_i32(b: i64, p: i64, idx_fp: i64, d: i64) {
+    w_lget(b, p, idx_fp)
+    w_i32_const(b, p, d)
+    wb(b, p, 107) // i32.sub
+}
+
+pub fn w_lea_i64(b: i64, p: i64, idx_fp: i64, d: i64) {
+    w_lea_i32(b, p, idx_fp, d)
+    w_ext_i64u(b, p)
+}
+
+pub fn w_load_slot(b: i64, p: i64, idx_fp: i64, d: i64) {
+    w_lea_i32(b, p, idx_fp, d)
+    w_i64_load(b, p, 0)
+}
+
+pub fn w_store_slot_t0(b: i64, p: i64, idx_fp: i64, idx_t0: i64, d: i64) {
+    w_lea_i32(b, p, idx_fp, d)
+    w_lget(b, p, idx_t0)
+    w_i64_store(b, p, 0)
+}
+
+pub fn w_store_slot_pop(b: i64, p: i64, idx_fp: i64, idx_t0: i64, d: i64) {
+    w_lset(b, p, idx_t0)
+    w_store_slot_t0(b, p, idx_fp, idx_t0, d)
+}
+
+pub fn w_copy_agg(b: i64, p: i64, idx_t1: i64, idx_t2: i64, nbytes: i64) {
+    // src i32 in t1, dst i32 in t2
+    mut off: i64 = 0
+    while off + 8 <= nbytes {
+        w_lget(b, p, idx_t2)
+        w_lget(b, p, idx_t1)
+        w_i64_load(b, p, off)
+        w_i64_store(b, p, off)
+        off = off + 8
+    }
+}
+
+pub fn w_ext_top(b: i64, p: i64, ty: i64) {
+    if ty == 2 { w_i64_const(b, p, 56); wb(b, p, 134); w_i64_const(b, p, 56); wb(b, p, 135) } // i8 sext
+    else if ty == 3 { w_i64_const(b, p, 48); wb(b, p, 134); w_i64_const(b, p, 48); wb(b, p, 135) } // i16 sext
+    else if ty == 4 { w_i64_const(b, p, 32); wb(b, p, 134); w_i64_const(b, p, 32); wb(b, p, 135) } // i32 sext
+    else if ty == 7 { w_i64_const(b, p, 255); wb(b, p, 131) } // u8
+    else if ty == 8 { w_i64_const(b, p, 65535); wb(b, p, 131) } // u16
+    else if ty == 9 { w_i64_const(b, p, 4294967295); wb(b, p, 131) } // u32
+    else if ty == 12 {
+        w_i64_const(b, p, 0)
+        wb(b, p, 82) // i64.ne
+        w_ext_i64u(b, p)
+    }
+}
+
+// Lookup block index for IR label id
+pub fn w_find_lbl_bb(lbl_ids: i64, lbl_bbs: i64, n_lbl: i64, lid: i64) -> i64 {
+    mut i: i64 = 0
+    while i < n_lbl {
+        if i64_get(lbl_ids, __bit_shl(i, 3)) == lid {
+            return i64_get(lbl_bbs, __bit_shl(i, 3))
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// ---- Main WebAssembly Builder ----
+
+pub fn wasm_build(s: i64) -> bool {
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    let ir_args = gget(s, 248)
+    let pm = gget(s, 296)
+    let is_fs = gget(s, 1920) != 0
+    let rodata_base: i64 = 256      // 0x0100
+    let stack_top: i64 = 131072     // 0x20000 (128 KB)
+    let plen = gget(s, 288)
+    if rodata_base + plen > 65536 {
+        diag_err(s, "E013", "WebAssembly .rodata exceeded 64 KB linear region")
+        return false
+    }
+
+    // 1. Collect defined user functions (ir op == 1 .. op == 5)
+    let fcnt = gget(s, 112)
+    let fid_to_widx = __mem_alloc(16384)
+    let wfn_fid = __mem_alloc(16384)
+    let wfn_start = __mem_alloc(16384)
+    let wfn_end = __mem_alloc(16384)
+    let wfn_has_sret = __mem_alloc(16384)
+    let wfn_nparams = __mem_alloc(16384)
+    let wfn_has_ret = __mem_alloc(16384)
+    let wfn_fsz = __mem_alloc(16384)
+    mem_zero(fid_to_widx, 16384)
+    mut i: i64 = 0
+    while i < 2048 { i64_set(fid_to_widx, __bit_shl(i, 3), -1); i = i + 1 }
+
+    // 6 host imports when NOT freestanding:
+    //   0: print_str(i32, i32)
+    //   1: print_i64(i64)
+    //   2: print_u64(i64)
+    //   3: print_bool(i32)
+    //   4: print_char(i32)
+    //   5: print_f64(f64)
+    mut n_imp: i64 = 0
+    if !is_fs { n_imp = 6 }
+
+    mut n_user: i64 = 0
+    i = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        if i64_get(p, 0) == 1 {
+            let fid = i64_get(p, 8)
+            mut j = i + 1
+            mut hs: i64 = 0
+            while j < icnt && i64_get(ir + __bit_shl(j, 6), 0) != 5 {
+                if i64_get(ir + __bit_shl(j, 6), 0) == 41 { hs = 1 }
+                j = j + 1
+            }
+            let fp = fn_at(s, fid)
+            let pcnt = i64_get(fp, 24)
+            let rty = i64_get(fp, 32)
+            mut hr: i64 = 0
+            if hs == 0 && rty != 1 { hr = 1 }
+            let widx = n_imp + n_user
+            i64_set(fid_to_widx, __bit_shl(fid, 3), widx)
+            i64_set(wfn_fid, __bit_shl(n_user, 3), fid)
+            i64_set(wfn_start, __bit_shl(n_user, 3), i)
+            i64_set(wfn_end, __bit_shl(n_user, 3), j)
+            i64_set(wfn_has_sret, __bit_shl(n_user, 3), hs)
+            i64_set(wfn_nparams, __bit_shl(n_user, 3), pcnt + hs)
+            i64_set(wfn_has_ret, __bit_shl(n_user, 3), hr)
+            n_user = n_user + 1
+            i = j
+        }
+        i = i + 1
+    }
+
+    // Internal helper function indices right after user functions:
+    let fn_alloc = n_imp + n_user + 0      // (i64) -> i64
+    let fn_str_eq = n_imp + n_user + 1     // (i64, i64) -> i64
+    let fn_str_concat = n_imp + n_user + 2 // (i64, i64) -> i64 (ptr; len in $ret1)
+    let fn_vec_grow = n_imp + n_user + 3   // (i64, i64) -> void
+    let n_helpers: i64 = 4
+    let n_defs = n_user + n_helpers
+
+    // ---- Build Type Section (one unique signature per call/def kind) ----
+    // Fixed base types:
+    //   0: () -> ()
+    //   1: (i32, i32) -> ()        [print_str]
+    //   2: (i64) -> ()             [print_i64, print_u64]
+    //   3: (i32) -> ()             [print_bool, print_char]
+    //   4: (f64) -> ()             [print_f64]
+    //   5: (i64) -> (i64)          [__mem_alloc]
+    //   6: (i64, i64) -> (i64)     [str_eq, str_concat]
+    //   7: (i64, i64) -> ()        [vec_grow]
+    // User types start at index 8 (one type entry per user fn for total simplicity!)
+    let tbuf = __mem_alloc(65536)
+    let tp = __mem_alloc(8)
+    i64_set(tp, 0, 0)
+    let n_types = 8 + n_user
+    wuleb(tbuf, tp, n_types)
+    // 0: () -> ()
+    wb(tbuf, tp, 96); wb(tbuf, tp, 0); wb(tbuf, tp, 0)
+    // 1: (i32, i32) -> ()
+    wb(tbuf, tp, 96); wb(tbuf, tp, 2); wb(tbuf, tp, 127); wb(tbuf, tp, 127); wb(tbuf, tp, 0)
+    // 2: (i64) -> ()
+    wb(tbuf, tp, 96); wb(tbuf, tp, 1); wb(tbuf, tp, 126); wb(tbuf, tp, 0)
+    // 3: (i32) -> ()
+    wb(tbuf, tp, 96); wb(tbuf, tp, 1); wb(tbuf, tp, 127); wb(tbuf, tp, 0)
+    // 4: (f64) -> ()
+    wb(tbuf, tp, 96); wb(tbuf, tp, 1); wb(tbuf, tp, 124); wb(tbuf, tp, 0)
+    // 5: (i64) -> (i64)
+    wb(tbuf, tp, 96); wb(tbuf, tp, 1); wb(tbuf, tp, 126); wb(tbuf, tp, 1); wb(tbuf, tp, 126)
+    // 6: (i64, i64) -> (i64)
+    wb(tbuf, tp, 96); wb(tbuf, tp, 2); wb(tbuf, tp, 126); wb(tbuf, tp, 126); wb(tbuf, tp, 1); wb(tbuf, tp, 126)
+    // 7: (i64, i64) -> ()
+    wb(tbuf, tp, 96); wb(tbuf, tp, 2); wb(tbuf, tp, 126); wb(tbuf, tp, 126); wb(tbuf, tp, 0)
+
+    i = 0
+    while i < n_user {
+        let np = i64_get(wfn_nparams, __bit_shl(i, 3))
+        let hr = i64_get(wfn_has_ret, __bit_shl(i, 3))
+        wb(tbuf, tp, 96)
+        wuleb(tbuf, tp, np)
+        mut k: i64 = 0
+        while k < np { wb(tbuf, tp, 126); k = k + 1 }
+        wuleb(tbuf, tp, hr)
+        if hr != 0 { wb(tbuf, tp, 126) }
+        i = i + 1
+    }
+
+    // ---- Build Import Section (hosted only) ----
+    let ibuf = __mem_alloc(8192)
+    let ip = __mem_alloc(8)
+    i64_set(ip, 0, 0)
+    if !is_fs {
+        wuleb(ibuf, ip, 6)
+        wstr(ibuf, ip, "avon"); wstr(ibuf, ip, "print_str");  wb(ibuf, ip, 0); wuleb(ibuf, ip, 1)
+        wstr(ibuf, ip, "avon"); wstr(ibuf, ip, "print_i64");  wb(ibuf, ip, 0); wuleb(ibuf, ip, 2)
+        wstr(ibuf, ip, "avon"); wstr(ibuf, ip, "print_u64");  wb(ibuf, ip, 0); wuleb(ibuf, ip, 2)
+        wstr(ibuf, ip, "avon"); wstr(ibuf, ip, "print_bool"); wb(ibuf, ip, 0); wuleb(ibuf, ip, 3)
+        wstr(ibuf, ip, "avon"); wstr(ibuf, ip, "print_char"); wb(ibuf, ip, 0); wuleb(ibuf, ip, 3)
+        wstr(ibuf, ip, "avon"); wstr(ibuf, ip, "print_f64");  wb(ibuf, ip, 0); wuleb(ibuf, ip, 4)
+    }
+
+    // ---- Build Function Section ----
+    let fbuf = __mem_alloc(16384)
+    let fpp = __mem_alloc(8)
+    i64_set(fpp, 0, 0)
+    wuleb(fbuf, fpp, n_defs)
+    i = 0
+    while i < n_user {
+        wuleb(fbuf, fpp, 8 + i)
+        i = i + 1
+    }
+    wuleb(fbuf, fpp, 5) // fn_alloc
+    wuleb(fbuf, fpp, 6) // fn_str_eq
+    wuleb(fbuf, fpp, 6) // fn_str_concat
+    wuleb(fbuf, fpp, 7) // fn_vec_grow
+
+    // ---- Build Memory Section (min 4 pages = 256 KB) ----
+    let mbuf = __mem_alloc(64)
+    let mp = __mem_alloc(8)
+    i64_set(mp, 0, 0)
+    wuleb(mbuf, mp, 1)
+    wb(mbuf, mp, 0)    // no max limit
+    wuleb(mbuf, mp, 4) // 4 pages (256 KB)
+
+    // ---- Build Global Section ($sp=0 i32 mut, $hp=1 i32 mut, $ret1=2 i64 mut) ----
+    let gbuf = __mem_alloc(128)
+    let gp = __mem_alloc(8)
+    i64_set(gp, 0, 0)
+    wuleb(gbuf, gp, 3)
+    wb(gbuf, gp, 127); wb(gbuf, gp, 1); w_i32_const(gbuf, gp, stack_top); w_end(gbuf, gp)
+    wb(gbuf, gp, 127); wb(gbuf, gp, 1); w_i32_const(gbuf, gp, stack_top); w_end(gbuf, gp)
+    wb(gbuf, gp, 126); wb(gbuf, gp, 1); w_i64_const(gbuf, gp, 0); w_end(gbuf, gp)
+
+    // ---- Build Export Section ("memory", every non-method `pub fn`, and "_start" for main) ----
+    let ebuf = __mem_alloc(65536)
+    let ep = __mem_alloc(8)
+    i64_set(ep, 0, 0)
+    let src = gget(s, 0)
+    mut n_exp: i64 = 1 // memory
+    mut main_widx: i64 = -1
+    i = 0
+    while i < n_user {
+        let fid = i64_get(wfn_fid, __bit_shl(i, 3))
+        let fp = fn_at(s, fid)
+        let is_pub = i64_get(fp, 104) != 0
+        let is_meth = i64_get(fp, 112) != 0
+        if fid == gget(s, 504) {
+            main_widx = n_imp + i
+        } else if is_pub && !is_meth {
+            n_exp = n_exp + 1
+        }
+        i = i + 1
+    }
+    if main_widx >= 0 { n_exp = n_exp + 1 }
+    wuleb(ebuf, ep, n_exp)
+    wstr(ebuf, ep, "memory"); wb(ebuf, ep, 2); wuleb(ebuf, ep, 0)
+    if main_widx >= 0 {
+        wstr(ebuf, ep, "_start"); wb(ebuf, ep, 0); wuleb(ebuf, ep, main_widx)
+    }
+    i = 0
+    while i < n_user {
+        let fid = i64_get(wfn_fid, __bit_shl(i, 3))
+        let fp = fn_at(s, fid)
+        if fid != gget(s, 504) && i64_get(fp, 104) != 0 && i64_get(fp, 112) == 0 {
+            wname(ebuf, ep, src + i64_get(fp, 0), i64_get(fp, 8))
+            wb(ebuf, ep, 0)
+            wuleb(ebuf, ep, n_imp + i)
+        }
+        i = i + 1
+    }
+
+    // ---- Build Code Section ----
+    let cbuf = __mem_alloc(2097152)
+    let cp = __mem_alloc(8)
+    i64_set(cp, 0, 0)
+    wuleb(cbuf, cp, n_defs)
+
+    let body = __mem_alloc(524288)
+    let bp = __mem_alloc(8)
+    let bb_start = __mem_alloc(32768)
+    let bb_end = __mem_alloc(32768)
+    let lbl_ids = __mem_alloc(32768)
+    let lbl_bbs = __mem_alloc(32768)
+
+    i = 0
+    while i < n_user {
+        let fid = i64_get(wfn_fid, __bit_shl(i, 3))
+        let istart = i64_get(wfn_start, __bit_shl(i, 3))
+        let iend = i64_get(wfn_end, __bit_shl(i, 3))
+        let np = i64_get(wfn_nparams, __bit_shl(i, 3))
+        let hr = i64_get(wfn_has_ret, __bit_shl(i, 3))
+        let hs = i64_get(wfn_has_sret, __bit_shl(i, 3))
+        let fsz = align_up(setup_fn_frame(s, fid, istart), 16)
+
+        // Extra locals: fp(i32), pc(i32), t1(i32), t2(i32), t0(i64), t3(i64)
+        let idx_fp = np
+        let idx_pc = np + 1
+        let idx_t1 = np + 2
+        let idx_t2 = np + 3
+        let idx_t0 = np + 4
+        let idx_t3 = np + 5
+
+        // Split function IR [istart+1, iend) into basic blocks at IR_LABEL (op == 20)
+        mut n_bb: i64 = 1
+        mut n_lbl: i64 = 0
+        i64_set(bb_start, 0, istart + 1)
+        mut j = istart + 1
+        while j < iend {
+            let p = ir + __bit_shl(j, 6)
+            if i64_get(p, 0) == 20 {
+                i64_set(bb_end, __bit_shl(n_bb - 1, 3), j)
+                i64_set(bb_start, __bit_shl(n_bb, 3), j + 1)
+                i64_set(lbl_ids, __bit_shl(n_lbl, 3), i64_get(p, 8))
+                i64_set(lbl_bbs, __bit_shl(n_lbl, 3), n_bb)
+                n_lbl = n_lbl + 1
+                n_bb = n_bb + 1
+            }
+            j = j + 1
+        }
+        i64_set(bb_end, __bit_shl(n_bb - 1, 3), iend)
+
+        i64_set(bp, 0, 0)
+        // Declare local groups: 4 x i32 (fp, pc, t1, t2), 2 x i64 (t0, t3)
+        wuleb(body, bp, 2)
+        wuleb(body, bp, 4); wb(body, bp, 127)
+        wuleb(body, bp, 2); wb(body, bp, 126)
+
+        // Prologue: fp = $sp; $sp -= fsz
+        w_gget(body, bp, 0); w_lset(body, bp, idx_fp)
+        if fsz > 0 {
+            w_gget(body, bp, 0); w_i32_const(body, bp, fsz); wb(body, bp, 107); w_gset(body, bp, 0)
+        }
+
+        // If n_bb > 1, open dispatcher loop + n_bb nested blocks + br_table
+        if n_bb > 1 {
+            w_i32_const(body, bp, 0); w_lset(body, bp, idx_pc)
+            w_loop_void(body, bp)
+            mut bk: i64 = 0
+            while bk < n_bb {
+                w_block_void(body, bp)
+                bk = bk + 1
+            }
+            w_lget(body, bp, idx_pc)
+            wb(body, bp, 14) // br_table
+            wuleb(body, bp, n_bb)
+            bk = 0
+            while bk < n_bb {
+                wuleb(body, bp, bk)
+                bk = bk + 1
+            }
+            wuleb(body, bp, 0)
+            w_end(body, bp) // end selector block -> BB 0
+        }
+
+        mut bi: i64 = 0
+        while bi < n_bb {
+            // Inside BB `bi`, number of enclosing blocks inside `loop $disp` is (n_bb - 1 - bi)
+            let disp_depth = n_bb - 1 - bi
+            let b_s = i64_get(bb_start, __bit_shl(bi, 3))
+            let b_e = i64_get(bb_end, __bit_shl(bi, 3))
+            mut ended_term = false
+            j = b_s
+            while j < b_e {
+                let p = ir + __bit_shl(j, 6)
+                let op = i64_get(p, 0)
+                if op == 6 { j = j + 1; continue }
+                if op == 41 {
+                    // sret pointer passed as param 0
+                    w_lget(body, bp, 0)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 42 {
+                    let ty = i64_get(p, 8)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    w_wrap_i32(body, bp); w_lset(body, bp, idx_t2)
+                    w_lea_i32(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                    w_lset(body, bp, idx_t1)
+                    w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, ty))
+                    w_lget(body, bp, idx_fp); w_gset(body, bp, 0)
+                    w_ret(body, bp)
+                    ended_term = true
+                } else if op == 25 {
+                    let pidx = i64_get(p, 16) + hs
+                    let pty = i64_get(p, 24)
+                    let doff = loc_off(s, i64_get(p, 8))
+                    if ty_is_pair(s, pty) {
+                        w_lget(body, bp, pidx); w_wrap_i32(body, bp); w_lset(body, bp, idx_t1)
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                    } else if ty_is_agg(s, pty) {
+                        let sz = ty_size(s, pty)
+                        if sz > 0 {
+                            w_lget(body, bp, pidx); w_wrap_i32(body, bp); w_lset(body, bp, idx_t1)
+                            w_lea_i32(body, bp, idx_fp, doff); w_lset(body, bp, idx_t2)
+                            w_copy_agg(body, bp, idx_t1, idx_t2, sz)
+                        }
+                    } else {
+                        w_lget(body, bp, pidx)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    }
+                } else if op == 26 {
+                    let dst = i64_get(p, 8)
+                    let meta = i64_get(p, 16)
+                    let tag = __bit_shr(meta, 32)
+                    let argc = __bit_and(meta, 65535)
+                    let meta2 = i64_get(p, 24)
+                    let rty = __bit_shr(meta2, 32)
+                    let ir_as = __bit_and(meta2, 4294967295)
+                    let is_intr = __bit_and(tag, 32768) != 0
+                    let cfid = __bit_and(tag, 32767)
+                    if is_intr {
+                        // Push arg values into t0..t3 as needed, emit inline Wasm ops!
+                        if cfid == 1 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_call(body, bp, fn_alloc)
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 2 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            wb(body, bp, 124); w_wrap_i32(body, bp); w_i64_load8u(body, bp, 0)
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 3 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            wb(body, bp, 124); w_wrap_i32(body, bp)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 2, 3))))
+                            w_i64_store8(body, bp, 0)
+                        } else if cfid == 4 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            wb(body, bp, 124); w_wrap_i32(body, bp); w_i64_load(body, bp, 0)
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 5 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            wb(body, bp, 124); w_wrap_i32(body, bp)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 2, 3))))
+                            w_i64_store(body, bp, 0)
+                        } else if cfid == 6 {
+                            // __mem_copy(dst, src, n)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_wrap_i32(body, bp); w_lset(body, bp, idx_t2)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            w_wrap_i32(body, bp); w_lset(body, bp, idx_t1)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 2, 3))))
+                            w_lset(body, bp, idx_t0)
+                            w_block_void(body, bp); w_loop_void(body, bp)
+                            w_lget(body, bp, idx_t0); wb(body, bp, 80); w_br_if(body, bp, 1) // i64.eqz -> break
+                            w_lget(body, bp, idx_t2); w_lget(body, bp, idx_t1); w_i64_load8u(body, bp, 0); w_i64_store8(body, bp, 0)
+                            w_lget(body, bp, idx_t1); w_i32_const(body, bp, 1); wb(body, bp, 106); w_lset(body, bp, idx_t1)
+                            w_lget(body, bp, idx_t2); w_i32_const(body, bp, 1); wb(body, bp, 106); w_lset(body, bp, idx_t2)
+                            w_lget(body, bp, idx_t0); w_i64_const(body, bp, 1); wb(body, bp, 125); w_lset(body, bp, idx_t0)
+                            w_br(body, bp, 0); w_end(body, bp); w_end(body, bp)
+                        } else if cfid == 7 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 8 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))) - 8)
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid >= 9 && cfid <= 13 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            if cfid == 9 { wb(body, bp, 131) }      // i64.and
+                            else if cfid == 10 { wb(body, bp, 132) } // i64.or
+                            else if cfid == 11 { wb(body, bp, 133) } // i64.xor
+                            else if cfid == 12 { wb(body, bp, 134) } // i64.shl
+                            else { wb(body, bp, 136) }               // i64.shr_u
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 28 {
+                            let doff = loc_off(s, dst)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                        } else if cfid == 34 {
+                            // __mem_free (no-op in bump heap)
+                        } else if cfid == 59 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_wrap_i32(body, bp); wb(body, bp, 40); wb(body, bp, 0); wb(body, bp, 0); w_ext_i64u(body, bp)
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 60 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_wrap_i32(body, bp)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            w_wrap_i32(body, bp); wb(body, bp, 54); wb(body, bp, 0); wb(body, bp, 0)
+                        } else if cfid == 61 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_wrap_i32(body, bp); w_i64_load8u(body, bp, 0)
+                            if dst >= 0 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst)) } else { w_drop(body, bp) }
+                        } else if cfid == 62 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                            w_wrap_i32(body, bp)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            w_i64_store8(body, bp, 0)
+                        } else if cfid == 63 {
+                            // __cpu_halt no-op on wasm32
+                        } else if cfid == 20 && !is_fs {
+                            // __print_buf(is_err, ptr, len) -> avon.print_str(ptr, len)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 1, 3))))
+                            w_wrap_i32(body, bp)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(ir_args, __bit_shl(ir_as + 2, 3))))
+                            w_wrap_i32(body, bp)
+                            w_call(body, bp, 0)
+                        } else {
+                            if dst >= 0 {
+                                w_i64_const(body, bp, -1)
+                                w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, dst))
+                            }
+                        }
+                    } else {
+                        let cw = i64_get(fid_to_widx, __bit_shl(cfid, 3))
+                        let has_sret_c = ty_is_agg(s, rty)
+                        if has_sret_c {
+                            w_lea_i64(body, bp, idx_fp, loc_off(s, dst))
+                        }
+                        mut a: i64 = 0
+                        while a < argc {
+                            let aid = i64_get(ir_args, __bit_shl(ir_as + a, 3))
+                            let aoff = loc_off(s, aid)
+                            let pty = i64_get(param_at(s, i64_get(fn_at(s, cfid), 16) + a), 16)
+                            if ty_is_pair(s, pty) || ty_is_agg(s, pty) {
+                                w_lea_i64(body, bp, idx_fp, aoff)
+                            } else {
+                                w_load_slot(body, bp, idx_fp, aoff)
+                            }
+                            a = a + 1
+                        }
+                        if cw >= 0 {
+                            w_call(body, bp, cw)
+                        } else {
+                            w_unreach(body, bp)
+                        }
+                        if dst >= 0 && !has_sret_c {
+                            let doff = loc_off(s, dst)
+                            w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                            if ty_is_pair(s, rty) {
+                                w_gget(body, bp, 2)
+                                w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                            }
+                        }
+                    }
+                } else if op == 27 {
+                    let ty = i64_get(p, 8)
+                    let soff = loc_off(s, i64_get(p, 16))
+                    if ty_is_pair(s, ty) {
+                        w_load_slot(body, bp, idx_fp, soff - 8)
+                        w_gset(body, bp, 2)
+                    }
+                    w_load_slot(body, bp, idx_fp, soff)
+                    w_lset(body, bp, idx_t0)
+                    w_lget(body, bp, idx_fp); w_gset(body, bp, 0)
+                    if hr != 0 { w_lget(body, bp, idx_t0) }
+                    w_ret(body, bp)
+                    ended_term = true
+                } else if op == 4 {
+                    w_lget(body, bp, idx_fp); w_gset(body, bp, 0)
+                    if hr != 0 { w_i64_const(body, bp, 0) }
+                    w_ret(body, bp)
+                    ended_term = true
+                } else if op == 3 && !is_fs {
+                    let pid = i64_get(p, 16)
+                    let mp2 = pm + __bit_shl(pid, 5)
+                    w_i32_const(body, bp, rodata_base + i64_get(mp2, 0))
+                    w_i32_const(body, bp, i64_get(mp2, 16)) // len without trailing '\n'
+                    w_call(body, bp, 0)
+                } else if op == 36 && !is_fs {
+                    let ty = i64_get(p, 8)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    if ty == 15 {
+                        w_wrap_i32(body, bp); wb(body, bp, 190); wb(body, bp, 187) // f32.reinterpret_i32; f64.promote_f32
+                    } else {
+                        wb(body, bp, 191) // f64.reinterpret_i64
+                    }
+                    w_call(body, bp, 5)
+                } else if op == 11 || op == 16 {
+                    if !is_fs {
+                        let ty = i64_get(p, 8)
+                        let loff = loc_off(s, i64_get(p, 16))
+                        if ty == 14 {
+                            w_load_slot(body, bp, idx_fp, loff); w_wrap_i32(body, bp)
+                            w_load_slot(body, bp, idx_fp, loff - 8); w_wrap_i32(body, bp)
+                            w_call(body, bp, 0)
+                        } else if ty == 12 {
+                            w_load_slot(body, bp, idx_fp, loff); w_wrap_i32(body, bp)
+                            w_call(body, bp, 3)
+                        } else if ty == 13 {
+                            w_load_slot(body, bp, idx_fp, loff); w_wrap_i32(body, bp)
+                            w_call(body, bp, 4)
+                        } else if ty_is_unsigned(ty) {
+                            w_load_slot(body, bp, idx_fp, loff)
+                            w_call(body, bp, 2)
+                        } else {
+                            w_load_slot(body, bp, idx_fp, loff)
+                            w_call(body, bp, 1)
+                        }
+                    }
+                } else if op == 12 && !is_fs {
+                    let ty = i64_get(p, 8)
+                    let cv = i64_get(p, 16)
+                    if ty == 12 { w_i32_const(body, bp, cv); w_call(body, bp, 3) }
+                    else if ty == 13 { w_i32_const(body, bp, cv); w_call(body, bp, 4) }
+                    else if ty_is_unsigned(ty) { w_i64_const(body, bp, cv); w_call(body, bp, 2) }
+                    else { w_i64_const(body, bp, cv); w_call(body, bp, 1) }
+                } else if op == 8 || op == 13 {
+                    w_i64_const(body, bp, i64_get(p, 24))
+                    if op == 8 { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 16))) }
+                    else { w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8))) }
+                } else if op == 9 {
+                    let pid = i64_get(p, 16)
+                    let mp2 = pm + __bit_shl(pid, 5)
+                    let doff = loc_off(s, i64_get(p, 8))
+                    w_i64_const(body, bp, rodata_base + i64_get(mp2, 0))
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    w_i64_const(body, bp, i64_get(mp2, 16))
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                } else if op == 10 || op == 15 {
+                    let ty = i64_get(p, 8)
+                    mut rty = ty
+                    if op == 10 { rty = __bit_and(__bit_shr(ty, 16), 65535) }
+                    let soff = loc_off(s, i64_get(p, 24))
+                    let doff = loc_off(s, i64_get(p, 16))
+                    if ty_is_agg(s, rty) {
+                        w_lea_i32(body, bp, idx_fp, soff); w_lset(body, bp, idx_t1)
+                        w_lea_i32(body, bp, idx_fp, doff); w_lset(body, bp, idx_t2)
+                        w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, rty))
+                    } else {
+                        w_load_slot(body, bp, idx_fp, soff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        if ty_is_pair(s, rty) {
+                            w_load_slot(body, bp, idx_fp, soff - 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                        }
+                    }
+                } else if op == 14 {
+                    let ty = i64_get(p, 24)
+                    let soff = loc_off(s, i64_get(p, 16))
+                    let doff = loc_off(s, i64_get(p, 8))
+                    if ty_is_agg(s, ty) {
+                        w_lea_i32(body, bp, idx_fp, soff); w_lset(body, bp, idx_t1)
+                        w_lea_i32(body, bp, idx_fp, doff); w_lset(body, bp, idx_t2)
+                        w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, ty))
+                    } else {
+                        w_load_slot(body, bp, idx_fp, soff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        if ty_is_pair(s, ty) {
+                            w_load_slot(body, bp, idx_fp, soff - 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                        }
+                    }
+                } else if op == 24 || op == 40 {
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 28 {
+                    w_lea_i64(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 29 {
+                    let doff = loc_off(s, i64_get(p, 8))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                } else if op == 30 {
+                    let doff = loc_off(s, i64_get(p, 8))
+                    let meta = i64_get(p, 16)
+                    let ety = __bit_shr(meta, 32)
+                    let stride = __bit_and(meta, 65535)
+                    let ops = i64_get(p, 24)
+                    let poff = loc_off(s, __bit_shr(ops, 32))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); w_lset(body, bp, idx_t3)
+                    // Bounds check: idx >= len -> unreachable
+                    w_lget(body, bp, idx_t3); w_load_slot(body, bp, idx_fp, poff - 8); wb(body, bp, 90) // i64.ge_u
+                    w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
+                    w_load_slot(body, bp, idx_fp, poff); w_lget(body, bp, idx_t3); w_i64_const(body, bp, stride); wb(body, bp, 126); wb(body, bp, 124)
+                    w_wrap_i32(body, bp); w_lset(body, bp, idx_t1)
+                    if stride == 1 {
+                        w_lget(body, bp, idx_t1); w_i64_load8u(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    } else if ty_is_agg(s, ety) {
+                        w_lea_i32(body, bp, idx_fp, doff); w_lset(body, bp, idx_t2)
+                        w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, ety))
+                    } else if ty_is_pair(s, ety) {
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                    } else {
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    }
+                } else if op == 31 {
+                    let meta = i64_get(p, 8)
+                    let ety = __bit_shr(meta, 32)
+                    let stride = __bit_and(meta, 65535)
+                    let ops = i64_get(p, 16)
+                    let poff = loc_off(s, __bit_shr(ops, 32))
+                    let voff = loc_off(s, i64_get(p, 24))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); w_lset(body, bp, idx_t3)
+                    w_lget(body, bp, idx_t3); w_load_slot(body, bp, idx_fp, poff - 8); wb(body, bp, 90)
+                    w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
+                    w_load_slot(body, bp, idx_fp, poff); w_lget(body, bp, idx_t3); w_i64_const(body, bp, stride); wb(body, bp, 126); wb(body, bp, 124)
+                    w_wrap_i32(body, bp); w_lset(body, bp, idx_t2)
+                    if ty_is_agg(s, ety) {
+                        w_lea_i32(body, bp, idx_fp, voff); w_lset(body, bp, idx_t1)
+                        w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, ety))
+                    } else if stride == 1 {
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store8(body, bp, 0)
+                    } else {
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store(body, bp, 0)
+                        if ty_is_pair(s, ety) {
+                            w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff - 8); w_i64_store(body, bp, 8)
+                        }
+                    }
+                } else if op == 32 {
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)) - 8)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 33 {
+                    let doff = loc_off(s, i64_get(p, 8))
+                    let meta = i64_get(p, 16)
+                    let poff = loc_off(s, __bit_shr(meta, 32))
+                    let stride = __bit_and(meta, 65535)
+                    let ops = i64_get(p, 24)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32))); w_lset(body, bp, idx_t0)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); w_lset(body, bp, idx_t3)
+                    w_lget(body, bp, idx_t0); w_lget(body, bp, idx_t3); wb(body, bp, 85); w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
+                    w_lget(body, bp, idx_t3); w_load_slot(body, bp, idx_fp, poff - 8); wb(body, bp, 85); w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
+                    w_load_slot(body, bp, idx_fp, poff); w_lget(body, bp, idx_t0); w_i64_const(body, bp, stride); wb(body, bp, 126); wb(body, bp, 124)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    w_lget(body, bp, idx_t3); w_load_slot(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32))); wb(body, bp, 125)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                } else if op == 34 {
+                    let did = i64_get(p, 8)
+                    let doff = loc_off(s, did)
+                    let sop = i64_get(p, 16)
+                    let ops = i64_get(p, 24)
+                    w_lea_i64(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32)))
+                    w_lea_i64(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295)))
+                    if sop == 1 {
+                        w_call(body, bp, fn_str_eq)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    } else if sop == 2 {
+                        w_call(body, bp, fn_str_eq); w_i64_const(body, bp, 1); wb(body, bp, 133)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    } else if sop == 6 {
+                        w_call(body, bp, fn_str_concat)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_gget(body, bp, 2)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                    } else {
+                        w_drop(body, bp); w_drop(body, bp)
+                        w_i64_const(body, bp, 0)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    }
+                } else if op == 35 {
+                    let meta = i64_get(p, 16)
+                    let dty = __bit_shr(meta, 32)
+                    let sty = __bit_and(meta, 65535)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                    if ty_is_signed(sty) && dty == 16 { wb(body, bp, 185); wb(body, bp, 189) }
+                    else if ty_is_unsigned(sty) && dty == 16 { wb(body, bp, 186); wb(body, bp, 189) }
+                    else if sty == 16 && ty_is_int(dty) {
+                        wb(body, bp, 191)
+                        if ty_is_unsigned(dty) { wb(body, bp, 177) } else { wb(body, bp, 176) }
+                        w_ext_top(body, bp, dty)
+                    }
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 19 {
+                    let dty = __bit_shr(i64_get(p, 16), 32)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                    w_ext_top(body, bp, dty)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 37 {
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    w_i64_const(body, bp, i64_get(p, 24))
+                    wb(body, bp, 124)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 38 {
+                    let doff = loc_off(s, i64_get(p, 8))
+                    let vty = i64_get(p, 16)
+                    let ops = i64_get(p, 24)
+                    let boff = __bit_and(ops, 4294967295)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32)))
+                    w_wrap_i32(body, bp); w_lset(body, bp, idx_t1)
+                    if ty_is_agg(s, vty) {
+                        w_lget(body, bp, idx_t1); w_i32_const(body, bp, boff); wb(body, bp, 106); w_lset(body, bp, idx_t1)
+                        w_lea_i32(body, bp, idx_fp, doff); w_lset(body, bp, idx_t2)
+                        w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, vty))
+                    } else if ty_is_pair(s, vty) {
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, boff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, boff + 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                    } else {
+                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, boff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    }
+                } else if op == 39 {
+                    let vty = i64_get(p, 8)
+                    let ops = i64_get(p, 16)
+                    let boff = __bit_and(ops, 4294967295)
+                    let voff = loc_off(s, i64_get(p, 24))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32)))
+                    w_wrap_i32(body, bp); w_lset(body, bp, idx_t2)
+                    if ty_is_agg(s, vty) {
+                        w_lget(body, bp, idx_t2); w_i32_const(body, bp, boff); wb(body, bp, 106); w_lset(body, bp, idx_t2)
+                        w_lea_i32(body, bp, idx_fp, voff); w_lset(body, bp, idx_t1)
+                        w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, vty))
+                    } else {
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store(body, bp, boff)
+                        if ty_is_pair(s, vty) {
+                            w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff - 8); w_i64_store(body, bp, boff + 8)
+                        }
+                    }
+                } else if op == 43 {
+                    let doff = loc_off(s, i64_get(p, 8))
+                    let stride = i64_get(p, 16)
+                    let ops = i64_get(p, 24)
+                    let poff = loc_off(s, __bit_shr(ops, 32))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); w_lset(body, bp, idx_t3)
+                    w_lget(body, bp, idx_t3); w_load_slot(body, bp, idx_fp, poff - 8); wb(body, bp, 90)
+                    w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
+                    w_load_slot(body, bp, idx_fp, poff); w_lget(body, bp, idx_t3); w_i64_const(body, bp, stride); wb(body, bp, 126); wb(body, bp, 124)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                } else if op == 44 {
+                    w_i64_const(body, bp, i64_get(p, 16))
+                    w_call(body, bp, fn_alloc)
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 45 {
+                    // free no-op
+                } else if op == 46 {
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    wb(body, bp, 80); w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
+                } else if op == 47 {
+                    w_unreach(body, bp)
+                } else if op == 48 {
+                    let doff = loc_off(s, i64_get(p, 8))
+                    let ct = i64_get(p, 16)
+                    let stride = i64_get(p, 24)
+                    w_i64_const(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                    w_i64_const(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
+                    w_i64_const(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 16)
+                    if ct >= 0 {
+                        w_load_slot(body, bp, idx_fp, loc_off(s, ct)); w_lset(body, bp, idx_t3)
+                        w_lget(body, bp, idx_t3); w_i64_const(body, bp, 0); wb(body, bp, 85) // gt_s
+                        w_if_void(body, bp)
+                        w_lget(body, bp, idx_t3); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 16)
+                        w_lget(body, bp, idx_t3); w_i64_const(body, bp, stride); wb(body, bp, 126)
+                        w_call(body, bp, fn_alloc)
+                        w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_end(body, bp)
+                    }
+                } else if op == 49 {
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 8)))
+                    w_i64_const(body, bp, i64_get(p, 16))
+                    w_call(body, bp, fn_vec_grow)
+                } else if op == 50 || op == 51 {
+                    let off_s = loc_off(s, i64_get(p, 8)) - i64_get(p, 16)
+                    w_i64_const(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, off_s)
+                } else if op == 17 {
+                    let meta = i64_get(p, 16)
+                    let bop = __bit_shr(meta, 32)
+                    let ty = __bit_and(meta, 65535)
+                    let ops = i64_get(p, 24)
+                    let uns = ty_is_unsigned(ty)
+                    w_load_slot(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32)))
+                    if ty_is_float(ty) {
+                        wb(body, bp, 191) // f64.reinterpret_i64
+                        w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); wb(body, bp, 191)
+                        if bop == 1 { wb(body, bp, 160); wb(body, bp, 189) }
+                        else if bop == 2 { wb(body, bp, 161); wb(body, bp, 189) }
+                        else if bop == 3 { wb(body, bp, 162); wb(body, bp, 189) }
+                        else if bop == 4 { wb(body, bp, 163); wb(body, bp, 189) }
+                        else if bop == 6 { wb(body, bp, 97); w_ext_i64u(body, bp) }
+                        else if bop == 7 { wb(body, bp, 98); w_ext_i64u(body, bp) }
+                        else if bop == 8 { wb(body, bp, 99); w_ext_i64u(body, bp) }
+                        else if bop == 9 { wb(body, bp, 101); w_ext_i64u(body, bp) }
+                        else if bop == 10 { wb(body, bp, 100); w_ext_i64u(body, bp) }
+                        else if bop == 11 { wb(body, bp, 102); w_ext_i64u(body, bp) }
+                        else { wb(body, bp, 160); wb(body, bp, 189) }
+                    } else {
+                        w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295)))
+                        if bop == 1 { wb(body, bp, 124); w_ext_top(body, bp, ty) }
+                        else if bop == 2 { wb(body, bp, 125); w_ext_top(body, bp, ty) }
+                        else if bop == 3 { wb(body, bp, 126); w_ext_top(body, bp, ty) }
+                        else if bop == 4 {
+                            if uns { wb(body, bp, 128) } else { wb(body, bp, 127) }
+                            w_ext_top(body, bp, ty)
+                        } else if bop == 5 {
+                            if uns { wb(body, bp, 130) } else { wb(body, bp, 129) }
+                            w_ext_top(body, bp, ty)
+                        } else if bop == 14 { wb(body, bp, 131); w_ext_top(body, bp, ty) }
+                        else if bop == 15 { wb(body, bp, 132); w_ext_top(body, bp, ty) }
+                        else if bop == 16 { wb(body, bp, 133); w_ext_top(body, bp, ty) }
+                        else if bop == 17 { wb(body, bp, 134); w_ext_top(body, bp, ty) }
+                        else if bop == 18 {
+                            if uns { wb(body, bp, 136) } else { wb(body, bp, 135) }
+                            w_ext_top(body, bp, ty)
+                        } else if bop == 6 { wb(body, bp, 81); w_ext_i64u(body, bp) }
+                        else if bop == 7 { wb(body, bp, 82); w_ext_i64u(body, bp) }
+                        else if bop == 8 { if uns || ty == 13 { wb(body, bp, 84) } else { wb(body, bp, 83) }; w_ext_i64u(body, bp) }
+                        else if bop == 9 { if uns || ty == 13 { wb(body, bp, 88) } else { wb(body, bp, 87) }; w_ext_i64u(body, bp) }
+                        else if bop == 10 { if uns || ty == 13 { wb(body, bp, 86) } else { wb(body, bp, 85) }; w_ext_i64u(body, bp) }
+                        else if bop == 11 { if uns || ty == 13 { wb(body, bp, 90) } else { wb(body, bp, 89) }; w_ext_i64u(body, bp) }
+                    }
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 18 {
+                    let uop = __bit_shr(i64_get(p, 16), 32)
+                    let ty = __bit_and(i64_get(p, 16), 65535)
+                    if uop == 1 {
+                        if ty == 16 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                            wb(body, bp, 191); wb(body, bp, 154); wb(body, bp, 189)
+                        } else {
+                            w_i64_const(body, bp, 0)
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                            wb(body, bp, 125)
+                            w_ext_top(body, bp, ty)
+                        }
+                    } else if uop == 3 {
+                        w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                        w_i64_const(body, bp, -1); wb(body, bp, 133)
+                        w_ext_top(body, bp, ty)
+                    } else {
+                        w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                        wb(body, bp, 80); w_ext_i64u(body, bp)
+                    }
+                    w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
+                } else if op == 21 {
+                    let tbb = w_find_lbl_bb(lbl_ids, lbl_bbs, n_lbl, i64_get(p, 8))
+                    w_i32_const(body, bp, tbb); w_lset(body, bp, idx_pc)
+                    w_br(body, bp, disp_depth)
+                    ended_term = true
+                } else if op == 22 {
+                    let tbb = w_find_lbl_bb(lbl_ids, lbl_bbs, n_lbl, i64_get(p, 8))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    wb(body, bp, 80) // i64.eqz
+                    w_if_void(body, bp)
+                    w_i32_const(body, bp, tbb); w_lset(body, bp, idx_pc)
+                    w_br(body, bp, disp_depth + 1)
+                    w_end(body, bp)
+                } else if op == 23 {
+                    let tbb = w_find_lbl_bb(lbl_ids, lbl_bbs, n_lbl, i64_get(p, 8))
+                    w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)))
+                    w_i64_const(body, bp, 0); wb(body, bp, 82) // != 0
+                    w_if_void(body, bp)
+                    w_i32_const(body, bp, tbb); w_lset(body, bp, idx_pc)
+                    w_br(body, bp, disp_depth + 1)
+                    w_end(body, bp)
+                }
+                j = j + 1
+            }
+
+            // Fallthrough to next basic block or implicit return at end of function
+            if !ended_term {
+                if bi + 1 < n_bb {
+                    w_i32_const(body, bp, bi + 1); w_lset(body, bp, idx_pc)
+                    w_br(body, bp, disp_depth)
+                } else {
+                    w_lget(body, bp, idx_fp); w_gset(body, bp, 0)
+                    if hr != 0 { w_i64_const(body, bp, 0) }
+                    w_ret(body, bp)
+                }
+            }
+            if n_bb > 1 && bi + 1 < n_bb {
+                w_end(body, bp) // close block enclosing next BB
+            }
+            bi = bi + 1
+        }
+        if n_bb > 1 {
+            w_end(body, bp) // close loop $disp
+            if hr != 0 { w_i64_const(body, bp, 0) }
+        }
+        w_end(body, bp) // end function
+
+        wuleb(cbuf, cp, i64_get(bp, 0))
+        wbytes(cbuf, cp, body, i64_get(bp, 0))
+        i = i + 1
+    }
+
+    // ---- Helper 0: fn_alloc(size: i64) -> i64 (8-byte aligned bump heap with memory.grow) ----
+    i64_set(bp, 0, 0)
+    wuleb(body, bp, 1); wuleb(body, bp, 2); wb(body, bp, 127) // local 1=ptr(i32), 2=sz(i32)
+    w_lget(body, bp, 0); w_i64_const(body, bp, 7); wb(body, bp, 124); w_i64_const(body, bp, -8); wb(body, bp, 131); w_wrap_i32(body, bp); w_lset(body, bp, 2)
+    w_gget(body, bp, 1); w_lset(body, bp, 1)
+    // Grow memory while $hp + sz > memory.size * 65536
+    w_block_void(body, bp); w_loop_void(body, bp)
+    w_lget(body, bp, 1); w_lget(body, bp, 2); wb(body, bp, 106)
+    wb(body, bp, 63); wb(body, bp, 0); w_i32_const(body, bp, 65536); wb(body, bp, 108) // memory.size * 65536
+    wb(body, bp, 76); w_br_if(body, bp, 1) // i32.le_u -> break
+    w_i32_const(body, bp, 4); wb(body, bp, 64); wb(body, bp, 0); w_drop(body, bp) // memory.grow(4)
+    w_br(body, bp, 0); w_end(body, bp); w_end(body, bp)
+    w_lget(body, bp, 1); w_lget(body, bp, 2); wb(body, bp, 106); w_gset(body, bp, 1)
+    w_lget(body, bp, 1); w_ext_i64u(body, bp)
+    w_end(body, bp)
+    wuleb(cbuf, cp, i64_get(bp, 0)); wbytes(cbuf, cp, body, i64_get(bp, 0))
+
+    // ---- Helper 1: fn_str_eq(&s1, &s2) -> i64 ----
+    i64_set(bp, 0, 0)
+    wuleb(body, bp, 1); wuleb(body, bp, 4); wb(body, bp, 127) // 2=p1, 3=p2, 4=len, 5=i
+    w_lget(body, bp, 0); w_wrap_i32(body, bp); w_i64_load(body, bp, 8); w_wrap_i32(body, bp); w_lset(body, bp, 4)
+    w_lget(body, bp, 4)
+    w_lget(body, bp, 1); w_wrap_i32(body, bp); w_i64_load(body, bp, 8); w_wrap_i32(body, bp)
+    wb(body, bp, 71); w_if_void(body, bp); w_i64_const(body, bp, 0); w_ret(body, bp); w_end(body, bp)
+    w_lget(body, bp, 0); w_wrap_i32(body, bp); w_i64_load(body, bp, 0); w_wrap_i32(body, bp); w_lset(body, bp, 2)
+    w_lget(body, bp, 1); w_wrap_i32(body, bp); w_i64_load(body, bp, 0); w_wrap_i32(body, bp); w_lset(body, bp, 3)
+    w_i32_const(body, bp, 0); w_lset(body, bp, 5)
+    w_block_void(body, bp); w_loop_void(body, bp)
+    w_lget(body, bp, 5); w_lget(body, bp, 4); wb(body, bp, 79); w_br_if(body, bp, 1) // ge_u -> eq
+    w_lget(body, bp, 2); w_lget(body, bp, 5); wb(body, bp, 106); w_i64_load8u(body, bp, 0)
+    w_lget(body, bp, 3); w_lget(body, bp, 5); wb(body, bp, 106); w_i64_load8u(body, bp, 0)
+    wb(body, bp, 82); w_if_void(body, bp); w_i64_const(body, bp, 0); w_ret(body, bp); w_end(body, bp)
+    w_lget(body, bp, 5); w_i32_const(body, bp, 1); wb(body, bp, 106); w_lset(body, bp, 5)
+    w_br(body, bp, 0); w_end(body, bp); w_end(body, bp)
+    w_i64_const(body, bp, 1)
+    w_end(body, bp)
+    wuleb(cbuf, cp, i64_get(bp, 0)); wbytes(cbuf, cp, body, i64_get(bp, 0))
+
+    // ---- Helper 2: fn_str_concat(&s1, &s2) -> i64 (ptr; len in $ret1) ----
+    i64_set(bp, 0, 0)
+    wuleb(body, bp, 1); wuleb(body, bp, 6); wb(body, bp, 127) // 2=p1, 3=l1, 4=p2, 5=l2, 6=dst, 7=i
+    w_lget(body, bp, 0); w_wrap_i32(body, bp); w_i64_load(body, bp, 0); w_wrap_i32(body, bp); w_lset(body, bp, 2)
+    w_lget(body, bp, 0); w_wrap_i32(body, bp); w_i64_load(body, bp, 8); w_wrap_i32(body, bp); w_lset(body, bp, 3)
+    w_lget(body, bp, 1); w_wrap_i32(body, bp); w_i64_load(body, bp, 0); w_wrap_i32(body, bp); w_lset(body, bp, 4)
+    w_lget(body, bp, 1); w_wrap_i32(body, bp); w_i64_load(body, bp, 8); w_wrap_i32(body, bp); w_lset(body, bp, 5)
+    w_lget(body, bp, 3); w_lget(body, bp, 5); wb(body, bp, 106); w_ext_i64u(body, bp); w_gset(body, bp, 2)
+    w_gget(body, bp, 2); w_call(body, bp, fn_alloc); w_wrap_i32(body, bp); w_lset(body, bp, 6)
+    w_i32_const(body, bp, 0); w_lset(body, bp, 7)
+    w_block_void(body, bp); w_loop_void(body, bp)
+    w_lget(body, bp, 7); w_lget(body, bp, 3); wb(body, bp, 79); w_br_if(body, bp, 1)
+    w_lget(body, bp, 6); w_lget(body, bp, 7); wb(body, bp, 106)
+    w_lget(body, bp, 2); w_lget(body, bp, 7); wb(body, bp, 106); w_i64_load8u(body, bp, 0); w_i64_store8(body, bp, 0)
+    w_lget(body, bp, 7); w_i32_const(body, bp, 1); wb(body, bp, 106); w_lset(body, bp, 7)
+    w_br(body, bp, 0); w_end(body, bp); w_end(body, bp)
+    w_i32_const(body, bp, 0); w_lset(body, bp, 7)
+    w_block_void(body, bp); w_loop_void(body, bp)
+    w_lget(body, bp, 7); w_lget(body, bp, 5); wb(body, bp, 79); w_br_if(body, bp, 1)
+    w_lget(body, bp, 6); w_lget(body, bp, 3); wb(body, bp, 106); w_lget(body, bp, 7); wb(body, bp, 106)
+    w_lget(body, bp, 4); w_lget(body, bp, 7); wb(body, bp, 106); w_i64_load8u(body, bp, 0); w_i64_store8(body, bp, 0)
+    w_lget(body, bp, 7); w_i32_const(body, bp, 1); wb(body, bp, 106); w_lset(body, bp, 7)
+    w_br(body, bp, 0); w_end(body, bp); w_end(body, bp)
+    w_lget(body, bp, 6); w_ext_i64u(body, bp)
+    w_end(body, bp)
+    wuleb(cbuf, cp, i64_get(bp, 0)); wbytes(cbuf, cp, body, i64_get(bp, 0))
+
+    // ---- Helper 3: fn_vec_grow(&vec, elem_sz) ----
+    i64_set(bp, 0, 0)
+    wuleb(body, bp, 1); wuleb(body, bp, 5); wb(body, bp, 127) // 2=vp, 3=oldp, 4=newp, 5=nbytes, 6=i
+    w_lget(body, bp, 0); w_wrap_i32(body, bp); w_lset(body, bp, 2)
+    w_lget(body, bp, 2); w_i64_load(body, bp, 8); w_lget(body, bp, 2); w_i64_load(body, bp, 16); wb(body, bp, 84) // lt_u
+    w_if_void(body, bp); w_ret(body, bp); w_end(body, bp)
+    // new_cap = cap ? cap * 2 : 4
+    w_lget(body, bp, 2); w_i64_load(body, bp, 16); wb(body, bp, 80)
+    w_if_void(body, bp)
+    w_lget(body, bp, 2); w_i64_const(body, bp, 4); w_i64_store(body, bp, 16)
+    w_else(body, bp)
+    w_lget(body, bp, 2); w_lget(body, bp, 2); w_i64_load(body, bp, 16); w_i64_const(body, bp, 2); wb(body, bp, 126); w_i64_store(body, bp, 16)
+    w_end(body, bp)
+    w_lget(body, bp, 2); w_i64_load(body, bp, 16); w_lget(body, bp, 1); wb(body, bp, 126)
+    w_call(body, bp, fn_alloc); w_wrap_i32(body, bp); w_lset(body, bp, 4)
+    w_lget(body, bp, 2); w_i64_load(body, bp, 0); w_wrap_i32(body, bp); w_lset(body, bp, 3)
+    w_lget(body, bp, 2); w_i64_load(body, bp, 8); w_lget(body, bp, 1); wb(body, bp, 126); w_wrap_i32(body, bp); w_lset(body, bp, 5)
+    w_i32_const(body, bp, 0); w_lset(body, bp, 6)
+    w_block_void(body, bp); w_loop_void(body, bp)
+    w_lget(body, bp, 6); w_lget(body, bp, 5); wb(body, bp, 79); w_br_if(body, bp, 1)
+    w_lget(body, bp, 4); w_lget(body, bp, 6); wb(body, bp, 106)
+    w_lget(body, bp, 3); w_lget(body, bp, 6); wb(body, bp, 106); w_i64_load8u(body, bp, 0); w_i64_store8(body, bp, 0)
+    w_lget(body, bp, 6); w_i32_const(body, bp, 1); wb(body, bp, 106); w_lset(body, bp, 6)
+    w_br(body, bp, 0); w_end(body, bp); w_end(body, bp)
+    w_lget(body, bp, 2); w_lget(body, bp, 4); w_ext_i64u(body, bp); w_i64_store(body, bp, 0)
+    w_end(body, bp)
+    wuleb(cbuf, cp, i64_get(bp, 0)); wbytes(cbuf, cp, body, i64_get(bp, 0))
+
+    // ---- Build Data Section (.rodata at offset 0x0100) ----
+    let dbuf = __mem_alloc(131072)
+    let dp = __mem_alloc(8)
+    i64_set(dp, 0, 0)
+    if plen > 0 {
+        wuleb(dbuf, dp, 1)
+        wb(dbuf, dp, 0) // memidx 0
+        w_i32_const(dbuf, dp, rodata_base); w_end(dbuf, dp)
+        wuleb(dbuf, dp, plen)
+        wbytes(dbuf, dp, gget(s, 280), plen)
+    }
+
+    // ---- Assemble final .wasm module ----
+    let out = gget(s, 416)
+    let op_p = __mem_alloc(8)
+    i64_set(op_p, 0, 0)
+    // Magic "\0asm" + version 1
+    wb(out, op_p, 0); wb(out, op_p, 97); wb(out, op_p, 115); wb(out, op_p, 109)
+    wb(out, op_p, 1); wb(out, op_p, 0); wb(out, op_p, 0); wb(out, op_p, 0)
+    wsec(out, op_p, 1, tbuf, i64_get(tp, 0))
+    if !is_fs { wsec(out, op_p, 2, ibuf, i64_get(ip, 0)) }
+    wsec(out, op_p, 3, fbuf, i64_get(fpp, 0))
+    wsec(out, op_p, 5, mbuf, i64_get(mp, 0))
+    wsec(out, op_p, 6, gbuf, i64_get(gp, 0))
+    wsec(out, op_p, 7, ebuf, i64_get(ep, 0))
+    wsec(out, op_p, 10, cbuf, i64_get(cp, 0))
+    if plen > 0 { wsec(out, op_p, 11, dbuf, i64_get(dp, 0)) }
+
+    gset(s, 424, i64_get(op_p, 0))
+    return true
+}

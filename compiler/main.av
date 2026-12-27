@@ -15,6 +15,7 @@ import linker.elf_writer
 import linker.elf_arm64_writer
 import linker.elf_arm_writer
 import linker.macho_writer
+import linker.wasm_writer
 import lsp.lsp
 import doc.doc
 import package.package
@@ -135,6 +136,7 @@ pub fn parse_target_str(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "macos-arm64") { return 3 }
     if str_eq_buf(p, n, "android-arm64") { return 4 }
     if str_eq_buf(p, n, "thumbv7m-none-eabi") { return 5 }
+    if str_eq_buf(p, n, "wasm32") { return 6 }
     return -1
 }
 
@@ -145,6 +147,7 @@ pub fn target_name_matches(tos: i64, p: i64, n: i64) -> bool {
     if tos == 3 { return str_eq_buf(p, n, "macos-arm64") }
     if tos == 4 { return str_eq_buf(p, n, "android-arm64") }
     if tos == 5 { return str_eq_buf(p, n, "thumbv7m-none-eabi") }
+    if tos == 6 { return str_eq_buf(p, n, "wasm32") }
     return false
 }
 
@@ -571,23 +574,23 @@ fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v1.7.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v1.8.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
         if gget(s, 1536) == 2 {
-            put_str(0, "avon 1.7.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.8.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
         } else if gget(s, 1536) == 1 {
-            put_str(0, "avon 1.7.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.8.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 1.7.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.8.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v1.7.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v1.8.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "lsp") {
@@ -772,7 +775,7 @@ fn main() {
                 let tlen = __arg_copy(i, tmp, 1020)
                 let tid = parse_target_str(tmp, tlen)
                 if tid < 0 {
-                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64, thumbv7m-none-eabi)")
+                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64, thumbv7m-none-eabi, wasm32)")
                     __exit(1)
                 }
                 gset(s, 1536, tid)
@@ -848,7 +851,9 @@ fn main() {
     }
     if gget(s, 720) != 0 { emit_ir(s) }
     let tos = gget(s, 1536)
-    if tos == 5 {
+    if tos == 6 {
+        if !wasm_build(s) { __exit(1) }
+    } else if tos == 5 {
         if !codegen_thumb(s) { __exit(1) }
         if !elf_arm_build(s) { __exit(1) }
     } else if tos >= 2 {

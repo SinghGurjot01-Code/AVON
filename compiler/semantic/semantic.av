@@ -25,7 +25,8 @@ pub fn builtin_const_lookup(s: i64, noff: i64, nlen: i64, out_ty: i64, out_v: i6
     }
     if str_eq_buf(p, nlen, "TARGET_PTR_BITS") {
         i64_set(out_ty, 0, 5)
-        if gget(s, 1536) == 5 { i64_set(out_v, 0, 32) } else { i64_set(out_v, 0, 64) }
+        let tos = gget(s, 1536)
+        if tos == 5 || tos == 6 { i64_set(out_v, 0, 32) } else { i64_set(out_v, 0, 64) }
         i64_set(out_aux, 0, 0)
         return true
     }
@@ -42,13 +43,15 @@ pub fn builtin_const_lookup(s: i64, noff: i64, nlen: i64, out_ty: i64, out_v: i6
         else if tos == 1 || tos == 2 { builtin_const_str_raw(s, "linux", out_v, out_aux) }
         else if tos == 3 { builtin_const_str_raw(s, "macos", out_v, out_aux) }
         else if tos == 4 { builtin_const_str_raw(s, "android", out_v, out_aux) }
-        else { builtin_const_str_raw(s, "none", out_v, out_aux) }
+        else if tos == 5 { builtin_const_str_raw(s, "none", out_v, out_aux) }
+        else { builtin_const_str_raw(s, "wasm", out_v, out_aux) }
         return true
     }
     if str_eq_buf(p, nlen, "TARGET_ARCH") {
         i64_set(out_ty, 0, 14)
         let tos = gget(s, 1536)
-        if tos == 5 { builtin_const_str_raw(s, "thumbv7m", out_v, out_aux) }
+        if tos == 6 { builtin_const_str_raw(s, "wasm32", out_v, out_aux) }
+        else if tos == 5 { builtin_const_str_raw(s, "thumbv7m", out_v, out_aux) }
         else if tos >= 2 { builtin_const_str_raw(s, "aarch64", out_v, out_aux) }
         else { builtin_const_str_raw(s, "x86_64", out_v, out_aux) }
         return true

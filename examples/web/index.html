@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>AVON v1.8.0 — WebAssembly Demo</title>
+  <style>
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #0d1117; color: #e6edf3; padding: 2rem; }
+    pre { background: #161b22; padding: 1rem; border-radius: 8px; border: 1px solid #30363d; }
+  </style>
+</head>
+<body>
+  <h1>AVON v1.8.0 — WebAssembly (<code>wasm32</code>)</h1>
+  <pre id="out">Loading wasm_demo.wasm...</pre>
+  <script type="module">
+    const out = document.getElementById("out");
+    const lines = [];
+    const dec = new TextDecoder("utf-8");
+    let memory;
+    const { instance } = await WebAssembly.instantiateStreaming(fetch("./wasm_demo.wasm"), {
+      avon: {
+        print_str: (p, n) => lines.push(dec.decode(new Uint8Array(memory.buffer, p, n))),
+        print_i64: (v) => lines.push(v.toString()),
+        print_u64: (v) => lines.push(BigInt.asUintN(64, v).toString()),
+        print_bool: (v) => lines.push(v !== 0 ? "true" : "false"),
+        print_char: (v) => lines.push(String.fromCodePoint(v)),
+        print_f64: (v) => lines.push(String(v)),
+      },
+    });
+    memory = instance.exports.memory;
+    instance.exports._start();
+    lines.push(`JS called export fib(12) = ${instance.exports.fib(12n)}`);
+    out.textContent = lines.join("\n");
+  </script>
+</body>
+</html>

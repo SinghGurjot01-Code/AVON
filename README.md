@@ -20,12 +20,12 @@
 <p align="center">
   <a href="https://avon.laroft.site/"><img alt="Website avon.laroft.site" src="https://img.shields.io/badge/website-avon.laroft.site-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=LaRoft.avon-lang"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-LaRoft.avon--lang-007ACC?style=flat-square"></a>
-  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.6.0"><img alt="Release v1.6.0" src="https://img.shields.io/badge/release-v1.6.0-0D0E12?style=flat-square"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.8.0"><img alt="Release v1.8.0" src="https://img.shields.io/badge/release-v1.8.0-0D0E12?style=flat-square"></a>
   <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-405%2F405%20passing-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-413%2F413%20passing-2EA043?style=flat-square">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
-  <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so-0D0E12?style=flat-square">
+  <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so%20%7C%20Cortex--M3%20%7C%20wasm32-0D0E12?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
 </p>
 
@@ -42,10 +42,10 @@
 
 ## Why AVON?
 
-Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **18 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on both Windows and Linux.
+Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **21 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on Windows x64, Linux x64, and Linux ARM64.
 
 - **Clean, readable syntax:** No semicolons required, `let`/`mut` bindings, type inference, `f"..."` interpolation, `struct`/`enum`/exhaustive `match`, traits, generics, `Option<T>`/`Result<T, E>`/`?`, lexical borrowing, and deterministic RAII `Drop`.
-- **Zero LLVM & zero CRT/libc:** Custom x86-64 and ARM64 (`aarch64`) machine-code generators + native PE32+, ELF64, ELF64 `.so`, and Apple Silicon Mach-O writers (with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
+- **Zero LLVM & zero CRT/libc:** Custom x86-64, ARM64 (`aarch64`), ARMv7-M Thumb-2 (Cortex-M3), and WebAssembly (`wasm32`) emitters + native PE32+, ELF64, ELF64 `.so`, ELF32/raw `.bin`, `.wasm`, and Apple Silicon Mach-O writers (with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
 - **Tiny, instant native binaries:** `2,560 bytes` for Hello World on Windows (`kernel32.dll` only), `8,752 bytes` static zero-libc ELF64 on Linux, compiling in ~16 ms.
 - **Safety by default:** Static typing, bounds checking, move tracking, lexical borrow checking, and **checked integer overflow traps in both Debug and `--release` builds** — with explicit `unsafe { ... }` and raw pointers when systems control is needed.
 
@@ -89,8 +89,8 @@ fn main() {
 ## Installation
 
 ### Windows (Recommended — Official GUI Setup Wizard)
-Download **`avon-v1.6.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.6.0):
-- Installs `av.exe`, 22-module `std/` (including freestanding `std.alloc`, `std.ffi`, and Linux/Pi `std.gpio`/`i2c`/`spi`/`uart`), docs, and examples (per-user by default, no admin required)
+Download **`avon-v1.8.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.8.0):
+- Installs `av.exe`, 23-module `std/` (including freestanding `std.alloc`, `std.ffi`, `std.hal`, and Linux/Pi `std.gpio`/`i2c`/`spi`/`uart`), docs, and examples (per-user by default, no admin required)
 - Adds `av` to `PATH`, registers `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu
 - Optional opt-in checkbox to install the official **VS Code extension** (`LaRoft.avon-lang`) via the VS Code CLI (never overwrites existing installs and never requires VS Code)
 
@@ -105,8 +105,8 @@ npm install -g avon-lang
 
 ```bash
 # Linux x86-64 static zero-libc tarball
-curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.3.0/avon-v1.3.0-linux-x86_64.tar.gz
-mkdir -p ~/.local/avon && tar -xzf avon-v1.3.0-linux-x86_64.tar.gz -C ~/.local/avon
+curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.8.0/avon-v1.8.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/avon && tar -xzf avon-v1.8.0-linux-x86_64.tar.gz -C ~/.local/avon
 export PATH="$HOME/.local/avon/bin:$PATH"
 ```
 
@@ -122,17 +122,19 @@ See [docs/INSTALL.md](docs/INSTALL.md) for checksum verification and building fr
 
 ---
 
-## 5 Native Targets (Live-Verified Across 4 Real Hardware OS Runners)
+## 7 Native Targets (Live-Verified Across 4 Real Hardware OS Runners + QEMU + Node.js)
 
-Every `av` compiler binary cross-compiles natively to all 5 targets with zero external assemblers, linkers, or SDKs:
+Every `av` compiler binary cross-compiles natively to all 7 targets with zero external assemblers, linkers, or SDKs:
 
 | Target Flag | Format & ABI | Runtime Dependencies | CI Hardware Verification |
 | --- | --- | --- | --- |
-| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`392/392` tests + fixpoint) |
-| `--target linux-x64` | Static ELF64 (SysV ABI) | **Zero** (direct Linux `syscall`) | Live on `ubuntu-latest` (14 examples + Linux-on-Linux fixpoint) |
-| `--target linux-arm64` | Static AArch64 ELF64 (AAPCS64) | **Zero** (direct `svc #0`) | Live on `ubuntu-24.04-arm` (8/8 parity binaries) |
+| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`300/300` Stage 3 + `113/113` Stage 1 + fixpoint) |
+| `--target linux-x64` | Static ELF64 (SysV ABI) | **Zero** (direct Linux `syscall`) | Live on `ubuntu-latest` (Linux-on-Linux fixpoint) |
+| `--target linux-arm64` | Static AArch64 ELF64 (AAPCS64) | **Zero** (direct `svc #0`) | Live on `ubuntu-24.04-arm` (ARM64-on-ARM64 fixpoint + syscalls) |
 | `--target macos-arm64` | Apple Silicon Mach-O + built-in SHA-256 `LC_CODE_SIGNATURE` | `/usr/lib/libSystem.B.dylib` (`dyld`, zero external `codesign`) | Live on `macos-15` Apple Silicon (8/8 parity binaries) |
 | `--target android-arm64` | PIC AArch64 ELF64 `.so` (`ET_DYN`, `.dynsym`/SysV `.hash`) | **Zero** (`dlopen`/`dlsym`/JNI ready) | Live on `ubuntu-24.04-arm` (`ctypes.CDLL` export calls) |
+| `--target thumbv7m-none-eabi` | Bare-metal Cortex-M3 ELF32 / raw Flash `.bin` (`--freestanding`) | **Zero** (built-in 16-entry vector table + MMIO) | Live in `qemu-system-arm -M lm3s6965evb` (silicon pending) |
+| `--target wasm32` | WebAssembly 1.0 MVP `.wasm` (hosted or zero-import `--freestanding`) | **Zero** under `--freestanding` (6 `"avon.print_*"` imports when hosted) | Live in Node.js `v24` on `ubuntu-latest` |
 
 ---
 
@@ -166,15 +168,15 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 
 ---
 
-## Language, Standard Library & Toolchain (`v1.0.0`)
+## Language, Standard Library & Toolchain (`v1.8.0`)
 
 ### Core Language Features
 - **Types:** `i8..i64`, `u8..u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, tuples, `struct`, payload `enum`, `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>`, `&T`/`&mut T`, `*const T`/`*mut T`, `fn(A) -> B`.
 - **Abstractions:** `impl` methods & associated functions, monomorphized generics (`struct`/`enum`/`fn`/`impl<T>`), `trait` with default methods & multi-trait bounds `<T: A + B>`, `const`, `type` aliases, `f"..."` string interpolation, non-capturing lambdas `|x: T| ...`.
 - **Safety & Memory:** Lexical borrow checker & lifetime validation (`E090`–`E095`), move tracking (`E080`), deterministic RAII `Drop` with move-safe runtime drop flags, explicit `unsafe { ... }` & `unsafe fn` (`E110`), checked overflow & bounds traps (`101`).
 
-### 16 Pure-AVON Standard Library Modules (`std/`)
-`std.io` · `std.math` · `std.string` · `std.array` · `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`) · `std.fs` · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc<T>`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`) · `std.crypto` (OS-backed CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG).
+### 23 Pure-AVON Standard Library Modules (`std/`)
+`std.io` · `std.math` · `std.string` · `std.array` · `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`) · `std.fs` · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc<T>`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`) · `std.crypto` (OS-backed CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG) · `std.ffi` · `std.alloc` (`BumpBuffer`, `FixedPool`) · `std.gpio` · `std.i2c` · `std.spi` · `std.uart` · `std.hal` (`Lm3sUart0`, `SysTick`, MMIO).
 
 ### Developer Toolchain (`av`)
 | Command | Description |
@@ -192,22 +194,23 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 
 ---
 
-## Compiler Architecture (17 Pure-AVON Modules, Zero LLVM)
+## Compiler Architecture (21 Pure-AVON Modules, Zero LLVM)
 
 ```text
 .av source ─► Lexer ─► Parser ─► AST ─► Semantic + Type + Borrow Checker ─► A-IR
                                                                               │
-Native Binary ◄─ PE32+ / ELF64 / Mach-O + SHA-256 CodeSig ◄─ x86-64 / ARM64 ◄─┴─ 4-Pass Optimizer + RegAlloc
+Native Binary ◄─ PE32+ / ELF64 / ELF32 / Mach-O / Wasm ◄─ x86-64 / ARM64 / Thumb-2 ◄─┴─ Optimizer + RegAlloc
 ```
 
-- **Verified Self-Hosting Fixpoint:** `av1` (x86-64 asm seed) → `av2` (Stage 2 AVON) → `av3_gen1` → `av3_gen2 == av3_gen3` (**identical SHA-256** on both Windows `1,462,784 B` and Linux `1,466,592 B`), plus pure-AVON verifier `tools/build/selfhost.av`.
+- **Verified Self-Hosting Fixpoint:** `av1` (x86-64 asm seed) → `av2` (Stage 2 AVON) → `av3_gen1` → `av3_gen2 == av3_gen3` (**identical SHA-256** on Windows `1,387,008 B`, Linux x64 `1,391,872 B`, and Linux ARM64 `1,805,376 B`).
 
 ---
 
 ## Documentation
 
 - [Installation Guide](docs/INSTALL.md) · [Getting Started Tutorial](docs/TUTORIAL.md) · [Honest Benchmarks](docs/BENCHMARKS.md)
-- [Frozen v1.0.0 Language Specification](docs/LANGUAGE_SPEC.md) · [Standard Library (16 Modules)](docs/STANDARD_LIBRARY.md) · [Borrowing & Lifetimes](docs/BORROWING.md)
+- [Frozen v1.0.0 Language Specification](docs/LANGUAGE_SPEC.md) · [Standard Library (23 Modules)](docs/STANDARD_LIBRARY.md) · [Borrowing & Lifetimes](docs/BORROWING.md)
+- [WebAssembly (`wasm32`)](docs/WEBASSEMBLY.md) · [Embedded (Cortex-M3)](docs/EMBEDDED.md) · [AVON Pi](docs/AVON_PI.md) · [Core & Freestanding](docs/CORE_AND_FREESTANDING.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Compiler Design](docs/COMPILER_DESIGN.md) · [Memory Model](docs/MEMORY_MODEL.md) · [Bootstrap Strategy](docs/BOOTSTRAP.md)
 - [Cross-Platform Strategy](docs/CROSS_PLATFORM.md) · [Versioning Policy](docs/VERSIONING.md) · [VS Code Extension](editors/vscode/README.md)
 - [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Project Status](PROJECT_STATUS.md)

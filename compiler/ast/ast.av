@@ -8,7 +8,7 @@ pub fn ast_at(s: i64, idx: i64) -> i64 {
 
 pub fn ast_alloc(s: i64, kind: i64, line: i64, col: i64) -> i64 {
     let idx = gget(s, 64)
-    if idx >= 131072 {
+    if idx >= 262144 {
         diag_err(s, "E013", "AST buffer capacity exceeded")
         return -1
     }

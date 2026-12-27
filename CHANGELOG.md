@@ -3,6 +3,30 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.8.0] — 2026-12-27 (AVON Mobile & Web — Pure-AVON WebAssembly `wasm32` Binary Emitter, Zero-Import `--freestanding` Wasm & Node.js Live CI)
+
+### Added
+- **Pure-AVON WebAssembly 1.0 MVP Backend (`wasm32`, `target_os == 6`, [compiler/linker/wasm_writer.av](compiler/linker/wasm_writer.av), [docs/WEBASSEMBLY.md](docs/WEBASSEMBLY.md)):**
+  - Added 7th native target `--target wasm32` (`TARGET_OS = "wasm"`, `TARGET_OS_ID = 6`, `TARGET_ARCH = "wasm32"`, `TARGET_PTR_BITS = 32`), zero LLVM, zero Binaryen, zero external assembler or linker.
+  - Directly emits valid `.wasm` binary modules (`\x00asm\x01\x00\x00\x00`) with native `i64`/`f64` operations, shadow stack `$sp` growing down from `0x20000`, bump heap `$hp` growing up from `0x20000` with `memory.grow`, `$ret1` global for pair returns, and `br_table` nested-block CFG dispatch for multi-block functions.
+  - Exports `"memory"`, `"_start"`, and all non-method `pub fn` declarations; imports 6 `"avon.print_*"` host functions in hosted mode and emits **zero imports** under `--freestanding`.
+  - Built-in pure-Wasm runtime helpers: `fn_alloc`, `fn_str_eq`, `fn_str_concat`, and `fn_vec_grow`. *(Note: `IR_CALL_INDIRECT` / `IR_FN_ADDR`, WASI fs/net syscalls, and freeing heap blocks are not yet implemented; `__mem_free` is a no-op on the bump heap.)*
+- **WebAssembly Examples & Browser/Node.js Runner ([examples/web/wasm_demo.av](examples/web/wasm_demo.av), [examples/web/run_wasm.mjs](examples/web/run_wasm.mjs), [examples/web/index.html](examples/web/index.html)):**
+  - Added live Node.js `v24` runner and minimal browser loader HTML page executing AVON `.wasm` modules directly via `WebAssembly.instantiate`.
+- **Live WebAssembly CI Verification ([.github/workflows/ci.yml](.github/workflows/ci.yml)):**
+  - Cross-compiles `examples/web/wasm_demo.av` to `wasm_demo.wasm` (`2,458 B`) and executes it live under `node examples/web/run_wasm.mjs` on `ubuntu-latest`, diffing exact output (`AVON v1.8.0 WebAssembly OK!`, `42`, `55`, `5050`, `39`, `wasm32`, `32`, `export fib(12)=144`).
+
+### Changed
+- **Expanded AST Arena (`131,072` → `262,144` nodes, 16 MiB):** Doubled AST node capacity in [bootstrap/stage2/av2.av](bootstrap/stage2/av2.av), [compiler/types/types.av](compiler/types/types.av), and [compiler/ast/ast.av](compiler/ast/ast.av) to accommodate the 21-module self-hosted compiler.
+- **Synchronized Version Metadata to `1.8.0`:** Updated `compiler/main.av`, `compiler/lsp/lsp.av`, `dist/npm/package.json`, `editors/vscode/package.json`, `installer/avon_setup.iss`, `tools/scripts/install.ps1`, and `tools/build/package_release.ps1`.
+
+### Verified Builds & Tests
+- **Stage 3 (`av.exe`):** `300/300 passed, 0 failed` (`0` warnings under `--deny-warnings`), `1,387,008 B`, SHA-256 `519CFFBE5FFE3D61DA5639621BD9A6A51ED5C4936669E4A906094262137484FF` (`gen2 == gen3`).
+- **Stage 1 (`av1`):** `113/113 passed, 0 failed` (**413/413 combined**).
+- **Stage 2 (`av2.exe`):** `984,576 B`, SHA-256 `098ED6E1D66DB526D05ABAE41F3B731D4B1F71A8C7F625CD556ECC26A2A64F35`.
+- **Linux x86-64 (`av_linux_x64`):** `1,391,872 B`, SHA-256 `E3F048EAC7ACEFD9EDFF41309E08397BBF30CE0AA89A7B50F4ED9372ED15F347`.
+- **Linux ARM64 (`av_linux_arm64`):** `1,805,376 B`, SHA-256 `CCA5E79B1FF11A85F814125E108D6B10331F07128170C82EEC7C3F88EC25C0CD`.
+
 ## [1.7.0] — 2026-12-27 (AVON Embedded — Bare-Metal ARM Cortex-M3 `thumbv7m-none-eabi`, ELF32/Raw `.bin` Firmware & `std.hal`)
 
 ### Added
