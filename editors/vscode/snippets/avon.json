@@ -76,5 +76,36 @@
       "}"
     ],
     "description": "For range loop"
+  },
+  "Trait Declaration": {
+    "prefix": "trait",
+    "body": [
+      "trait ${1:Name} {",
+      "    fn ${2:method}(&self) -> ${3:void}",
+      "}"
+    ],
+    "description": "Trait declaration"
+  },
+  "Extern C Block": {
+    "prefix": "extern",
+    "body": [
+      "extern \"C\" \"${1:msvcrt.dll}\" {",
+      "    fn ${2:name}(${3:params}) -> ${4:i64}",
+      "}"
+    ],
+    "description": "Foreign C ABI import block"
+  },
+  "Parse JSON": {
+    "prefix": "json",
+    "body": [
+      "let doc = parse(${1:raw})?",
+      "match doc.root_value() {",
+      "    JsonValue::Object(oid) => {",
+      "        $0",
+      "    },",
+      "    _ => { }",
+      "}"
+    ],
+    "description": "Parse JSON using std.json"
   }
 }

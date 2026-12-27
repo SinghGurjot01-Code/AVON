@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0
+- Aligned extension version with **AVON `v2.0.0` (AVON Platform)** (jumped directly from `1.1.2`).
+- Updated TextMate grammar (`syntaxes/avon.tmLanguage.json`) for AVON `v2.0.0`:
+  - Added `extern`, nested block comments (`/* /* */ */`), and `///` doc comments.
+  - Added raw strings (`r"..."`), multi-line strings (`"""..."""`), and `\xHH` / `\u{...}` escapes.
+  - Added compound assignment operators (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`).
+  - Added `TARGET_*` compile-time constants, scientific/suffixed numeric literals, and stdlib types (`Map`, `Set`, `Arena`, `Rc`, `BumpBuffer`, `FixedPool`, `JsonValue`, `JsonDoc`, `AtomicI64`, `Mutex`, `Channel`, `Lm3sUart0`, `SysTick`).
+- Added snippets: `trait`, `extern`, and `json`.
+- Updated `README.md` to cover all 7 native targets, 24 `std.*` modules, `av doctor`, `av target list`, warnings, references, rename, and formatting in `av lsp`.
+
 ## 1.1.2
 - Switched the Run/Build/Check/Format runner from VS Code Tasks to a clean reused `"AVON"` integrated terminal (just like Python!), printing `av run main.av` and your output directly without `* Executing task: ...` or `press any key to close it` banners.
 

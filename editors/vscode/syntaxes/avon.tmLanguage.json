@@ -16,27 +16,57 @@
     "comments": {
       "patterns": [
         {
+          "name": "comment.line.documentation.avon",
+          "match": "///.*$"
+        },
+        {
           "name": "comment.line.double-slash.avon",
           "match": "//.*$"
         },
+        { "include": "#block-comment" }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.avon",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        { "include": "#block-comment" }
+      ]
+    },
+    "escapes": {
+      "patterns": [
         {
-          "name": "comment.block.avon",
-          "begin": "/\\*",
-          "end": "\\*/"
+          "name": "constant.character.escape.avon",
+          "match": "\\\\([nrt\\\\\"'0]|x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]{1,6}\\})"
         }
       ]
     },
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.triple.avon",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            { "include": "#escapes" }
+          ]
+        },
+        {
+          "name": "string.quoted.raw.avon",
+          "begin": "\\br\"",
+          "end": "\""
+        },
+        {
           "name": "string.interpolated.avon",
-          "begin": "f\"",
+          "begin": "\\bf\"",
           "end": "\"",
           "patterns": [
             {
               "name": "constant.character.escape.avon",
-              "match": "\\{\\{|\\}\\}|\\\\[nrt\\\\\"'0]"
+              "match": "\\{\\{|\\}\\}"
             },
+            { "include": "#escapes" },
             {
               "name": "meta.embedded.expression.avon",
               "begin": "\\{",
@@ -52,10 +82,7 @@
           "begin": "\"",
           "end": "\"",
           "patterns": [
-            {
-              "name": "constant.character.escape.avon",
-              "match": "\\\\[nrt\\\\\"'0]"
-            }
+            { "include": "#escapes" }
           ]
         }
       ]
@@ -65,29 +92,26 @@
       "begin": "'",
       "end": "'",
       "patterns": [
-        {
-          "name": "constant.character.escape.avon",
-          "match": "\\\\[nrt\\\\\"'0]"
-        }
+        { "include": "#escapes" }
       ]
     },
     "numbers": {
       "patterns": [
         {
           "name": "constant.numeric.hex.avon",
-          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+          "match": "\\b0[xX][0-9a-fA-F_]+(?:[iu](?:8|16|32|64|size))?\\b"
         },
         {
           "name": "constant.numeric.binary.avon",
-          "match": "\\b0[bB][01_]+\\b"
+          "match": "\\b0[bB][01_]+(?:[iu](?:8|16|32|64|size))?\\b"
         },
         {
           "name": "constant.numeric.float.avon",
-          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*\\b"
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?(?:f(?:32|64))\\b|\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?\\b|\\b[0-9][0-9_]*[eE][+-]?[0-9_]+\\b"
         },
         {
           "name": "constant.numeric.integer.avon",
-          "match": "\\b[0-9][0-9_]*\\b"
+          "match": "\\b[0-9][0-9_]*(?:[iu](?:8|16|32|64|size))?\\b"
         }
       ]
     },
@@ -99,7 +123,7 @@
         },
         {
           "name": "keyword.declaration.avon",
-          "match": "\\b(fn|let|mut|const|type|trait|struct|enum|impl|import|pub|unsafe)\\b"
+          "match": "\\b(fn|let|mut|const|type|trait|struct|enum|impl|import|pub|unsafe|extern)\\b"
         },
         {
           "name": "keyword.operator.word.avon",
@@ -112,6 +136,10 @@
         {
           "name": "constant.language.boolean.avon",
           "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.target.avon",
+          "match": "\\b(TARGET_OS|TARGET_ARCH|TARGET_PTR_BITS|TARGET_FREESTANDING|TARGET_OS_ID)\\b"
         },
         {
           "name": "support.function.builtin.avon",
@@ -127,7 +155,7 @@
         },
         {
           "name": "support.type.generic.avon",
-          "match": "\\b(Option|Result|Box|Vec|Vector|Stack|IntMap|StrMap|IntSet|StrSet)\\b"
+          "match": "\\b(Option|Result|Box|Vec|Vector|Map|Set|Stack|IntMap|StrMap|IntSet|StrSet|Arena|Rc|BumpBuffer|FixedPool|JsonValue|JsonDoc|AtomicI64|Mutex|MutexGuard|Channel|Lm3sUart0|SysTick)\\b"
         },
         {
           "name": "entity.name.type.avon",
@@ -154,7 +182,7 @@
       "patterns": [
         {
           "name": "keyword.operator.avon",
-          "match": "(::|->|=>|\\.\\.=|\\.\\.|==|!=|<=|>=|&&|\\|\\||<<|>>|[+\\-*/%=<>!&|^~?])"
+          "match": "(<<=|>>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|::|->|=>|\\.\\.=|\\.\\.|==|!=|<=|>=|&&|\\|\\||<<|>>|[+\\-*/%=<>!&|^~?])"
         }
       ]
     }
