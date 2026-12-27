@@ -3,6 +3,24 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.6.1] — 2026-12-27 (AVON Pi Patch — Verified Tri-Platform Self-Hosting Fixpoint on Windows x64, Linux x64 & Linux ARM64)
+
+### Fixed
+- **Linux ARM64 `#26 __dir_list` (`getdents64`) `SP`/`XZR` Encoding ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Replaced shifted-register `add` (where register `31` encodes `XZR`) with extended-register `add sp, uxtx` (`0x8B2163E1`, `0x8B2A63EA`) for the stack-allocated `getdents64` buffer.
+- **ARM64 `IR_VEC_GROW` (`op == 49`) Pointer Indirection ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Fixed `op == 49` to load the `&vec` pointer with `a64_load_x` instead of `a64_lea_x`, fixing `Vec::push()` across all ARM64 targets (`linux-arm64`, `macos-arm64`, `android-arm64`).
+- **ARM64 Logical-Immediate `eor #1` Bitmask (`N=1`, [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Fixed both `eor #1` sites (`op == 18` logical NOT and `op == 34` `str !=`) from `0xD2000000` (`N=0`, mask `0x100000001`) to `0xD2400000` (`N=1`, mask `0x1`), fixing `if !host_is_linux()` host OS detection in `av_linux_arm64`.
+- **ARM64 Bounds Checks (`b.hi` → `b.hs`, [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Corrected unsigned `>=` checks (`0x54000002`) in `#15` (`__arg_len`), `#16` (`__arg_copy`), and `#30` (`__env_get`).
+
+### Added
+- **Tri-Platform GitHub Release Pipeline ([.github/workflows/release.yml](.github/workflows/release.yml)):** Added `build-linux-arm64` job on `ubuntu-24.04-arm` publishing `avon-v1.6.1-linux-arm64.tar.gz` alongside Windows x86-64 (`.exe` + `.zip`) and Linux x86-64 (`.tar.gz`), all with verified SHA-256 self-hosting fixpoints.
+
+### Verified Builds & Tests
+- **Stage 3 (`av.exe`):** `292/292 passed, 0 failed` (`0` warnings under `--deny-warnings`), `1,263,616 B`, SHA-256 `CA924C835BCDA7BE873F3B753DD01A601DD509ED7C20795E0FBF02063D786F8A`.
+- **Stage 1 (`av1`):** `113/113 passed, 0 failed` (**405/405 combined**).
+- **Linux x86-64 (`av_linux_x64`):** `1,268,528 B`, SHA-256 `CFAB37FEB8E8A60023A9043337AA009A17D955AB36B956338843E3E4DAC11EFF`.
+- **Linux ARM64 (`av_linux_arm64`):** `1,645,168 B`, SHA-256 `3CBF9636305F2A30052FA250DA5E9D2A6C7CD2CB5D14605092BEDEF0D2EC570A`.
+- **Live 4-Platform CI (`3ed9220`, run `52065459039`):** 4/4 green — Windows x64, Linux x64 (`gen2 == gen3`), macOS ARM64 (8 Mach-O), and Linux ARM64 (`linux_sys_parity`, `pi_device_smoke`, `android-arm64` `.so`, and live **Linux-ARM64-on-ARM64 fixpoint** `gen2 == gen3`). *(Physical Raspberry Pi pin-level hardware validation remains pending on-device hardware testing.)*
+
 ## [1.6.0] — 2026-12-27 (AVON Pi — Full Linux ARM64 Syscall Parity, Native `av_linux_arm64` Host Compiler, `av new --template` & Linux Device Modules)
 
 ### Added

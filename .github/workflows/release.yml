@@ -1,4 +1,4 @@
-name: AVON Release (Windows x64 + Linux x64)
+name: AVON Release (Windows x64 + Linux x64 + Linux ARM64)
 
 on:
   push:
@@ -57,7 +57,10 @@ jobs:
           .\tools\build\package_release.ps1
           New-Item -ItemType Directory -Force -Path build\linux_rel | Out-Null
           .\build\compiler\av.exe build --target linux-x64 compiler\main.av -o build\linux_rel\av_linux_gen1
-          if ($LASTEXITCODE -ne 0) { throw "Linux cross-compile failed" }
+          if ($LASTEXITCODE -ne 0) { throw "Linux x64 cross-compile failed" }
+          New-Item -ItemType Directory -Force -Path build\linux_arm64_rel | Out-Null
+          .\build\compiler\av.exe build --target linux-arm64 compiler\main.av -o build\linux_arm64_rel\av_linux_arm64_gen1
+          if ($LASTEXITCODE -ne 0) { throw "Linux ARM64 cross-compile failed" }
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
@@ -70,6 +73,12 @@ jobs:
         with:
           name: linux-gen1
           path: build/linux_rel/av_linux_gen1
+
+      - name: Upload Linux ARM64 bootstrap compiler
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-gen1
+          path: build/linux_arm64_rel/av_linux_arm64_gen1
 
   build-linux-x64:
     name: Build, Verify Fixpoint & Package Linux x86-64
@@ -123,9 +132,61 @@ jobs:
           name: release-linux
           path: dist_linux
 
+  build-linux-arm64:
+    name: Build, Verify Fixpoint & Package Linux ARM64
+    needs: build-windows-x64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux ARM64 bootstrap compiler
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-gen1
+          path: linux_arm64_rel
+
+      - name: Verify Linux-ARM64-on-ARM64 self-hosting fixpoint & package tar.gz
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then tag="${{ github.ref_name }}"; fi
+
+          chmod +x linux_arm64_rel/av_linux_arm64_gen1
+          ./linux_arm64_rel/av_linux_arm64_gen1 build compiler/main.av -o linux_arm64_rel/av_gen2
+          ./linux_arm64_rel/av_gen2 build compiler/main.av -o linux_arm64_rel/av_gen3
+          h2=$(sha256sum linux_arm64_rel/av_gen2 | awk '{print toupper($1)}')
+          h3=$(sha256sum linux_arm64_rel/av_gen3 | awk '{print toupper($1)}')
+          echo "Linux ARM64 gen2 SHA256: $h2"
+          echo "Linux ARM64 gen3 SHA256: $h3"
+          test "$h2" = "$h3"
+
+          out=$(./linux_arm64_rel/av_gen2 run examples/hello_world/hello.av)
+          test "$out" = "Hello, World!"
+
+          stage="linux_arm64_rel/stage"
+          mkdir -p "$stage/bin"
+          cp linux_arm64_rel/av_gen2 "$stage/bin/av"
+          chmod 0755 "$stage/bin/av"
+          cp -r std examples docs editors "$stage/"
+          cp README.md CHANGELOG.md LICENSE LICENSE-MIT LICENSE-APACHE "$stage/"
+
+          mkdir -p dist_linux_arm64
+          tarball="avon-${tag}-linux-arm64.tar.gz"
+          tar -czf "dist_linux_arm64/${tarball}" -C "$stage" .
+          tgz_hash=$(sha256sum "dist_linux_arm64/${tarball}" | awk '{print toupper($1)}')
+          printf "%s  %s\n%s  bin/av (linux-arm64)\n" "$tgz_hash" "$tarball" "$h2" > dist_linux_arm64/SHA256SUMS_LINUX_ARM64.txt
+          cat dist_linux_arm64/SHA256SUMS_LINUX_ARM64.txt
+
+      - name: Upload Linux ARM64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-arm64
+          path: dist_linux_arm64
+
   publish-release:
-    name: Publish Dual-Platform GitHub Release
-    needs: [build-windows-x64, build-linux-x64]
+    name: Publish Tri-Platform GitHub Release
+    needs: [build-windows-x64, build-linux-x64, build-linux-arm64]
     runs-on: ubuntu-latest
     steps:
       - name: Download Windows artifacts
@@ -140,6 +201,12 @@ jobs:
           name: release-linux
           path: rel_lin
 
+      - name: Download Linux ARM64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux-arm64
+          path: rel_arm64
+
       - name: Combine SHA256SUMS & publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -151,11 +218,12 @@ jobs:
           setup="rel_win/avon-${tag}-windows-x86_64-setup.exe"
           zip="rel_win/avon-${tag}-windows-x86_64.zip"
           tgz="rel_lin/avon-${tag}-linux-x86_64.tar.gz"
+          tgz_arm="rel_arm64/avon-${tag}-linux-arm64.tar.gz"
           notes="rel_win/RELEASE_NOTES_${tag}.md"
-          cat rel_win/SHA256SUMS.txt rel_lin/SHA256SUMS_LINUX.txt > SHA256SUMS.txt
+          cat rel_win/SHA256SUMS.txt rel_lin/SHA256SUMS_LINUX.txt rel_arm64/SHA256SUMS_LINUX_ARM64.txt > SHA256SUMS.txt
 
           if gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$tag" "$setup" "$zip" "$tgz" SHA256SUMS.txt --clobber -R "${{ github.repository }}"
+            gh release upload "$tag" "$setup" "$zip" "$tgz" "$tgz_arm" SHA256SUMS.txt --clobber -R "${{ github.repository }}"
           else
-            gh release create "$tag" "$setup" "$zip" "$tgz" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
+            gh release create "$tag" "$setup" "$zip" "$tgz" "$tgz_arm" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
           fi
