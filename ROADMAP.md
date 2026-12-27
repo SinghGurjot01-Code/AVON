@@ -53,8 +53,8 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 | **v1.8.0** | **AVON Mobile & Web** | **Completed** | Pure-AVON zero-LLVM WebAssembly 1.0 MVP emitter (`wasm32`, `target_os == 6`, `compiler/linker/wasm_writer.av`) with native `i64`/`f64`, shadow stack, `memory.grow` bump heap, `br_table` CFG dispatch, `pub fn` exports, `"avon.print_*"` imports, zero-import `--freestanding` mode, AST arena doubled to `262,144` nodes, live Node.js `v24` CI (`413/413` tests, SHA-256 fixpoint `1,387,008 B`). |
 | **v1.8.1** | **Ergonomics & Basics Polish** | **Completed** | Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`), nested block comments (`/* /* */ */`), raw strings (`r"..."`), multi-line strings (`"""..."""`), hex/Unicode escapes (`\xHH`, `\u{...}`), formatter preservation, and `524,288`-token arena (`417/417` tests, SHA-256 fixpoint `1,407,488 B`). |
 | **v1.9.0** | **Ecosystem Stabilization** | **Completed** | `av target list` / `av target info <t>` / `av doctor`, reproducible pure-AVON FIPS 180-4 SHA-256 `av.lock` pinning, 24th stdlib module `std.json` (`enum JsonValue` + `JsonDoc` parser/serializer), deterministic compiler fuzz harness `tools/test/fuzz_compiler.py` (`80 cases, 0 crashes`), and `docs/TOOLCHAIN.md` (`421/421` tests, SHA-256 fixpoint `1,418,240 B`). |
-| **v2.0.0** | **AVON Platform** | **Next** | Coherent, documented, validated native platform across all verified targets, reproducible builds, and optional `AV Code` preview (only if quality gates pass). |
-| **Post-v2.0** | **Independent Validation & Flagship Apps** | **Planned** | Optional capturing closures & compile-time derives/`comptime`, third-party/independent compiler testing, hardware & fuzz validation, and 3–5 maintained flagship AVON applications (`AVON Server`, `AVON Store`, `AVON Desk`, `AVON IoT`, plus the AVON CLI/toolchain itself). |
+| **v2.0.0** | **AVON Platform** | **Completed** | Frozen `v2.0.0` spec & 24-module stdlib docs, 3 working flagship apps (`apps/avon_store`, `apps/avon_server`, `apps/avon_desk`), full version sync across all 7 compiler/packaging files, 170-case fuzz pass (`0` crashes) (`425/425` tests, SHA-256 fixpoint `1,418,240 B`). |
+| **Post-v2.0** | **Independent Validation & AV Code** | **Next** | Physical Pi / Cortex-M silicon hardware tests, `wasm32` WASI & indirect calls, external repos & continuous fuzzing, website/npm rollout, and optional `AV Code` (Code - OSS) preview. |
 
 ---
 
@@ -67,11 +67,11 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 
 ---
 
-## Current Target Support Classification (`v1.8.0`)
+## Current Target Support Classification (`v2.0.0`)
 
 | Target | Classification | Verification Status |
 | --- | --- | --- |
-| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, `extern "C"` Win64 FFI, `--freestanding` 3-section zero-import PE32+, full `413/413` test suite & `windows-latest` CI. |
+| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, `extern "C"` Win64 FFI, `--freestanding` 3-section zero-import PE32+, full `425/425` test suite & `windows-latest` CI. |
 | `linux-x64` (static ELF64) | **Supported** | Native host compiler, verified Linux-on-Linux fixpoint, full syscall parity, `--freestanding` zero-syscall ELF64 & `ubuntu-latest` CI. |
 | `linux-arm64` (static ELF64) | **Supported (host + Pi API)** | Native `av_linux_arm64` host compiler, full syscall parity (`argc`/`argv`/`envp`/`getdents64`/`clone`/`execve`/`wait4`/`ioctl`), `std.gpio`/`i2c`/`spi`/`uart` (API verified in CI; physical Pi pins pending). |
 | `macos-arm64` (Mach-O + CodeSig) | **Supported (subset)** | Cross-compiled by `av` with built-in SHA-256 ad-hoc `LC_CODE_SIGNATURE`, executed natively on `macos-15` CI. |

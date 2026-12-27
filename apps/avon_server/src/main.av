@@ -1,0 +1,99 @@
+// AVON Server — HTTP/1.1 + JSON backend service (v2.0.0 flagship app)
+
+import std.net
+import std.http
+import std.json
+import std.env
+import std.time
+
+fn json_resp(status: i32, reason: str, body: str) -> HttpResponse {
+    mut hs: Vec<(str, str)> = Vec::new()
+    hs.push(("Content-Type", "application/json"))
+    return HttpResponse { status: status, reason: reason, headers: hs, body: body }
+}
+
+fn route(req: &HttpRequest) -> HttpResponse {
+    if req.method == "GET" && req.path == "/health" {
+        return json_resp(200, "OK", "{\"status\":\"ok\",\"service\":\"avon_server\",\"version\":\"2.0.0\"}")
+    }
+    if req.method == "GET" && req.path == "/info" {
+        let ts = now_ms()
+        let body = f"{{\"name\":\"avon_server\",\"lang\":\"AVON\",\"version\":\"2.0.0\",\"time_ms\":{ts}}}"
+        return json_resp(200, "OK", body)
+    }
+    if req.method == "POST" && req.path == "/echo" {
+        return HttpResponse::ok(req.body)
+    }
+    return json_resp(404, "Not Found", "{\"error\":\"not_found\"}")
+}
+
+fn parse_port(s: str) -> i32 {
+    let n = s.len() as i64
+    if n == 0 { return 8080 }
+    mut v: i32 = 0
+    mut i: i64 = 0
+    while i < n {
+        let d = (s.byte_at(i) as i32) - 48
+        if d < 0 || d > 9 { return 8080 }
+        v = v * 10 + d
+        i += 1
+    }
+    if v <= 0 || v > 65535 { return 8080 }
+    return v
+}
+
+fn run_self_test() -> bool {
+    let r1 = parse_request("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap()
+    let resp1 = route(&r1)
+    let doc1 = parse(resp1.body).unwrap()
+    if resp1.status != 200 || doc1.stringify() != "{\"status\":\"ok\",\"service\":\"avon_server\",\"version\":\"2.0.0\"}" {
+        print("FAIL /health")
+        return false
+    }
+    let r2 = parse_request("GET /info HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap()
+    let resp2 = route(&r2)
+    let _doc2 = parse(resp2.body).unwrap()
+    if resp2.status != 200 { print("FAIL /info"); return false }
+    let r3 = parse_request("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello").unwrap()
+    let resp3 = route(&r3)
+    if resp3.status != 200 || resp3.body != "hello" { print("FAIL /echo"); return false }
+    let r4 = parse_request("GET /nope HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap()
+    let resp4 = route(&r4)
+    if resp4.status != 404 { print("FAIL 404"); return false }
+    print("avon_server self-test OK (4/4 routes verified)")
+    return true
+}
+
+fn main() {
+    let argv = args()
+    mut port: i32 = 8080
+    mut max_reqs: i64 = 100
+    mut i: i64 = 1
+    while i < (argv.len() as i64) {
+        let a = argv[i]
+        if a == "--self-test" {
+            if !run_self_test() { __exit(1) }
+            return
+        }
+        if a == "--port" && i + 1 < (argv.len() as i64) {
+            i += 1
+            port = parse_port(argv[i])
+        } else if a == "--requests" && i + 1 < (argv.len() as i64) {
+            i += 1
+            max_reqs = parse_port(argv[i]) as i64
+        }
+        i += 1
+    }
+    let ip = Ipv4Addr::parse("127.0.0.1").unwrap()
+    let addr = SocketAddr { ip: ip, port: port }
+    let srv = HttpServer::bind(addr).unwrap()
+    let bound = srv.local_port()
+    print(f"avon_server listening on http://127.0.0.1:{bound}")
+    mut served: i64 = 0
+    while served < max_reqs {
+        match srv.serve_one(route) {
+            Ok(_) => { served += 1 },
+            Error(e) => { print(f"warn: {e}"); served += 1 }
+        }
+    }
+}

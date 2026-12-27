@@ -1,0 +1,183 @@
+// AVON Store — persistent append-only key-value storage engine (v2.0.0 flagship app)
+
+import std.fs
+import std.env
+import std.crypto
+
+struct Entry {
+    key: str,
+    val: str,
+    alive: bool,
+}
+
+fn find_key(entries: &Vec<Entry>, key: str) -> i64 {
+    let n = entries.len() as i64
+    mut i: i64 = 0
+    while i < n {
+        if entries[i].key == key { return i }
+        i += 1
+    }
+    return -1
+}
+
+fn load_wal(path: str, entries: &mut Vec<Entry>) -> Result<i64, str> {
+    if !exists(path) { return Ok(0) }
+    let raw = read_file(path)?
+    let n = raw.len() as i64
+    mut i: i64 = 0
+    mut lines: i64 = 0
+    while i < n {
+        let ls = i
+        while i < n && (raw.byte_at(i) as i64) != 10 { i += 1 }
+        mut le = i
+        if le > ls && (raw.byte_at(le - 1) as i64) == 13 { le -= 1 }
+        if i < n { i += 1 }
+        if le == ls { continue }
+        lines += 1
+        // Find first and second tab
+        mut t1: i64 = -1
+        mut t2: i64 = -1
+        mut p = ls
+        while p < le {
+            if (raw.byte_at(p) as i64) == 9 {
+                if t1 < 0 { t1 = p }
+                else if t2 < 0 { t2 = p; break }
+            }
+            p += 1
+        }
+        if t1 < 0 { continue }
+        let op = raw.slice(ls, t1)
+        if op == "SET" && t2 > t1 {
+            let k = raw.slice(t1 + 1, t2)
+            let v = raw.slice(t2 + 1, le)
+            let idx = find_key(entries, k)
+            if idx >= 0 {
+                entries[idx] = Entry { key: k, val: v, alive: true }
+            } else {
+                entries.push(Entry { key: k, val: v, alive: true })
+            }
+        } else if op == "DEL" {
+            let k = raw.slice(t1 + 1, le)
+            let idx = find_key(entries, k)
+            if idx >= 0 {
+                entries[idx] = Entry { key: k, val: "", alive: false }
+            }
+        }
+    }
+    return Ok(lines)
+}
+
+fn live_count(entries: &Vec<Entry>) -> i64 {
+    let n = entries.len() as i64
+    mut c: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        if entries[i].alive { c += 1 }
+        i += 1
+    }
+    return c
+}
+
+fn main() {
+    let argv = args()
+    if argv.len() < 3 {
+        print("usage: avon_store <set|get|del|keys|compact|stats> <db_file> [key] [value]")
+        __exit(1)
+    }
+    let cmd = argv[1]
+    let path = argv[2]
+
+    if cmd == "set" {
+        if argv.len() < 5 {
+            print("error: set requires <db_file> <key> <value>")
+            __exit(1)
+        }
+        let rec = f"SET\t{argv[3]}\t{argv[4]}\n"
+        match append_file(path, rec) {
+            Ok(_) => { print("OK") },
+            Error(e) => { print(f"error: {e}"); __exit(1) }
+        }
+        return
+    }
+    if cmd == "del" {
+        if argv.len() < 4 {
+            print("error: del requires <db_file> <key>")
+            __exit(1)
+        }
+        let rec = f"DEL\t{argv[3]}\n"
+        match append_file(path, rec) {
+            Ok(_) => { print("OK") },
+            Error(e) => { print(f"error: {e}"); __exit(1) }
+        }
+        return
+    }
+
+    mut entries: Vec<Entry> = Vec::with_capacity(16)
+    mut log_lines: i64 = 0
+    match load_wal(path, &mut entries) {
+        Ok(cnt) => { log_lines = cnt },
+        Error(e) => { print(f"error: {e}"); __exit(1) }
+    }
+
+    if cmd == "get" {
+        if argv.len() < 4 {
+            print("error: get requires <db_file> <key>")
+            __exit(1)
+        }
+        let idx = find_key(&entries, argv[3])
+        if idx >= 0 && entries[idx].alive {
+            print(entries[idx].val)
+        } else {
+            print("NOT_FOUND")
+            __exit(2)
+        }
+        return
+    }
+    if cmd == "keys" {
+        let n = entries.len() as i64
+        mut i: i64 = 0
+        while i < n {
+            if entries[i].alive { print(entries[i].key) }
+            i += 1
+        }
+        return
+    }
+    if cmd == "compact" {
+        mut out = ""
+        let n = entries.len() as i64
+        mut i: i64 = 0
+        while i < n {
+            if entries[i].alive {
+                out = f"{out}SET\t{entries[i].key}\t{entries[i].val}\n"
+            }
+            i += 1
+        }
+        match write_file(path, out) {
+            Ok(_) => {
+                let lc = live_count(&entries)
+                print(f"COMPACTED {lc}")
+            },
+            Error(e) => { print(f"error: {e}"); __exit(1) }
+        }
+        return
+    }
+    if cmd == "stats" {
+        let lc = live_count(&entries)
+        mut digest = "empty"
+        if exists(path) {
+            match read_file(path) {
+                Ok(raw) => {
+                    match sha256_hex(raw) {
+                        Ok(h) => { digest = h },
+                        Error(_) => { digest = "err" }
+                    }
+                },
+                Error(_) => { digest = "err" }
+            }
+        }
+        print(f"{{\"keys\":{lc},\"log_lines\":{log_lines},\"sha256\":\"{digest}\"}}")
+        return
+    }
+    print(f"error: unknown command '{cmd}'")
+    __exit(1)
+}

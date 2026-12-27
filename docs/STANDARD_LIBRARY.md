@@ -1,6 +1,6 @@
-# AVON Standard Library (`v1.6.0` — 22 Pure-AVON Modules)
+# AVON Standard Library (`v2.0.0` — 24 Pure-AVON Modules)
 
-All 22 standard-library modules are implemented in pure AVON under `std/` with zero CRT/libc dependencies, cross-platform Windows & Linux syscall parity, and verified zero-symbol-collision interoperability. Core freestanding modules (`std.alloc`, `std.math`, `std.array`) work in `--freestanding` mode with zero OS dependencies.
+All 24 standard-library modules are implemented in pure AVON under `std/` with zero CRT/libc dependencies, cross-platform Windows & Linux syscall parity, and verified zero-symbol-collision interoperability. Core freestanding modules (`std.alloc`, `std.hal`, `std.math`, `std.array`) work in `--freestanding` mode with zero OS dependencies.
 
 | Module | Source | Key APIs |
 | --- | --- | --- |
@@ -26,5 +26,7 @@ All 22 standard-library modules are implemented in pure AVON under `std/` with z
 | `std.i2c` | `std/i2c/i2c.av` | Linux `i2c-dev` (`/dev/i2c-*`): `I2cBus` (`Drop`), `open`, `set_addr`, `write_bytes`, `read_bytes`, `write_byte`, `read_byte` *(Pi hardware validation pending)* |
 | `std.spi` | `std/spi/spi.av` | Linux `spidev` (`/dev/spidev*`): `SpiDevice` (`Drop`), `open`, `configure`, `write_bytes`, `read_bytes` *(Pi hardware validation pending)* |
 | `std.uart` | `std/uart/uart.av` | Linux serial/UART (`/dev/tty*`): `UartPort` (`Drop`), `open`, `write_str`, `write_bytes`, `read_bytes` *(Pi hardware validation pending)* |
+| `std.hal` | `std/hal/hal.av` | **Freestanding** bare-metal HAL: `mmio_read/write_u32/u8`, `mmio_set/clear_bits`, `cpu_halt`, `Lm3sUart0`, `SysTick` *(QEMU Cortex-M3 verified; silicon pending)* |
+| `std.json` | `std/json/json.av` | Explicit `enum JsonValue` + arena-backed `JsonDoc` (`Drop`), `parse`, `get`, `at`, `len`, `value`, `stringify` (no `Any`/reflection; depth limit `64`) |
 
 > Plus built-in compiler-supported core types: `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>` (`Vector<T>`), `Drop` trait, and `str` methods (`.len()`, `.byte_at()`, `.slice()`, `.starts_with()`, `.ends_with()`, `.contains()`).

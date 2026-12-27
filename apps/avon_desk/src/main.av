@@ -1,0 +1,75 @@
+// AVON Desk — native file-integrity & workspace utility (v2.0.0 flagship app)
+
+import std.fs
+import std.crypto
+import std.env
+import std.time
+
+fn main() {
+    let argv = args()
+    if argv.len() < 2 {
+        print("usage: avon_desk <hash|scan|env|--self-test> [path]")
+        __exit(1)
+    }
+    let cmd = argv[1]
+    if cmd == "--self-test" {
+        let h = sha256_hex("avon").unwrap()
+        let ts = now_ms()
+        print(f"{{\"ok\":true,\"app\":\"avon_desk\",\"version\":\"2.0.0\",\"sha256_avon\":\"{h}\",\"ts_ok\":{ts > 0}}}")
+        return
+    }
+    if cmd == "env" {
+        let cwd = current_dir().unwrap_or("(unknown)")
+        let has_std = var("AVON_STD").is_some()
+        let ts = now_ms()
+        print(f"{{\"cwd\":\"{cwd}\",\"has_avon_std\":{has_std},\"time_ms\":{ts}}}")
+        return
+    }
+    if cmd == "hash" {
+        if argv.len() < 3 {
+            print("error: hash requires <file>")
+            __exit(1)
+        }
+        let path = argv[2]
+        match read_file(path) {
+            Ok(data) => {
+                match sha256_hex(data) {
+                    Ok(h) => {
+                        let sz = data.len()
+                        print(f"{h}  {sz}  {path}")
+                    },
+                    Error(e) => { print(f"error: {e}"); __exit(1) }
+                }
+            },
+            Error(e) => { print(f"error: {e}"); __exit(1) }
+        }
+        return
+    }
+    if cmd == "scan" {
+        if argv.len() < 3 {
+            print("error: scan requires <dir>")
+            __exit(1)
+        }
+        let dir = argv[2]
+        match read_dir(dir) {
+            Ok(items) => {
+                let n = items.len() as i64
+                mut files: i64 = 0
+                mut dirs: i64 = 0
+                mut i: i64 = 0
+                while i < n {
+                    let name = items[i]
+                    let full = f"{dir}/{name}"
+                    if is_dir(full) { dirs += 1 }
+                    else { files += 1 }
+                    i += 1
+                }
+                print(f"{{\"total\":{n},\"files\":{files},\"dirs\":{dirs}}}")
+            },
+            Error(e) => { print(f"error: {e}"); __exit(1) }
+        }
+        return
+    }
+    print(f"error: unknown command '{cmd}'")
+    __exit(1)
+}

@@ -20,10 +20,10 @@
 <p align="center">
   <a href="https://avon.laroft.site/"><img alt="Website avon.laroft.site" src="https://img.shields.io/badge/website-avon.laroft.site-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=LaRoft.avon-lang"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-LaRoft.avon--lang-007ACC?style=flat-square"></a>
-  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.9.0"><img alt="Release v1.9.0" src="https://img.shields.io/badge/release-v1.9.0-0D0E12?style=flat-square"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.0.0"><img alt="Release v2.0.0" src="https://img.shields.io/badge/release-v2.0.0-0D0E12?style=flat-square"></a>
   <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-421%2F421%20passing-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-425%2F425%20passing-2EA043?style=flat-square">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
   <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so%20%7C%20Cortex--M3%20%7C%20wasm32-0D0E12?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
@@ -89,7 +89,7 @@ fn main() {
 ## Installation
 
 ### Windows (Recommended — Official GUI Setup Wizard)
-Download **`avon-v1.9.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.9.0):
+Download **`avon-v2.0.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.0.0):
 - Installs `av.exe`, 24-module `std/` (including `std.json`, freestanding `std.alloc`, `std.ffi`, `std.hal`, and Linux/Pi `std.gpio`/`i2c`/`spi`/`uart`), docs, and examples (per-user by default, no admin required)
 - Adds `av` to `PATH`, registers `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu
 - Optional opt-in checkbox to install the official **VS Code extension** (`LaRoft.avon-lang`) via the VS Code CLI (never overwrites existing installs and never requires VS Code)
@@ -105,8 +105,8 @@ npm install -g avon-lang
 
 ```bash
 # Linux x86-64 static zero-libc tarball
-curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.9.0/avon-v1.9.0-linux-x86_64.tar.gz
-mkdir -p ~/.local/avon && tar -xzf avon-v1.9.0-linux-x86_64.tar.gz -C ~/.local/avon
+curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v2.0.0/avon-v2.0.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/avon && tar -xzf avon-v2.0.0-linux-x86_64.tar.gz -C ~/.local/avon
 export PATH="$HOME/.local/avon/bin:$PATH"
 ```
 
@@ -128,7 +128,7 @@ Every `av` compiler binary cross-compiles natively to all 7 targets with zero ex
 
 | Target Flag | Format & ABI | Runtime Dependencies | CI Hardware Verification |
 | --- | --- | --- | --- |
-| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`308/308` Stage 3 + `113/113` Stage 1 + fixpoint) |
+| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on `windows-latest` (`312/312` Stage 3 + `113/113` Stage 1 + fixpoint) |
 | `--target linux-x64` | Static ELF64 (SysV ABI) | **Zero** (direct Linux `syscall`) | Live on `ubuntu-latest` (Linux-on-Linux fixpoint) |
 | `--target linux-arm64` | Static AArch64 ELF64 (AAPCS64) | **Zero** (direct `svc #0`) | Live on `ubuntu-24.04-arm` (ARM64-on-ARM64 fixpoint + syscalls) |
 | `--target macos-arm64` | Apple Silicon Mach-O + built-in SHA-256 `LC_CODE_SIGNATURE` | `/usr/lib/libSystem.B.dylib` (`dyld`, zero external `codesign`) | Live on `macos-15` Apple Silicon (8/8 parity binaries) |
@@ -168,12 +168,17 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 
 ---
 
-## Language, Standard Library & Toolchain (`v1.9.0`)
+## Language, Standard Library & Toolchain (`v2.0.0`)
 
 ### Core Language Features
 - **Types:** `i8..i64`, `u8..u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, tuples, `struct`, payload `enum`, `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>`, `&T`/`&mut T`, `*const T`/`*mut T`, `fn(A) -> B`.
 - **Abstractions:** `impl` methods & associated functions, monomorphized generics (`struct`/`enum`/`fn`/`impl<T>`), `trait` with default methods & multi-trait bounds `<T: A + B>`, `const`, `type` aliases, `f"..."` string interpolation, non-capturing lambdas `|x: T| ...`.
 - **Safety & Memory:** Lexical borrow checker & lifetime validation (`E090`–`E095`), move tracking (`E080`), deterministic RAII `Drop` with move-safe runtime drop flags, explicit `unsafe { ... }` & `unsafe fn` (`E110`), checked overflow & bounds traps (`101`).
+
+### 3 Flagship Applications (`apps/`)
+- **`apps/avon_store`** — persistent append-only WAL key-value store (`set`/`get`/`del`/`keys`/`compact`/`stats`, SHA-256)
+- **`apps/avon_server`** — HTTP/1.1 + JSON backend service (`/health`, `/info`, `/echo`, `--self-test`)
+- **`apps/avon_desk`** — native file-integrity & workspace utility (`hash`, `scan`, `env`, `--self-test`)
 
 ### 24 Pure-AVON Standard Library Modules (`std/`)
 `std.io` · `std.math` · `std.string` · `std.array` · `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`) · `std.fs` · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc<T>`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`) · `std.crypto` (OS-backed CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG) · `std.ffi` · `std.alloc` (`BumpBuffer`, `FixedPool`) · `std.gpio` · `std.i2c` · `std.spi` · `std.uart` · `std.hal` (`Lm3sUart0`, `SysTick`, MMIO) · `std.json` (`JsonValue`, `JsonDoc`).
@@ -211,7 +216,7 @@ Native Binary ◄─ PE32+ / ELF64 / ELF32 / Mach-O / Wasm ◄─ x86-64 / ARM64
 ## Documentation
 
 - [Installation Guide](docs/INSTALL.md) · [Getting Started Tutorial](docs/TUTORIAL.md) · [Honest Benchmarks](docs/BENCHMARKS.md)
-- [Frozen v1.0.0 Language Specification](docs/LANGUAGE_SPEC.md) · [Standard Library (24 Modules)](docs/STANDARD_LIBRARY.md) · [Borrowing & Lifetimes](docs/BORROWING.md)
+- [v2.0.0 Language Specification](docs/LANGUAGE_SPEC.md) · [Standard Library (24 Modules)](docs/STANDARD_LIBRARY.md) · [Borrowing & Lifetimes](docs/BORROWING.md)
 - [Toolchain & Ecosystem](docs/TOOLCHAIN.md) · [WebAssembly (`wasm32`)](docs/WEBASSEMBLY.md) · [Embedded (Cortex-M3)](docs/EMBEDDED.md) · [AVON Pi](docs/AVON_PI.md) · [Core & Freestanding](docs/CORE_AND_FREESTANDING.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Compiler Design](docs/COMPILER_DESIGN.md) · [Memory Model](docs/MEMORY_MODEL.md) · [Bootstrap Strategy](docs/BOOTSTRAP.md)
 - [Cross-Platform Strategy](docs/CROSS_PLATFORM.md) · [Versioning Policy](docs/VERSIONING.md) · [VS Code Extension](editors/vscode/README.md)

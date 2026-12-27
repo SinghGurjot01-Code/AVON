@@ -3,6 +3,26 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [2.0.0] — 2026-12-27 (AVON Platform — 3 Flagship Native Apps, Stable `v2.0.0` Spec, 24-Module Stdlib & Full Version Sync)
+
+### Added
+- **3 Real Flagship Pure-AVON Applications (`apps/`):**
+  - **`apps/avon_store`** (`57,344 B` standalone `.exe`): persistent append-only WAL key-value storage engine (`set`/`get`/`del`/`keys`/`compact`/`stats` with JSON output and OS-backed SHA-256).
+  - **`apps/avon_server`** (`89,600 B` standalone `.exe`): HTTP/1.1 + JSON backend service (`/health`, `/info`, `/echo`, `404` JSON errors, bounded `--requests`, `--self-test`).
+  - **`apps/avon_desk`** (`51,712 B` standalone `.exe`): native file-integrity & workspace utility (`hash`, `scan`, `env`, `--self-test` with OS-backed SHA-256).
+- **Platform Release Gate (`v200/*` tests in [tools/test/run_tests.py](tools/test/run_tests.py)):**
+  - Tests all 3 flagship apps end-to-end, enforces version sync across 7 release metadata files, verifies `LANGUAGE_SPEC.md` & `STANDARD_LIBRARY.md` coverage, and runs an expanded 170-case deterministic fuzz pass (`seed=20001`, `0` crashes).
+
+### Changed
+- **Stable `v2.0.0` Documentation Sync:** Updated [docs/LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md) (frozen `v2.0.0` spec covering all 7 targets, compound assign, nested comments, raw/multi-line strings, `\xHH`/`\u{...}`, `extern "C"`, `--freestanding`, and permanent design decisions), [docs/STANDARD_LIBRARY.md](docs/STANDARD_LIBRARY.md) (all **24** pure-AVON modules including `std.hal` and `std.json`), [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md), [ROADMAP.md](ROADMAP.md), and [README.md](README.md).
+- **Synchronized Version Metadata to `2.0.0`:** Updated `compiler/main.av`, `compiler/lsp/lsp.av`, `dist/npm/package.json`, `editors/vscode/package.json`, `installer/avon_setup.iss`, `tools/scripts/install.ps1`, and `tools/build/package_release.ps1`.
+
+### Verified Builds & Tests
+- **Stage 3 (`av.exe`):** `312/312 passed, 0 failed` (`0` warnings under `--deny-warnings`), `1,418,240 B`, SHA-256 `7436198E1F56FACB00D13927C3DC7B9A1F446A9F1ADFE5854FCAEF7B6B6FB577` (`gen2 == gen3`).
+- **Stage 1 (`av1`):** `113/113 passed, 0 failed` (**425/425 combined**).
+- **Linux x86-64 (`av_linux_x64`):** `1,424,432 B`, SHA-256 `5D120CFF7ACF170F6E1B5040DBD8804C628ADB4003FE895863D83543CFE210B2`.
+- **Linux ARM64 (`av_linux_arm64`):** `1,850,224 B`, SHA-256 `F262F5F1B1C3661F4C169074839079D82F0A27CCA5ED9E982122D83D8F9EA014`.
+
 ## [1.9.0] — 2026-12-27 (Ecosystem Stabilization — `av target list/info`, `av doctor`, SHA-256 `av.lock` Pinning, `std.json` & Compiler Fuzz Harness)
 
 ### Added

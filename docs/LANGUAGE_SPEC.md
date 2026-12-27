@@ -1,30 +1,33 @@
-# AVON Language Specification (`v1.0.0` — Frozen Stable Specification)
+# AVON Language Specification (`v2.0.0` — Stable Platform Specification)
 
-**Status:** **Frozen `v1.0.0` Stable Specification** — implemented and verified in the 16-module pure-AVON self-hosted compiler (`build/compiler/av.exe` & Linux `av`, `380/380` automated tests passing across Stage 3 + Stage 1).
+**Status:** **Stable `v2.0.0` Platform Specification** — implemented and verified in the 21-module pure-AVON self-hosted compiler (`build/compiler/av.exe`, Linux x64 `av`, Linux ARM64 `av`, **7 native targets**, **24 pure-AVON stdlib modules**, and **425+ automated tests** across Stage 3 + Stage 1).
 **Extension:** `.av` | **Encoding:** UTF-8 (LF `\n` and CRLF `\r\n`)
 **Slogan:** *"Simple to write. Fast to run. Powerful when needed."*
 
 ---
 
-## 1. v1.0.0 Stability & Compatibility Guarantee
+## 1. v2.0.0 Stability, Compatibility & Permanent Design Rules
 
-Starting with `v1.0.0`, every language construct, type rule, error-handling semantics, and standard-library API documented in this specification is **stable**:
-- Valid `v1.0.0` AVON programs will continue compiling and running across all `v1.x` minor and patch releases.
+Starting with `v2.0.0`, AVON guarantees stability across the core language, type system, ownership/borrowing rules, error-handling semantics, and 24-module standard library:
+- Valid `v1.x` and `v2.0.0` AVON programs remain supported across `v2.x` minor and patch releases.
 - Future breaking syntax changes (if ever introduced) will be gated behind opt-in language editions.
-- AVON commits permanently to **zero LLVM**, **zero CRT/libc runtime dependency**, **checked integer overflow traps by default**, and **reproducible self-hosting**.
+- **Permanent design commitments:** zero LLVM, zero CRT/libc runtime dependency, zero mandatory runtime (`--freestanding`), checked integer overflow traps by default, reproducible self-hosting, **no `try`/`catch` exceptions**, **no class inheritance**, **no language-level `Any` or runtime reflection**, and **no tracing GC / JIT / built-in AI/ML frameworks**.
 
 ---
 
 ## 2. Lexical Structure
 
 - **Source Files:** `.av`, UTF-8 encoded, LF or CRLF line endings.
-- **Comments:** Line comments `// ...`, doc comments `/// ...` (extracted by `av doc`), and block comments `/* ... */`.
+- **Comments:** Line comments `// ...`, doc comments `/// ...` (extracted by `av doc`), and **nested block comments** `/* outer /* inner */ outer */` (`E014` if unclosed).
 - **Statement Termination:** Semicolons are optional. Newlines terminate statements; `;` separates multiple statements on one line.
-- **Active Keywords:** `fn`, `let`, `mut`, `if`, `else`, `while`, `loop`, `for`, `in`, `break`, `continue`, `return`, `struct`, `enum`, `match`, `trait`, `impl`, `const`, `type`, `unsafe`, `pub`, `import`, `as`, `true`, `false`, `self`, `Self`, `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`.
+- **Active Keywords:** `fn`, `let`, `mut`, `if`, `else`, `while`, `loop`, `for`, `in`, `break`, `continue`, `return`, `struct`, `enum`, `match`, `trait`, `impl`, `const`, `type`, `unsafe`, `extern`, `pub`, `import`, `as`, `true`, `false`, `self`, `Self`, `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`.
 - **String & Char Literals:**
-  - Double-quoted UTF-8 strings `"..."` with escapes `\n`, `\r`, `\t`, `\\`, `\"`, `\0` (`E002` unterminated, `E003` invalid escape).
+  - Double-quoted UTF-8 strings `"..."` with escapes `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, `\0`, `\xHH`, and `\u{...}` (1–6 hex digits UTF-8 encoded; surrogates/overflow rejected with `E003`; `E002` unterminated).
+  - Raw strings `r"..."` (no escape processing; preserves raw bytes and newlines).
+  - Multi-line strings `"""..."""` (full escape processing; normalizes `CRLF`/`CR` to `LF`).
   - Interpolated format strings `f"Hello {name}, x={x + 1}"` (`{{` / `}}` literal braces; `E105` unformattable type or unmatched brace).
-  - Single-quoted Unicode scalar character literals `'A'`, `'\n'`.
+  - Single-quoted Unicode scalar character literals `'A'`, `'\n'`, `'\x41'`, `'\u{0059}'`.
+- **Compound Assignment (`v1.8.1+`):** `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` (statement-level, non-chainable, desugared to `lhs = lhs <op> (rhs)` with full `E020`/borrow/bounds/overflow checks).
 - **Numeric Literals:** Decimal (`42`, `1_000_000`), hex (`0xFF`), binary (`0b1010`), floating-point (`3.14`), optional type suffixes (`42u8`, `100i64`, `2.5f32`). Unsuffixed integers default to `i32` (with bidirectional inference); unsuffixed floats default to `f64`.
 
 ---
@@ -94,7 +97,10 @@ Starting with `v1.0.0`, every language construct, type rule, error-handling sema
 
 ---
 
-## 8. Modules, Packages & Diagnostics
+## 8. Modules, Packages, Targets & Diagnostics
 
-- **Modules:** `import std.math`, `import helpers`, `import dep_name` (resolved via `av.toml` `[dependencies]` with deterministic `av.lock`); `pub` controls visibility (`E087`–`E089`).
-- **Diagnostics (`E001`–`E112`):** Structured compiler errors with error code, file:line:col, source excerpt, caret highlight, and explanatory notes.
+- **Modules & Lockfile:** `import std.math`, `import helpers`, `import dep_name` (resolved via `av.toml` `[dependencies]` / `[target.<triple>]` / `[profile.<name>]` with FIPS 180-4 SHA-256 pinned `av.lock`); `pub` controls visibility (`E087`–`E089`).
+- **Targets & Freestanding (`--freestanding`):** `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64` (`.so`), `thumbv7m-none-eabi` (ELF32/raw `.bin`, QEMU-verified), and `wasm32` (Wasm 1.0 MVP, live Node.js `v24` CI). Compile-time target constants: `TARGET_OS`, `TARGET_ARCH`, `TARGET_FREESTANDING`, `TARGET_PTR_BITS`, `TARGET_OS_ID`.
+- **C ABI / FFI:** `extern "C" "<library>" { ... }` (Win64 dynamic thunks, `E114` guard on static non-Windows targets) and `extern "C" fn` exports.
+- **Diagnostics (`E001`–`E115`, `W001`–`W003`):** Structured compiler errors and warnings (`--deny-warnings`) with error code, file:line:col, source excerpt, caret highlight, and explanatory notes.
+- **Match Guards & Or-Patterns:** `match` supports `|` or-patterns and `if` guards with sound exhaustiveness checking.

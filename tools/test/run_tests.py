@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V190 = "avon 1.9." in _ver_out
+    IS_V200 = "avon 2.0." in _ver_out
+    IS_V190 = IS_V200 or ("avon 1.9." in _ver_out)
     IS_V181 = IS_V190 or ("avon 1.8.1" in _ver_out)
     IS_V180 = IS_V181 or ("avon 1.8." in _ver_out)
     IS_V170 = IS_V180 or ("avon 1.7." in _ver_out)
@@ -202,7 +203,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V190:
+        if IS_V200:
+            exp_ver = "avon 2.0."
+        elif IS_V190:
             exp_ver = "avon 1.9."
         elif IS_V180:
             exp_ver = "avon 1.8."
@@ -4122,7 +4125,7 @@ fn main() {
 
                                                 def t_v100_toolchain_and_installer_gate():
                                                     rv = run([AV_EXE, "--version"])
-                                                    assert rv.returncode == 0 and rv.stdout.startswith("avon 1."), rv.stdout
+                                                    assert rv.returncode == 0 and (rv.stdout.startswith("avon 2.") if IS_V200 else rv.stdout.startswith("avon 1.")), rv.stdout
                                                     rd = run([AV_EXE, "doc", os.path.join(ROOT, "std", "math", "math.av"), "-o", os.path.join(OUT_DIR, "v100_math_doc.md")])
                                                     assert rd.returncode == 0, rd.stderr
                                                     rf = run([AV_EXE, "fmt", "--check", os.path.join(ROOT, "examples", "hello_world", "hello.av")])
@@ -5143,7 +5146,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))
+                                                        exp_lsp = '2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5401,7 +5404,8 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        assert rd.returncode == 0 and "avon 1.9.0" in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
+                                                        exp_doc = "avon 2.0.0" if IS_V200 else "avon 1.9.0"
+                                                        assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
                                                     def t_v190_av_lock_sha256_pinning():
@@ -5495,6 +5499,80 @@ deny_warnings = true
                                                         test("v190/av_lock_sha256_pinning", t_v190_av_lock_sha256_pinning)
                                                         test("v190/std_json_parse_query_stringify", t_v190_std_json_parse_query_stringify)
                                                         test("v190/compiler_fuzz_zero_crashes", t_v190_compiler_fuzz_zero_crashes)
+
+                                                    def t_v200_flagship_avon_store():
+                                                        src = os.path.join(ROOT, "apps", "avon_store", "src", "main.av")
+                                                        exe = os.path.join(OUT_DIR, "avon_store.exe")
+                                                        db = os.path.join(OUT_DIR, "store.db")
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        assert run([exe, "set", db, "a", "1"]).returncode == 0
+                                                        assert run([exe, "set", db, "b", "2"]).returncode == 0
+                                                        assert run([exe, "set", db, "a", "42"]).returncode == 0
+                                                        assert run([exe, "del", db, "b"]).returncode == 0
+                                                        rg = run([exe, "get", db, "a"])
+                                                        assert rg.returncode == 0 and rg.stdout.strip() == "42", rg.stdout
+                                                        assert run([exe, "get", db, "b"]).returncode == 2
+                                                        rcmp = run([exe, "compact", db])
+                                                        assert rcmp.returncode == 0 and rcmp.stdout.strip() == "COMPACTED 1", rcmp.stdout
+                                                        rst = run([exe, "stats", db])
+                                                        assert rst.returncode == 0 and '"keys":1,"log_lines":1' in rst.stdout, rst.stdout
+                                                        exp_sha = hashlib.sha256(open(db, "rb").read()).hexdigest()
+                                                        assert exp_sha in rst.stdout, (exp_sha, rst.stdout)
+                                                        return f"avon_store set/overwrite/del/get/compact/stats SHA256 ok ({os.path.getsize(exe)}B)"
+
+                                                    def t_v200_flagship_avon_server():
+                                                        src = os.path.join(ROOT, "apps", "avon_server", "src", "main.av")
+                                                        exe = os.path.join(OUT_DIR, "avon_server.exe")
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe, "--self-test"])
+                                                        assert rr.returncode == 0 and "4/4 routes verified" in rr.stdout, (rr.stdout, rr.stderr)
+                                                        return f"avon_server self-test 4/4 routes ok ({os.path.getsize(exe)}B)"
+
+                                                    def t_v200_flagship_avon_desk():
+                                                        src = os.path.join(ROOT, "apps", "avon_desk", "src", "main.av")
+                                                        exe = os.path.join(OUT_DIR, "avon_desk.exe")
+                                                        sample = os.path.join(OUT_DIR, "desk_sample.txt")
+                                                        data = b"AVON v2.0.0 Platform"
+                                                        with open(sample, "wb") as f:
+                                                            f.write(data)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rs = run([exe, "--self-test"])
+                                                        assert rs.returncode == 0 and '"version":"2.0.0"' in rs.stdout, rs.stdout
+                                                        rh = run([exe, "hash", sample])
+                                                        exp_sha = hashlib.sha256(data).hexdigest()
+                                                        assert rh.returncode == 0 and exp_sha in rh.stdout, (exp_sha, rh.stdout)
+                                                        rd = run([exe, "scan", OUT_DIR])
+                                                        assert rd.returncode == 0 and '"total":' in rd.stdout, rd.stdout
+                                                        return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
+
+                                                    def t_v200_version_sync_docs_and_fuzz():
+                                                        for rel in [
+                                                            "dist/npm/package.json",
+                                                            "editors/vscode/package.json",
+                                                            "installer/avon_setup.iss",
+                                                            "tools/scripts/install.ps1",
+                                                            "tools/build/package_release.ps1",
+                                                            "compiler/main.av",
+                                                            "compiler/lsp/lsp.av",
+                                                        ]:
+                                                            txt = open(os.path.join(ROOT, rel), "r", encoding="utf-8").read()
+                                                            assert "2.0.0" in txt, f"missing 2.0.0 in {rel}"
+                                                        spec = open(os.path.join(ROOT, "docs", "LANGUAGE_SPEC.md"), "r", encoding="utf-8").read()
+                                                        sdoc = open(os.path.join(ROOT, "docs", "STANDARD_LIBRARY.md"), "r", encoding="utf-8").read()
+                                                        assert "v2.0.0" in spec and "wasm32" in spec and "thumbv7m-none-eabi" in spec
+                                                        assert "24 Pure-AVON Modules" in sdoc and "std.json" in sdoc and "std.hal" in sdoc
+                                                        rf = run(["python", os.path.join(ROOT, "tools", "test", "fuzz_compiler.py"), "--av", AV_EXE, "--iters", "150", "--seed", "20001"])
+                                                        assert rf.returncode == 0, (rf.stdout, rf.stderr)
+                                                        return f"7 files synced to 2.0.0 + spec/stdlib docs + {rf.stdout.strip()}"
+
+                                                    if IS_V200:
+                                                        test("v200/flagship_avon_store", t_v200_flagship_avon_store)
+                                                        test("v200/flagship_avon_server", t_v200_flagship_avon_server)
+                                                        test("v200/flagship_avon_desk", t_v200_flagship_avon_desk)
+                                                        test("v200/version_sync_docs_and_fuzz", t_v200_version_sync_docs_and_fuzz)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
