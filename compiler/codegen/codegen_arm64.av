@@ -1009,7 +1009,7 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 let jlt = gget(s, 400); a64_w(s, 1409286155) // b.lt ret0
                 a64_ldr_uoff(s, 11, 10, 0)                   // argc
                 a64_w(s, 3943366687)                         // cmp x0, x11
-                let jhs = gget(s, 400); a64_w(s, 1409286152) // b.hs ret0
+                let jhs = gget(s, 400); a64_w(s, 1409286146) // b.hs ret0
                 a64_add_imm(s, 11, 10, 8)                    // &argv[0]
                 a64_w(s, 4167072106)                         // ldr x10, [x11, x0, lsl #3]
                 let jz2 = gget(s, 400); a64_w(s, 3019898890) // cbz x10, ret0
@@ -1024,7 +1024,7 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 let r0 = gget(s, 400)
                 a64_patch_cb(s, jz1, 3019898890, r0)
                 a64_patch_cb(s, jlt, 1409286155, r0)
-                a64_patch_cb(s, jhs, 1409286152, r0)
+                a64_patch_cb(s, jhs, 1409286146, r0)
                 a64_patch_cb(s, jz2, 3019898890, r0)
                 a64_movz(s, 0, 0, 0)
                 a64_ret(s)
@@ -1037,27 +1037,27 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 let jlt = gget(s, 400); a64_w(s, 1409286155)
                 a64_ldr_uoff(s, 11, 10, 0)
                 a64_w(s, 3943366687)
-                let jhs = gget(s, 400); a64_w(s, 1409286152)
+                let jhs = gget(s, 400); a64_w(s, 1409286146) // b.hs ret0
                 a64_add_imm(s, 11, 10, 8)
                 a64_w(s, 4167072106)                         // ldr x10, [x11, x0, lsl #3]
                 let jz2 = gget(s, 400); a64_w(s, 3019898890)
                 a64_movz(s, 0, 0, 0)
                 let lp = gget(s, 400)
                 a64_w(s, 3942776863)                         // cmp x0, x2
-                let jcap = gget(s, 400); a64_w(s, 1409286152) // b.hs done
+                let jcap = gget(s, 400); a64_w(s, 1409286146) // b.hs done
                 a64_w(s, 945842500)                          // ldrb w4, [x10, x0]
                 let jnul = gget(s, 400); a64_w(s, 3019898884) // cbz x4, done
                 a64_w(s, 941647908)                          // strb w4, [x1, x0] = 0x38206824
                 a64_add_imm(s, 0, 0, 1)
                 a64_emit_b_to(s, lp)
                 let dn = gget(s, 400)
-                a64_patch_cb(s, jcap, 1409286152, dn)
+                a64_patch_cb(s, jcap, 1409286146, dn)
                 a64_patch_cb(s, jnul, 3019898884, dn)
                 a64_ret(s)
                 let r0 = gget(s, 400)
                 a64_patch_cb(s, jz1, 3019898890, r0)
                 a64_patch_cb(s, jlt, 1409286155, r0)
-                a64_patch_cb(s, jhs, 1409286152, r0)
+                a64_patch_cb(s, jhs, 1409286146, r0)
                 a64_patch_cb(s, jz2, 3019898890, r0)
                 a64_movz(s, 0, 0, 0)
                 a64_ret(s)
@@ -1481,13 +1481,13 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 a64_w(s, 945842596)                          // ldrb w4, [x13, x0] = 0x386069A4
                 let j_vd = gget(s, 400); a64_w(s, 3019898884) // cbz x4, ret_len
                 a64_w(s, 3942842399)                         // cmp x0, x3
-                let j_vc = gget(s, 400); a64_w(s, 1409286152) // b.hs ret_len
+                let j_vc = gget(s, 400); a64_w(s, 1409286146) // b.hs ret_len
                 a64_w(s, 941647940)                          // strb w4, [x2, x0] = 0x38206844
                 a64_add_imm(s, 0, 0, 1)
                 a64_emit_b_to(s, cp_v)
                 let rl = gget(s, 400)
                 a64_patch_cb(s, j_vd, 3019898884, rl)
-                a64_patch_cb(s, j_vc, 1409286152, rl)
+                a64_patch_cb(s, j_vc, 1409286146, rl)
                 a64_ret(s)
                 a64_patch_cb(s, j_mm1, 1409286145, outer)
                 a64_patch_cb(s, j_mm2, 1409286145, outer)
@@ -2132,7 +2132,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 u32_set(gget(s, 392), j_le, __bit_or(1409286157, __bit_shl(__bit_and(__bit_shr(sk_t - j_le, 2), 524287), 5)))
             }
         } else if op == 49 {
-            a64_lea_x(s, 0, loc_off(s, i64_get(p, 8)))
+            a64_load_x(s, 0, loc_off(s, i64_get(p, 8)))
             a64_mov_imm(s, 1, i64_get(p, 16))
             a64_bl(s, 51, 0)
         } else if op == 50 {
