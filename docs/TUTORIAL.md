@@ -1,8 +1,8 @@
-# AVON Tutorial — Getting Started (`v1.1.0`)
+# AVON Tutorial — Getting Started (`v2.0.0`)
 
 **Simple to write. Fast to run. Powerful when needed.**
 
-AVON compiles directly to standalone native executables with **zero LLVM** and **zero CRT/libc** using its own self-hosted compiler (`av` / `av.exe`), supporting Windows x86-64 and Linux x86-64 hosts plus 5 native cross-compilation targets (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`).
+AVON compiles directly to standalone native executables with **zero LLVM** and **zero CRT/libc** using its own 21-module self-hosted compiler (`av` / `av.exe`), supporting Windows x86-64, Linux x86-64, and Linux ARM64 hosts plus **7 built-in native targets** (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`, `thumbv7m-none-eabi`, and `wasm32`).
 
 See [docs/INSTALL.md](INSTALL.md) or [avon.laroft.site/download](https://avon.laroft.site/download) to install `av` first.
 
@@ -51,13 +51,20 @@ type Score = i32
 fn main() {
     let name = "AVON"
     mut score: Score = 100
-    score = score + BONUS
+    score += BONUS
     let ratio: f64 = 3.14
     let mask = (0xFF & 0x0F) << 4
+    let win_path = r"C:\avon\examples"
+    let note = """multi-line
+  preserved"""
+    let hi = "\x41\u{0056}\u{004F}\u{004E}"
     print(name)
     print(score)
     print(ratio)
     print(mask)
+    print(win_path)
+    print(note)
+    print(hi)
 }
 ```
 
@@ -193,13 +200,18 @@ Scaffold a new project:
 
 ```powershell
 av new my_app
+av new my_iot --template iot
+av new my_lib --template lib
 cd my_app
 av run
 ```
 
-Projects use `av.toml` (with optional `[dependencies]` and deterministic `av.lock`) and can import any of the **16 pure-AVON standard library modules** (`std.io`, `std.math`, `std.string`, `std.array`, `std.collections`, `std.fs`, `std.path`, `std.env`, `std.time`, `std.memory`, `std.process`, `std.net`, `std.http`, `std.thread`, `std.sync`, `std.crypto`) or local modules (`import helpers` with `pub` exports):
+Projects use `av.toml` (with `[target.<triple>]`, `[profile.<name>]`, optional `[dependencies]`, and SHA-256 pinned `av.lock`) and can import any of the **24 pure-AVON standard library modules** (`std.io`, `std.math`, `std.string`, `std.array`, `std.collections`, `std.fs`, `std.path`, `std.env`, `std.time`, `std.memory`, `std.process`, `std.net`, `std.http`, `std.thread`, `std.sync`, `std.crypto`, `std.ffi`, `std.alloc`, `std.gpio`, `std.i2c`, `std.spi`, `std.uart`, `std.hal`, `std.json`) or local modules (`import helpers` with `pub` exports):
 
 ```powershell
+av doctor               # Inspect compiler, host, stdlib resolution, av.toml, av.lock
+av target list          # List all 7 built-in native targets
+av target info wasm32   # Show ABI, format, freestanding & verification status
 av check                # Type-check without emitting a binary
 av run                  # Build and execute
 av build --release      # Optimized native binary
@@ -209,6 +221,17 @@ av doc src -o DOCS.md   # Generate Markdown API docs from /// comments
 av clean                # Remove build artifacts
 ```
 
+Parse JSON cleanly using `std.json` (explicit `enum JsonValue`, no `Any`/reflection):
+
+```avon
+import std.json
+
+fn main() {
+    let doc = parse("{\"lang\":\"AVON\",\"ver\":2}").unwrap()
+    print(doc.stringify())
+}
+```
+
 Cross-compile natively without an external linker:
 
 ```powershell
@@ -216,7 +239,11 @@ av build src/main.av --target linux-x64 --release
 av build src/main.av --target linux-arm64 --release
 av build src/main.av --target macos-arm64 --release
 av build src/lib.av  --target android-arm64 --release
+av build examples/embedded/lm3s_hello.av --target thumbv7m-none-eabi -o firmware.elf
+av build examples/web/wasm_demo.av --target wasm32 -o demo.wasm
 ```
+
+See the 3 flagship apps under `apps/` (`avon_store`, `avon_server`, `avon_desk`) for complete real-world examples.
 
 ---
 

@@ -1,6 +1,6 @@
-# AVON Syntax Reference
+# AVON Syntax Reference (`v2.0.0`)
 
-This document summarizes AVON's concrete grammar in EBNF-style notation. All `v0.0.1`–`v0.3.0` syntax (variables, expressions, bitwise/floats, control flow, functions, arrays/slices, `Vec<T>`, `struct`/`enum`/tuples/`match`, `Option`/`Result`/`?`/`Box`, `&T`/`&mut T`/`*r`, `import`/`pub`, `impl`/`Self`, and user-defined generics `<T, ...>` + turbofish `::<T>`) is implemented in `build\compiler\av.exe`; `v0.4.0+` items remain marked `[planned]`.
+This document summarizes AVON's concrete grammar in EBNF-style notation. For the complete current specification see [docs/LANGUAGE_SPEC.md](LANGUAGE_SPEC.md). All `v0.0.1`–`v2.0.0` syntax (variables, expressions, bitwise/floats, control flow, functions, arrays/slices, `Vec<T>`, `struct`/`enum`/tuples/`match` with `|` or-patterns and `if` guards, `Option`/`Result`/`?`/`Box`, `&T`/`&mut T`/`*r`, `import`/`pub`, `impl`/`Self`, generics `<T, ...>`, `trait`, `const`, `type`, `f"..."`, `unsafe`, `extern "C"`, compound assignment, nested block comments, raw/multi-line strings, and `\xHH`/`\u{...}` escapes) is implemented in `av` / `av.exe` (`425/425` tests passing). Sections 1–2 below retain the historical `v0.0.1` bootstrap grammar notes for reference.
 
 ---
 
@@ -148,7 +148,7 @@ enum Status {
 
 ---
 
-## 4. Ergonomic Additions (`v1.8.1`)
+## 4. Ergonomic Additions (`v1.8.1` – `v2.0.0`)
 
 Implemented in `compiler/lexer/lexer.av`, `compiler/parser/parser.av`, and `compiler/fmt/fmt.av`:
 
