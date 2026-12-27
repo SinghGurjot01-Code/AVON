@@ -3,6 +3,32 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.9.0] — 2026-12-27 (Ecosystem Stabilization — `av target list/info`, `av doctor`, SHA-256 `av.lock` Pinning, `std.json` & Compiler Fuzz Harness)
+
+### Added
+- **Toolchain Inspection Commands (`av target list`, `av target info <target>`, `av doctor`, [compiler/main.av](compiler/main.av)):**
+  - `av target list` lists all 7 built-in native targets (format, ABI, pointer width, freestanding support, and honest verification status).
+  - `av target info <target>` prints detailed target specs and exits `1` with `error[E001]` for unknown targets.
+  - `av doctor` inspects compiler version, host OS/arch, cwd, built-in targets, stdlib resolution (`io`, `alloc`, `hal`, `json`), `av.toml`, and `av.lock`.
+- **Reproducible SHA-256 Dependency Pinning in `av.lock` ([compiler/main.av](compiler/main.av)):**
+  - Reuses the compiler's pure-AVON FIPS 180-4 SHA-256 (`macho_sha256` from `compiler/linker/macho_writer.av`) to record `sha256 = "<64-hex>"` for each path dependency's `src/lib.av` (or `av.toml` fallback) inside `av.lock`.
+- **`std.json` (24th stdlib module, [std/json/json.av](std/json/json.av), [std/json/README.md](std/json/README.md)):**
+  - Pure-AVON explicit JSON parser, arena-backed `JsonDoc` (with `Drop`), `enum JsonValue` (no language-level `Any` or runtime reflection), and `stringify()` serializer, registered in `av lsp` `std.` completions.
+- **Deterministic Compiler Fuzz Harness ([tools/test/fuzz_compiler.py](tools/test/fuzz_compiler.py)):**
+  - Seeded pure-Python fuzz runner feeding malformed escapes, nested comments, raw/multi-line strings, deeply nested expressions, compound assignments, and `--freestanding` checks into `av check`, verifying zero crashes/timeouts.
+- **Toolchain & Ecosystem Guide ([docs/TOOLCHAIN.md](docs/TOOLCHAIN.md)):**
+  - Documents `av target`, `av doctor`, `av.lock` SHA-256 pinning, `std.json`, fuzz testing, and future `AV Code` status.
+
+### Changed
+- **Synchronized Version Metadata to `1.9.0`:** Updated `compiler/main.av`, `compiler/lsp/lsp.av`, `dist/npm/package.json`, `editors/vscode/package.json`, `installer/avon_setup.iss`, `tools/scripts/install.ps1`, and `tools/build/package_release.ps1`.
+
+### Verified Builds & Tests
+- **Stage 3 (`av.exe`):** `308/308 passed, 0 failed` (`0` warnings under `--deny-warnings`), `1,418,240 B`, SHA-256 `B6770E457308E5F65499188B60BE703AF5D8E69EABCE814D947FB86569D6CC55` (`gen2 == gen3`).
+- **Stage 1 (`av1`):** `113/113 passed, 0 failed` (**421/421 combined**).
+- **Fuzz Harness (`fuzz_compiler.py --iters 60 --seed 19001`):** `80 cases: ok=2, clean_err=78, crashes=0`.
+- **Linux x86-64 (`av_linux_x64`):** `1,424,432 B`, SHA-256 `2CBFD0449F7D8CFE72235303A4728CE38A2607D77EBCACEF3FAEEEF708B0D211`.
+- **Linux ARM64 (`av_linux_arm64`):** `1,850,224 B`, SHA-256 `F8752D8061B346B7CB790AFB238B03903190122100D03A2BD730DBEA5A28DC50`.
+
 ## [1.8.1] — 2026-12-27 (Ergonomics & Basics Polish — Compound Assignment, Nested Block Comments, Raw/Multi-Line Strings & `\xHH`/`\u{...}` Escapes)
 
 ### Added

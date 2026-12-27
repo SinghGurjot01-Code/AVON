@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V181 = "avon 1.8.1" in _ver_out
+    IS_V190 = "avon 1.9." in _ver_out
+    IS_V181 = IS_V190 or ("avon 1.8.1" in _ver_out)
     IS_V180 = IS_V181 or ("avon 1.8." in _ver_out)
     IS_V170 = IS_V180 or ("avon 1.7." in _ver_out)
     IS_V160 = IS_V170 or ("avon 1.6." in _ver_out)
@@ -201,7 +202,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V180:
+        if IS_V190:
+            exp_ver = "avon 1.9."
+        elif IS_V180:
             exp_ver = "avon 1.8."
         elif IS_V170:
             exp_ver = "avon 1.7."
@@ -5140,7 +5143,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')
+                                                        exp_lsp = '1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5387,6 +5390,111 @@ deny_warnings = true
                                                         test("v181/nested_block_comments", t_v181_nested_block_comments)
                                                         test("v181/raw_and_multiline_strings", t_v181_raw_and_multiline_strings)
                                                         test("v181/hex_and_unicode_escapes", t_v181_hex_and_unicode_escapes)
+
+                                                    def t_v190_target_list_info_and_doctor():
+                                                        rl = run([AV_EXE, "target", "list"])
+                                                        assert rl.returncode == 0, (rl.stdout, rl.stderr)
+                                                        for tgt in ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64", "android-arm64", "thumbv7m-none-eabi", "wasm32"]:
+                                                            assert tgt in rl.stdout, (tgt, rl.stdout)
+                                                        ri = run([AV_EXE, "target", "info", "wasm32"])
+                                                        assert ri.returncode == 0 and "WebAssembly 1.0 MVP" in ri.stdout and "ptr_bits:     32" in ri.stdout, ri.stdout
+                                                        rb = run([AV_EXE, "target", "info", "nope-cpu"])
+                                                        assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
+                                                        rd = run([AV_EXE, "doctor"])
+                                                        assert rd.returncode == 0 and "avon 1.9.0" in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
+                                                        return "av target list (7) + info + unknown E001 + av doctor ok"
+
+                                                    def t_v190_av_lock_sha256_pinning():
+                                                        proj = os.path.join(OUT_DIR, "v190_lock_proj")
+                                                        dep = os.path.join(OUT_DIR, "v190_dep_lib")
+                                                        os.makedirs(os.path.join(proj, "src"), exist_ok=True)
+                                                        os.makedirs(os.path.join(dep, "src"), exist_ok=True)
+                                                        lib_bytes = b"pub fn double(x: i64) -> i64 { return x * 2 }\n"
+                                                        with open(os.path.join(dep, "src", "lib.av"), "wb") as f:
+                                                            f.write(lib_bytes)
+                                                        with open(os.path.join(dep, "av.toml"), "w", encoding="utf-8") as f:
+                                                            f.write('[package]\nname = "v190_dep_lib"\nversion = "0.4.2"\n')
+                                                        dep_rel = os.path.relpath(dep, proj).replace("\\", "/")
+                                                        with open(os.path.join(proj, "av.toml"), "w", encoding="utf-8") as f:
+                                                            f.write(f'[package]\nname = "app"\nversion = "0.1.0"\nentry = "src/main.av"\n\n[dependencies]\ndep = {{ path = "{dep_rel}" }}\n')
+                                                        with open(os.path.join(proj, "src", "main.av"), "w", encoding="utf-8") as f:
+                                                            f.write("import dep\nfn main() { print(double(21)) }\n")
+                                                        rc = run([AV_EXE, "build"], cwd=proj)
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        lock_txt = open(os.path.join(proj, "av.lock"), "r", encoding="utf-8").read()
+                                                        exp_sha = hashlib.sha256(lib_bytes).hexdigest()
+                                                        assert f'sha256 = "{exp_sha}"' in lock_txt, lock_txt
+                                                        return f"av.lock SHA-256 pinned ({exp_sha[:12]}...) ok"
+
+                                                    def t_v190_std_json_parse_query_stringify():
+                                                        src = os.path.join(OUT_DIR, "v190_json.av")
+                                                        exe = os.path.join(OUT_DIR, "v190_json.exe")
+                                                        code = (
+                                                            "import std.json\n"
+                                                            "fn main() {\n"
+                                                            "    let raw = \"{\\\"name\\\":\\\"AVON\\\",\\\"ok\\\":true,\\\"empty\\\":null,\\\"ver\\\":190,\\\"neg\\\":-7,\\\"arr\\\":[1,2,\\\"hi\\\"]}\"\n"
+                                                            "    let doc = parse(raw).unwrap()\n"
+                                                            "    let rid = doc.root_id()\n"
+                                                            "    match doc.value(rid) {\n"
+                                                            "        JsonValue::Object(oid) => {\n"
+                                                            "            match doc.value(doc.get(oid, \"name\").unwrap()) {\n"
+                                                            "                JsonValue::Str(s) => { print(s) },\n"
+                                                            "                _ => { print(\"ERR\") }\n"
+                                                            "            }\n"
+                                                            "            match doc.value(doc.get(oid, \"ver\").unwrap()) {\n"
+                                                            "                JsonValue::Int(v) => { print(v) },\n"
+                                                            "                _ => { print(\"ERR\") }\n"
+                                                            "            }\n"
+                                                            "            match doc.value(doc.get(oid, \"neg\").unwrap()) {\n"
+                                                            "                JsonValue::Int(v) => { print(v) },\n"
+                                                            "                _ => { print(\"ERR\") }\n"
+                                                            "            }\n"
+                                                            "            match doc.value(doc.get(oid, \"ok\").unwrap()) {\n"
+                                                            "                JsonValue::Bool(b) => { print(b) },\n"
+                                                            "                _ => { print(\"ERR\") }\n"
+                                                            "            }\n"
+                                                            "            match doc.value(doc.get(oid, \"arr\").unwrap()) {\n"
+                                                            "                JsonValue::Array(aid) => {\n"
+                                                            "                    print(doc.len(aid))\n"
+                                                            "                    match doc.value(doc.at(aid, 2).unwrap()) {\n"
+                                                            "                        JsonValue::Str(s) => { print(s) },\n"
+                                                            "                        _ => { print(\"ERR\") }\n"
+                                                            "                    }\n"
+                                                            "                },\n"
+                                                            "                _ => { print(\"ERR\") }\n"
+                                                            "            }\n"
+                                                            "        },\n"
+                                                            "        _ => { print(\"ERR\") }\n"
+                                                            "    }\n"
+                                                            "    print(doc.stringify())\n"
+                                                            "    print(parse(\"[1,2,] trailing\").is_err())\n"
+                                                            "    print(parse(\"3.14\").is_err())\n"
+                                                            "}\n"
+                                                        )
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0, (rr.stdout, rr.stderr)
+                                                        lines = rr.stdout.strip().splitlines()
+                                                        assert lines == [
+                                                            "AVON", "190", "-7", "true", "3", "hi",
+                                                            '{"name":"AVON","ok":true,"empty":null,"ver":190,"neg":-7,"arr":[1,2,"hi"]}',
+                                                            "true", "true"
+                                                        ], lines
+                                                        return "std.json (24th module) parse/query/JsonValue/stringify/errors ok"
+
+                                                    def t_v190_compiler_fuzz_zero_crashes():
+                                                        rf = run(["python", os.path.join(ROOT, "tools", "test", "fuzz_compiler.py"), "--av", AV_EXE, "--iters", "60", "--seed", "19001"])
+                                                        assert rf.returncode == 0, (rf.stdout, rf.stderr)
+                                                        return rf.stdout.strip()
+
+                                                    if IS_V190:
+                                                        test("v190/target_list_info_and_doctor", t_v190_target_list_info_and_doctor)
+                                                        test("v190/av_lock_sha256_pinning", t_v190_av_lock_sha256_pinning)
+                                                        test("v190/std_json_parse_query_stringify", t_v190_std_json_parse_query_stringify)
+                                                        test("v190/compiler_fuzz_zero_crashes", t_v190_compiler_fuzz_zero_crashes)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

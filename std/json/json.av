@@ -1,0 +1,477 @@
+// AVON Standard Library — std.json (v1.9.0)
+// Pure-AVON explicit JSON parser, arena document, and serializer.
+// Models dynamic JSON with an explicit `enum JsonValue` (no language-level `Any` or reflection).
+// Note: strings returned by `doc.value(...)` are zero-copy views into `doc`'s owned buffer.
+
+pub enum JsonValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Str(str),
+    Array(i64),
+    Object(i64),
+}
+
+pub struct JsonDoc {
+    kinds: Vec<i64>,
+    data_a: Vec<i64>,
+    data_b: Vec<i64>,
+    child_key_off: Vec<i64>,
+    child_key_len: Vec<i64>,
+    child_val: Vec<i64>,
+    buf: i64,
+    buf_len: i64,
+    buf_cap: i64,
+    root: i64,
+    cur: i64,
+    last_off: i64,
+    last_len: i64,
+}
+
+impl Drop for JsonDoc {
+    fn drop(&mut self) {
+        if self.buf != 0 {
+            unsafe { __mem_free(self.buf) }
+            self.buf = 0
+        }
+    }
+}
+
+fn j_is_ws(c: i64) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+fn j_skip_ws(inp: i64, n: i64, pos: i64) -> i64 {
+    mut p = pos
+    while p < n && j_is_ws(__mem_load_u8(inp, p)) {
+        p += 1
+    }
+    return p
+}
+
+fn j_match_lit(inp: i64, n: i64, pos: i64, lit: str) -> bool {
+    let ln = lit.len() as i64
+    if pos + ln > n { return false }
+    mut i: i64 = 0
+    while i < ln {
+        if __mem_load_u8(inp, pos + i) != (lit.byte_at(i) as i64) { return false }
+        i += 1
+    }
+    return true
+}
+
+fn sb_init(cap: i64) -> i64 {
+    let sb = __mem_alloc(24)
+    __mem_store_i64(sb, 0, __mem_alloc(cap))
+    __mem_store_i64(sb, 8, 0)
+    __mem_store_i64(sb, 16, cap)
+    return sb
+}
+
+fn sb_byte(sb: i64, b: i64) {
+    let len = __mem_load_i64(sb, 8)
+    let cap = __mem_load_i64(sb, 16)
+    mut ptr = __mem_load_i64(sb, 0)
+    if len + 1 > cap {
+        let ncap = cap * 2
+        let np = __mem_alloc(ncap)
+        if len > 0 { __mem_copy(np, ptr, len) }
+        unsafe { __mem_free(ptr) }
+        ptr = np
+        __mem_store_i64(sb, 0, ptr)
+        __mem_store_i64(sb, 16, ncap)
+    }
+    __mem_store_u8(ptr, len, __bit_and(b, 255))
+    __mem_store_i64(sb, 8, len + 1)
+}
+
+fn sb_str(sb: i64, s: str) {
+    let n = s.len() as i64
+    mut i: i64 = 0
+    while i < n {
+        sb_byte(sb, s.byte_at(i) as i64)
+        i += 1
+    }
+}
+
+fn sb_escaped(sb: i64, p: i64, n: i64) {
+    sb_byte(sb, 34)
+    mut i: i64 = 0
+    while i < n {
+        let c = __mem_load_u8(p, i)
+        if c == 34 { sb_byte(sb, 92); sb_byte(sb, 34) }
+        else if c == 92 { sb_byte(sb, 92); sb_byte(sb, 92) }
+        else if c == 10 { sb_byte(sb, 92); sb_byte(sb, 110) }
+        else if c == 13 { sb_byte(sb, 92); sb_byte(sb, 114) }
+        else if c == 9 { sb_byte(sb, 92); sb_byte(sb, 116) }
+        else { sb_byte(sb, c) }
+        i += 1
+    }
+    sb_byte(sb, 34)
+}
+
+fn sb_i64(sb: i64, v_in: i64) {
+    mut v = v_in
+    if v == 0 { sb_byte(sb, 48); return }
+    if v < 0 {
+        sb_byte(sb, 45)
+        if v == -9223372036854775808 {
+            sb_str(sb, "9223372036854775808")
+            return
+        }
+        v = 0 - v
+    }
+    mut ds: [i64; 20] = [0; 20]
+    mut cnt: i64 = 0
+    while v > 0 && cnt < 20 {
+        ds[cnt] = 48 + (v % 10)
+        v /= 10
+        cnt += 1
+    }
+    mut i = cnt - 1
+    while i >= 0 {
+        sb_byte(sb, ds[i])
+        i -= 1
+    }
+}
+
+impl JsonDoc {
+    fn ensure_buf(&mut self, need: i64) {
+        if self.buf_len + need <= self.buf_cap { return }
+        mut ncap = self.buf_cap * 2
+        if ncap < 256 { ncap = 256 }
+        while ncap < self.buf_len + need { ncap = ncap * 2 }
+        let nb = __mem_alloc(ncap)
+        if self.buf != 0 && self.buf_len > 0 {
+            __mem_copy(nb, self.buf, self.buf_len)
+        }
+        if self.buf != 0 {
+            unsafe { __mem_free(self.buf) }
+        }
+        self.buf = nb
+        self.buf_cap = ncap
+    }
+
+    fn push_byte(&mut self, b: i64) {
+        self.ensure_buf(1)
+        __mem_store_u8(self.buf, self.buf_len, __bit_and(b, 255))
+        self.buf_len += 1
+    }
+
+    fn push_node(&mut self, kind: i64, a: i64, b: i64) -> i64 {
+        let id = self.kinds.len() as i64
+        self.kinds.push(kind)
+        self.data_a.push(a)
+        self.data_b.push(b)
+        return id
+    }
+
+    fn parse_str_into(&mut self, inp: i64, n: i64, pos_in: i64) -> Result<bool, str> {
+        if pos_in >= n || __mem_load_u8(inp, pos_in) != 34 {
+            return Error("expected '\"' for JSON string")
+        }
+        mut p = pos_in + 1
+        let start = self.buf_len
+        while p < n {
+            let c = __mem_load_u8(inp, p)
+            if c == 34 {
+                self.last_off = start
+                self.last_len = self.buf_len - start
+                self.cur = p + 1
+                return Ok(true)
+            }
+            if c == 92 {
+                p += 1
+                if p >= n { return Error("unterminated escape in JSON string") }
+                let e = __mem_load_u8(inp, p)
+                if e == 34 { self.push_byte(34) }
+                else if e == 92 { self.push_byte(92) }
+                else if e == 47 { self.push_byte(47) }
+                else if e == 98 { self.push_byte(8) }
+                else if e == 102 { self.push_byte(12) }
+                else if e == 110 { self.push_byte(10) }
+                else if e == 114 { self.push_byte(13) }
+                else if e == 116 { self.push_byte(9) }
+                else { return Error("unsupported escape sequence in JSON string") }
+                p += 1
+            } else if c < 32 {
+                return Error("unescaped control character in JSON string")
+            } else {
+                self.push_byte(c)
+                p += 1
+            }
+        }
+        return Error("unterminated JSON string")
+    }
+
+    fn parse_val(&mut self, inp: i64, n: i64, pos_in: i64, depth: i64) -> Result<i64, str> {
+        if depth > 64 {
+            return Error("JSON nesting depth exceeded (max 64)")
+        }
+        mut p = j_skip_ws(inp, n, pos_in)
+        if p >= n { return Error("unexpected end of JSON input") }
+        let c = __mem_load_u8(inp, p)
+
+        if c == 110 {
+            if !j_match_lit(inp, n, p, "null") { return Error("invalid JSON literal") }
+            self.cur = p + 4
+            return Ok(self.push_node(0, 0, 0))
+        }
+        if c == 116 {
+            if !j_match_lit(inp, n, p, "true") { return Error("invalid JSON literal") }
+            self.cur = p + 4
+            return Ok(self.push_node(1, 1, 0))
+        }
+        if c == 102 {
+            if !j_match_lit(inp, n, p, "false") { return Error("invalid JSON literal") }
+            self.cur = p + 5
+            return Ok(self.push_node(1, 0, 0))
+        }
+        if c == 34 {
+            let _ok = self.parse_str_into(inp, n, p)?
+            return Ok(self.push_node(3, self.last_off, self.last_len))
+        }
+        if c == 45 || (c >= 48 && c <= 57) {
+            mut neg = false
+            if c == 45 { neg = true; p += 1 }
+            if p >= n { return Error("expected digit in JSON number") }
+            let d0 = __mem_load_u8(inp, p)
+            if d0 < 48 || d0 > 57 { return Error("expected digit in JSON number") }
+            mut val: i64 = 0
+            while p < n {
+                let d = __mem_load_u8(inp, p)
+                if d < 48 || d > 57 { break }
+                val = val * 10 + (d - 48)
+                p += 1
+            }
+            if p < n && (__mem_load_u8(inp, p) == 46 || __mem_load_u8(inp, p) == 101 || __mem_load_u8(inp, p) == 69) {
+                return Error("floating-point JSON numbers are not supported in std.json v1.9.0")
+            }
+            if neg { val = 0 - val }
+            self.cur = p
+            return Ok(self.push_node(2, val, 0))
+        }
+        if c == 91 {
+            p = j_skip_ws(inp, n, p + 1)
+            let id = self.push_node(4, 0, 0)
+            mut local_vals: Vec<i64> = Vec::with_capacity(8)
+            if p < n && __mem_load_u8(inp, p) == 93 {
+                self.cur = p + 1
+                return Ok(id)
+            }
+            loop {
+                let cid = self.parse_val(inp, n, p, depth + 1)?
+                local_vals.push(cid)
+                p = j_skip_ws(inp, n, self.cur)
+                if p >= n { return Error("unterminated JSON array") }
+                let sep = __mem_load_u8(inp, p)
+                if sep == 44 {
+                    p = j_skip_ws(inp, n, p + 1)
+                } else if sep == 93 {
+                    p += 1
+                    break
+                } else {
+                    return Error("expected ',' or ']' in JSON array")
+                }
+            }
+            let start = self.child_val.len() as i64
+            let cnt = local_vals.len() as i64
+            mut i: i64 = 0
+            while i < cnt {
+                self.child_key_off.push(0)
+                self.child_key_len.push(0)
+                self.child_val.push(local_vals[i])
+                i += 1
+            }
+            self.data_a[id] = start
+            self.data_b[id] = cnt
+            self.cur = p
+            return Ok(id)
+        }
+        if c == 123 {
+            p = j_skip_ws(inp, n, p + 1)
+            let id = self.push_node(5, 0, 0)
+            mut l_koff: Vec<i64> = Vec::with_capacity(8)
+            mut l_klen: Vec<i64> = Vec::with_capacity(8)
+            mut l_val: Vec<i64> = Vec::with_capacity(8)
+            if p < n && __mem_load_u8(inp, p) == 125 {
+                self.cur = p + 1
+                return Ok(id)
+            }
+            loop {
+                p = j_skip_ws(inp, n, p)
+                let _ok = self.parse_str_into(inp, n, p)?
+                let koff = self.last_off
+                let klen = self.last_len
+                p = j_skip_ws(inp, n, self.cur)
+                if p >= n || __mem_load_u8(inp, p) != 58 {
+                    return Error("expected ':' after JSON object key")
+                }
+                let cid = self.parse_val(inp, n, p + 1, depth + 1)?
+                l_koff.push(koff)
+                l_klen.push(klen)
+                l_val.push(cid)
+                p = j_skip_ws(inp, n, self.cur)
+                if p >= n { return Error("unterminated JSON object") }
+                let sep = __mem_load_u8(inp, p)
+                if sep == 44 {
+                    p = j_skip_ws(inp, n, p + 1)
+                } else if sep == 125 {
+                    p += 1
+                    break
+                } else {
+                    return Error("expected ',' or '}' in JSON object")
+                }
+            }
+            let start = self.child_val.len() as i64
+            let cnt = l_val.len() as i64
+            mut i: i64 = 0
+            while i < cnt {
+                self.child_key_off.push(l_koff[i])
+                self.child_key_len.push(l_klen[i])
+                self.child_val.push(l_val[i])
+                i += 1
+            }
+            self.data_a[id] = start
+            self.data_b[id] = cnt
+            self.cur = p
+            return Ok(id)
+        }
+        return Error("unexpected character in JSON input")
+    }
+
+    fn fmt_node(&self, id: i64, sb: i64) {
+        let k = self.kinds[id]
+        if k == 0 {
+            sb_str(sb, "null")
+        } else if k == 1 {
+            if self.data_a[id] != 0 { sb_str(sb, "true") }
+            else { sb_str(sb, "false") }
+        } else if k == 2 {
+            sb_i64(sb, self.data_a[id])
+        } else if k == 3 {
+            sb_escaped(sb, self.buf + self.data_a[id], self.data_b[id])
+        } else if k == 4 {
+            sb_byte(sb, 91)
+            let st = self.data_a[id]
+            let cnt = self.data_b[id]
+            mut i: i64 = 0
+            while i < cnt {
+                if i > 0 { sb_byte(sb, 44) }
+                self.fmt_node(self.child_val[st + i], sb)
+                i += 1
+            }
+            sb_byte(sb, 93)
+        } else if k == 5 {
+            sb_byte(sb, 123)
+            let st = self.data_a[id]
+            let cnt = self.data_b[id]
+            mut i: i64 = 0
+            while i < cnt {
+                if i > 0 { sb_byte(sb, 44) }
+                sb_escaped(sb, self.buf + self.child_key_off[st + i], self.child_key_len[st + i])
+                sb_byte(sb, 58)
+                self.fmt_node(self.child_val[st + i], sb)
+                i += 1
+            }
+            sb_byte(sb, 125)
+        }
+    }
+
+    pub fn root_id(&self) -> i64 {
+        return self.root
+    }
+
+    pub fn value(&self, id: i64) -> JsonValue {
+        let k = self.kinds[id]
+        if k == 0 { return JsonValue::Null }
+        if k == 1 { return JsonValue::Bool(self.data_a[id] != 0) }
+        if k == 2 { return JsonValue::Int(self.data_a[id]) }
+        if k == 3 {
+            let s = unsafe { __str_from_parts(self.buf + self.data_a[id], self.data_b[id]) }
+            return JsonValue::Str(s)
+        }
+        if k == 4 { return JsonValue::Array(id) }
+        return JsonValue::Object(id)
+    }
+
+    pub fn root_value(&self) -> JsonValue {
+        return self.value(self.root)
+    }
+
+    pub fn len(&self, id: i64) -> i64 {
+        let k = self.kinds[id]
+        if k == 4 || k == 5 { return self.data_b[id] }
+        return 0
+    }
+
+    pub fn at(&self, arr_id: i64, index: i64) -> Option<i64> {
+        if self.kinds[arr_id] != 4 { return None }
+        if index < 0 || index >= self.data_b[arr_id] { return None }
+        return Some(self.child_val[self.data_a[arr_id] + index])
+    }
+
+    pub fn get(&self, obj_id: i64, key: str) -> Option<i64> {
+        if self.kinds[obj_id] != 5 { return None }
+        let st = self.data_a[obj_id]
+        let cnt = self.data_b[obj_id]
+        let klen = key.len() as i64
+        mut i: i64 = 0
+        while i < cnt {
+            if self.child_key_len[st + i] == klen {
+                let kp = self.buf + self.child_key_off[st + i]
+                mut match_ok = true
+                mut j: i64 = 0
+                while j < klen {
+                    if __mem_load_u8(kp, j) != (key.byte_at(j) as i64) {
+                        match_ok = false
+                        break
+                    }
+                    j += 1
+                }
+                if match_ok {
+                    return Some(self.child_val[st + i])
+                }
+            }
+            i += 1
+        }
+        return None
+    }
+
+    pub fn stringify(&self) -> str {
+        let sb = sb_init(128)
+        self.fmt_node(self.root, sb)
+        let ptr = __mem_load_i64(sb, 0)
+        let n = __mem_load_i64(sb, 8)
+        unsafe { __mem_free(sb) }
+        if n == 0 { return "" }
+        return unsafe { __str_from_parts(ptr, n) }
+    }
+}
+
+pub fn parse(input: str) -> Result<JsonDoc, str> {
+    mut doc = JsonDoc {
+        kinds: Vec::with_capacity(16),
+        data_a: Vec::with_capacity(16),
+        data_b: Vec::with_capacity(16),
+        child_key_off: Vec::with_capacity(16),
+        child_key_len: Vec::with_capacity(16),
+        child_val: Vec::with_capacity(16),
+        buf: __mem_alloc(256),
+        buf_len: 0,
+        buf_cap: 256,
+        root: 0,
+        cur: 0,
+        last_off: 0,
+        last_len: 0,
+    }
+    let inp = __str_ptr(input)
+    let n = input.len() as i64
+    let root_id = doc.parse_val(inp, n, 0, 0)?
+    let tail = j_skip_ws(inp, n, doc.cur)
+    if tail != n {
+        return Error("trailing characters after JSON value")
+    }
+    doc.root = root_id
+    return Ok(doc)
+}

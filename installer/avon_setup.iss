@@ -3,7 +3,7 @@
 
 #define MyAppName "AVON"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.1"
+  #define MyAppVersion "1.9.0"
 #endif
 #define MyAppPublisher "LaRoft"
 #define MyAppURL "https://avon.laroft.site/"
