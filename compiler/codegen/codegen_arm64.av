@@ -1344,7 +1344,7 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 let gd_lp = gget(s, 400)
                 a64_ldr_uoff(s, 0, 31, 16)
                 a64_mov_imm(s, 1, 4128)
-                a64_add_reg(s, 1, 31, 1)
+                a64_w(s, 2334221281) // add x1, sp, x1, uxtx = 0x8B2163E1
                 a64_movz(s, 2, 2048, 0)
                 a64_movz(s, 8, 61, 0) // getdents64
                 a64_w(s, 3556769793)
@@ -1356,7 +1356,7 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 a64_w(s, 3943432639)                              // cmp x13, x12
                 let j_gd_next = gget(s, 400); a64_w(s, 1409286154) // b.ge gd_lp
                 a64_mov_imm(s, 10, 4128)
-                a64_add_reg(s, 10, 31, 10)
+                a64_w(s, 2334811114) // add x10, sp, x10, uxtx = 0x8B2A63EA
                 a64_add_reg(s, 10, 10, 13)                        // ent = sp+4128+bpos
                 a64_w(s, 2034245963)                              // ldrh w11, [x10, #16] (reclen)
                 let j_bad_r = gget(s, 400); a64_w(s, 3019898891)  // cbz x11, gd_lp
