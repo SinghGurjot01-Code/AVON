@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 1.6.1
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://avon.laroft.site/
+PackageName: AVON
+PackageUrl: https://avon.laroft.site/
+License: MIT OR Apache-2.0
+ShortDescription: Self-hosted v1.6.1 native compiled programming language by LaRoft with AVON Pi, tri-platform self-hosting fixpoints (Win x64, Linux x64, Linux ARM64), and std.gpio/i2c/spi/uart.
+Description: AVON v1.6.1 is an open-source, statically typed, ahead-of-time native compiled programming language featuring an 18-module pure-AVON self-hosted compiler (compiler/*.av) with verified SHA-256 self-hosting fixpoints on Windows x86-64, Linux x86-64, and Linux ARM64 (aarch64), custom zero-LLVM x86-64 and ARM64 backends targeting windows-x64, linux-x64, linux-arm64, macos-arm64, and android-arm64 (.so), --freestanding zero-OS compilation, av new project templates (app/iot/lib), raw Linux fd/ioctl intrinsics, and 22 pure-AVON standard library modules including std.gpio, std.i2c, std.spi, std.uart, std.alloc, and std.ffi.
+ReleaseNotesUrl: https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.6.1
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

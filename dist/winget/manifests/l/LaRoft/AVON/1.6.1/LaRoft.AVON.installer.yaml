@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 1.6.1
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: bin\av.exe
+    PortableCommandAlias: av
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/SinghGurjot01-Code/AVON/releases/download/v1.6.1/avon-v1.6.1-windows-x86_64.zip
+    InstallerSha256: 567123A8617D7E8DF1467626041DCF0FBA83C13A85AFEBD23671FB91CE2565C9
+ManifestType: installer
+ManifestVersion: 1.6.0
