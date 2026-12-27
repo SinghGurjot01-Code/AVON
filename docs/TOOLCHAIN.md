@@ -47,6 +47,6 @@ python tools/test/fuzz_compiler.py --av build/compiler/av.exe --iters 200 --seed
 
 ---
 
-## 5. AV Code (Future Official Editor)
+## 5. Editor Tooling
 
-During `v1.x`, editor tooling focuses on the published VS Code extension (`LaRoft.avon-lang`) powered by pure-AVON `av lsp` (diagnostics, warnings, hover, definition, references, rename, formatting, and completions). Packaging a dedicated Code - OSS based **AV Code** distribution remains planned post-`v1.9.0` once compiler and ecosystem APIs stabilize for `v2.0.0`.
+AVON's official editor integration is the published VS Code extension (`LaRoft.avon-lang`, MIT) powered by pure-AVON `av lsp` (diagnostics, warnings, hover, definition, references, rename, formatting, and completions). A separate Code - OSS editor distribution is intentionally deferred so engineering stays focused on the compiler, standard library, and language tooling.

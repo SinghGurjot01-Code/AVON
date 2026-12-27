@@ -54,7 +54,7 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 | **v1.8.1** | **Ergonomics & Basics Polish** | **Completed** | Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`), nested block comments (`/* /* */ */`), raw strings (`r"..."`), multi-line strings (`"""..."""`), hex/Unicode escapes (`\xHH`, `\u{...}`), formatter preservation, and `524,288`-token arena (`417/417` tests, SHA-256 fixpoint `1,407,488 B`). |
 | **v1.9.0** | **Ecosystem Stabilization** | **Completed** | `av target list` / `av target info <t>` / `av doctor`, reproducible pure-AVON FIPS 180-4 SHA-256 `av.lock` pinning, 24th stdlib module `std.json` (`enum JsonValue` + `JsonDoc` parser/serializer), deterministic compiler fuzz harness `tools/test/fuzz_compiler.py` (`80 cases, 0 crashes`), and `docs/TOOLCHAIN.md` (`421/421` tests, SHA-256 fixpoint `1,418,240 B`). |
 | **v2.0.0** | **AVON Platform** | **Completed** | Frozen `v2.0.0` spec & 24-module stdlib docs, 3 working flagship apps (`apps/avon_store`, `apps/avon_server`, `apps/avon_desk`), full version sync across all 7 compiler/packaging files, 170-case fuzz pass (`0` crashes) (`425/425` tests, SHA-256 fixpoint `1,418,240 B`). |
-| **Post-v2.0** | **Independent Validation & AV Code** | **Next** | Physical Pi / Cortex-M silicon hardware tests, `wasm32` WASI & indirect calls, external repos & continuous fuzzing, website/npm rollout, and optional `AV Code` (Code - OSS) preview. |
+| **Post-v2.0** | **Independent Validation** | **Next** | Physical Pi / Cortex-M silicon hardware tests, `wasm32` WASI & indirect calls, external repos & continuous fuzzing, website/npm rollout, and debug symbols / DAP support for `LaRoft.avon-lang`. |
 
 ---
 

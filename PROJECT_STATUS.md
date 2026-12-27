@@ -79,4 +79,4 @@
 
 ## 4. Next Milestone (Post-`v2.0.0`)
 
-Independent validation (physical Raspberry Pi / Cortex-M silicon testing, external repos & long-running fuzzing), `wasm32` WASI/indirect-calls/block-freeing, website/docs/npm `2.0.0` rollout, and optional `AV Code` (Code - OSS based) preview.
+Independent validation (physical Raspberry Pi / Cortex-M silicon testing, external repos & long-running fuzzing), `wasm32` WASI/indirect-calls/block-freeing, and website/docs/npm `2.0.0` rollout.
