@@ -3,6 +3,33 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.8.1] — 2026-12-27 (Ergonomics & Basics Polish — Compound Assignment, Nested Block Comments, Raw/Multi-Line Strings & `\xHH`/`\u{...}` Escapes)
+
+### Added
+- **Compound Assignment Operators ([compiler/lexer/lexer.av](compiler/lexer/lexer.av), [compiler/parser/parser.av](compiler/parser/parser.av)):**
+  - Added `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` (tokens `71`–`80`) for `mut` variables, array/slice/vec indices, struct fields, and mutable references/pointers.
+  - Desugared in the parser to `lhs = lhs <op> (rhs)` with full type inference, immutability (`E020`), borrow, bounds, and checked overflow traps across all 7 backends. *(Avoid side-effecting calls inside LHS index expressions.)*
+- **Nested Block Comments ([compiler/lexer/lexer.av](compiler/lexer/lexer.av), [compiler/fmt/fmt.av](compiler/fmt/fmt.av)):**
+  - Block comments now track nesting depth (`/* outer /* inner */ outer */`), reporting `error[E014]` when an outer comment is left unclosed.
+- **Raw (`r"..."`) & Multi-Line (`"""..."""`) String Literals ([compiler/lexer/lexer.av](compiler/lexer/lexer.av), [compiler/fmt/fmt.av](compiler/fmt/fmt.av)):**
+  - Raw strings preserve backslashes and newlines verbatim with zero escape processing.
+  - Multi-line strings support full escape processing and normalize `CRLF`/`CR` line endings to `LF` for reproducible cross-platform output.
+  - Updated shared formatter (`av fmt` & `av lsp`) to preserve raw/multi-line string contents and indentation verbatim and track nested block comment depth.
+- **Hex & Unicode Escape Sequences ([compiler/lexer/lexer.av](compiler/lexer/lexer.av), [compiler/parser/parser.av](compiler/parser/parser.av)):**
+  - Added `\xHH` (raw byte) and `\u{...}` (1–6 hex digits, UTF-8 encoded in strings / scalar codepoint in `char` literals, rejecting surrogates `0xD800`–`0xDFFF` and values `> 0x10FFFF` with `error[E003]`) across `"..."`, `"""..."""`, `f"..."`, and `'...'`.
+
+### Changed
+- **Expanded Token Buffer (`262,144` → `524,288` tokens, 32 MiB):** Doubled token arena in [bootstrap/stage2/av2.av](bootstrap/stage2/av2.av), [compiler/types/types.av](compiler/types/types.av), and [compiler/lexer/lexer.av](compiler/lexer/lexer.av).
+- **Updated [ROADMAP.md](ROADMAP.md) & [docs/SYNTAX.md](docs/SYNTAX.md):** Synced `v1.6.1`–`v1.8.1` milestones and recorded permanent AVON design decisions (no `try`/`catch`, no class inheritance, no `Any`/runtime reflection).
+- **Synchronized Version Metadata to `1.8.1`:** Updated `compiler/main.av`, `compiler/lsp/lsp.av`, `dist/npm/package.json`, `editors/vscode/package.json`, `installer/avon_setup.iss`, `tools/scripts/install.ps1`, and `tools/build/package_release.ps1`.
+
+### Verified Builds & Tests
+- **Stage 3 (`av.exe`):** `304/304 passed, 0 failed` (`0` warnings under `--deny-warnings`), `1,407,488 B`, SHA-256 `B4FAF9BFF58AABBC392324E4F5ACA6E2CCEAD251EB65666C3863C5A32FED7532` (`gen2 == gen3`).
+- **Stage 1 (`av1`):** `113/113 passed, 0 failed` (**417/417 combined**).
+- **Stage 2 (`av2.exe`):** `984,576 B`, SHA-256 `7C9AAF7BA5FCF2FD9C61FE763A7E2170CF0099CCF49508118F55ABE9F85C2149`.
+- **Linux x86-64 (`av_linux_x64`):** `1,412,512 B`, SHA-256 `D96FCDF02A68C6B1A733B30A39B45E2371439EFA928F78FE0DE77CD2692A8456`.
+- **Linux ARM64 (`av_linux_arm64`):** `1,838,304 B`, SHA-256 `526207E8A0E1D39670ADEE1C6616EA065A85FBC3B887BA9AAE4788C460F96E7F`.
+
 ## [1.8.0] — 2026-12-27 (AVON Mobile & Web — Pure-AVON WebAssembly `wasm32` Binary Emitter, Zero-Import `--freestanding` Wasm & Node.js Live CI)
 
 ### Added

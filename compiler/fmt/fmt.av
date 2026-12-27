@@ -12,7 +12,9 @@ pub fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
     mut i: i64 = 0
     mut indent: i64 = 0
     mut blank_run: i64 = 0
-    mut in_blk_cmt = false
+    mut blk_depth: i64 = 0
+    mut in_ml_str = false
+    mut in_raw_str = false
     mut emitted_any = false
 
     while i < n {
@@ -22,6 +24,63 @@ pub fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
         mut le = i
         if le > ls && u8_get(src, le - 1) == 13 { le = le - 1 }
         if i < n && u8_get(src, i) == 10 { i = i + 1 }
+
+        // Preserve lines inside multi-line or raw strings verbatim (no trim/indent)
+        if in_ml_str || in_raw_str {
+            mut p = ls
+            while p < le {
+                let ch = u8_get(src, p)
+                mut n1: i64 = 0
+                mut n2: i64 = 0
+                if p + 1 < le { n1 = u8_get(src, p + 1) }
+                if p + 2 < le { n2 = u8_get(src, p + 2) }
+                if in_ml_str {
+                    if ch == 92 && p + 1 < le {
+                        op = fmt_put(out, op, cap, ch)
+                        op = fmt_put(out, op, cap, n1)
+                        p = p + 2
+                    } else if ch == 34 && n1 == 34 && n2 == 34 {
+                        op = fmt_put(out, op, cap, 34)
+                        op = fmt_put(out, op, cap, 34)
+                        op = fmt_put(out, op, cap, 34)
+                        in_ml_str = false
+                        p = p + 3
+                        // Continue formatting the remainder of this line normally
+                        break
+                    } else {
+                        op = fmt_put(out, op, cap, ch)
+                        p = p + 1
+                    }
+                } else {
+                    op = fmt_put(out, op, cap, ch)
+                    p = p + 1
+                    if ch == 34 {
+                        in_raw_str = false
+                        break
+                    }
+                }
+            }
+            if in_ml_str || in_raw_str {
+                op = fmt_put(out, op, cap, 10)
+                continue
+            }
+            // Tail after closing """ or " on the same line: copy trimmed trailing spaces
+            mut te = le
+            while te > p && (u8_get(src, te - 1) == 32 || u8_get(src, te - 1) == 9) { te = te - 1 }
+            mut opens2: i64 = 0
+            mut closes2: i64 = 0
+            while p < te {
+                let ch = u8_get(src, p)
+                op = fmt_put(out, op, cap, ch)
+                if ch == 123 { opens2 = opens2 + 1 }
+                else if ch == 125 { closes2 = closes2 + 1 }
+                p = p + 1
+            }
+            op = fmt_put(out, op, cap, 10)
+            indent = indent + opens2 - closes2
+            if indent < 0 { indent = 0 }
+            continue
+        }
 
         // Trim leading and trailing spaces/tabs
         mut s0 = ls
@@ -41,7 +100,7 @@ pub fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
 
         // Dedent for leading '}'
         mut lead_close: i64 = 0
-        if !in_blk_cmt {
+        if blk_depth == 0 {
             mut k = s0
             while k < e0 && u8_get(src, k) == 125 {
                 lead_close = lead_close + 1
@@ -70,22 +129,57 @@ pub fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
         while p < e0 {
             let ch = u8_get(src, p)
             mut nxt: i64 = 0
+            mut nxt2: i64 = 0
             if p + 1 < e0 { nxt = u8_get(src, p + 1) }
+            if p + 2 < e0 { nxt2 = u8_get(src, p + 2) }
 
             if in_lcmt {
                 op = fmt_put(out, op, cap, ch)
                 p = p + 1
                 continue
             }
-            if in_blk_cmt {
-                op = fmt_put(out, op, cap, ch)
-                if ch == 42 && nxt == 47 {
+            if blk_depth > 0 {
+                if ch == 47 && nxt == 42 {
                     op = fmt_put(out, op, cap, 47)
-                    in_blk_cmt = false
+                    op = fmt_put(out, op, cap, 42)
+                    blk_depth = blk_depth + 1
+                    p = p + 2
+                } else if ch == 42 && nxt == 47 {
+                    op = fmt_put(out, op, cap, 42)
+                    op = fmt_put(out, op, cap, 47)
+                    blk_depth = blk_depth - 1
                     p = p + 2
                 } else {
+                    op = fmt_put(out, op, cap, ch)
                     p = p + 1
                 }
+                continue
+            }
+            if in_ml_str {
+                if ch == 92 && p + 1 < e0 {
+                    op = fmt_put(out, op, cap, ch)
+                    op = fmt_put(out, op, cap, nxt)
+                    p = p + 2
+                } else if ch == 34 && nxt == 34 && nxt2 == 34 {
+                    op = fmt_put(out, op, cap, 34)
+                    op = fmt_put(out, op, cap, 34)
+                    op = fmt_put(out, op, cap, 34)
+                    in_ml_str = false
+                    p = p + 3
+                } else {
+                    op = fmt_put(out, op, cap, ch)
+                    p = p + 1
+                }
+                prev_ws = false
+                prev_ch = ch
+                continue
+            }
+            if in_raw_str {
+                op = fmt_put(out, op, cap, ch)
+                p = p + 1
+                if ch == 34 { in_raw_str = false }
+                prev_ws = false
+                prev_ch = ch
                 continue
             }
             if in_str {
@@ -123,9 +217,28 @@ pub fn fmt_source(src: i64, n: i64, out: i64, cap: i64) -> i64 {
                 continue
             }
             if ch == 47 && nxt == 42 {
-                in_blk_cmt = true
+                blk_depth = blk_depth + 1
                 op = fmt_put(out, op, cap, 47)
                 op = fmt_put(out, op, cap, 42)
+                p = p + 2
+                continue
+            }
+            if ch == 34 && nxt == 34 && nxt2 == 34 {
+                in_ml_str = true
+                op = fmt_put(out, op, cap, 34)
+                op = fmt_put(out, op, cap, 34)
+                op = fmt_put(out, op, cap, 34)
+                prev_ws = false
+                prev_ch = 34
+                p = p + 3
+                continue
+            }
+            if ch == 114 && nxt == 34 {
+                in_raw_str = true
+                op = fmt_put(out, op, cap, 114)
+                op = fmt_put(out, op, cap, 34)
+                prev_ws = false
+                prev_ch = 34
                 p = p + 2
                 continue
             }

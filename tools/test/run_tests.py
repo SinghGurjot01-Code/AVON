@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V180 = "avon 1.8." in _ver_out
+    IS_V181 = "avon 1.8.1" in _ver_out
+    IS_V180 = IS_V181 or ("avon 1.8." in _ver_out)
     IS_V170 = IS_V180 or ("avon 1.7." in _ver_out)
     IS_V160 = IS_V170 or ("avon 1.6." in _ver_out)
     IS_V150 = IS_V160 or ("avon 1.5." in _ver_out)
@@ -5139,7 +5140,8 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        assert '"hal"' in lsp_src and ('1.8.0' in lsp_src if IS_V180 else '1.7.0' in lsp_src)
+                                                        exp_lsp = '1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')
+                                                        assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
                                                         return "std.hal (23rd module) + av lsp completion ok"
@@ -5241,6 +5243,150 @@ deny_warnings = true
                                                         test("v180/wasm32_freestanding_zero_imports", t_v180_wasm32_freestanding_zero_imports)
                                                         test("v180/wasm32_strings_vec_floats", t_v180_wasm32_strings_vec_floats)
                                                         test("v180/wasm32_e115_and_docs", t_v180_wasm32_e115_and_docs)
+
+                                                    def t_v181_compound_assign_all_ops():
+                                                        src = os.path.join(OUT_DIR, "v181_comp.av")
+                                                        exe = os.path.join(OUT_DIR, "v181_comp.exe")
+                                                        code = (
+                                                            "struct Counter { n: i64 }\n"
+                                                            "fn main() {\n"
+                                                            "    mut x: i64 = 10\n"
+                                                            "    x += 5\n"
+                                                            "    x -= 3\n"
+                                                            "    x *= 4\n"
+                                                            "    x /= 6\n"
+                                                            "    x %= 5\n"
+                                                            "    print(x)\n"
+                                                            "    mut b: i64 = 6\n"
+                                                            "    b &= 3\n"
+                                                            "    b |= 12\n"
+                                                            "    b ^= 5\n"
+                                                            "    b <<= 2\n"
+                                                            "    b >>= 1\n"
+                                                            "    print(b)\n"
+                                                            "    mut arr: [i64; 2] = [10, 20]\n"
+                                                            "    arr[1] += 7\n"
+                                                            "    print(arr[1])\n"
+                                                            "    mut c = Counter { n: 40 }\n"
+                                                            "    c.n += 2\n"
+                                                            "    print(c.n)\n"
+                                                            "    mut p = &mut x\n"
+                                                            "    *p += 97\n"
+                                                            "    print(x)\n"
+                                                            "}\n"
+                                                        )
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0, (rr.stdout, rr.stderr)
+                                                        assert rr.stdout.strip().splitlines() == ["3", "22", "27", "42", "100"], rr.stdout
+                                                        # Negative: immutable E020
+                                                        bad = os.path.join(OUT_DIR, "v181_comp_bad.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let x = 1\n    x += 2\n}\n")
+                                                        rb = run([AV_EXE, "check", bad])
+                                                        assert rb.returncode != 0 and "E020" in (rb.stdout + rb.stderr), (rb.stdout, rb.stderr)
+                                                        # Overflow trap still fires
+                                                        ovf = os.path.join(OUT_DIR, "v181_comp_ovf.av")
+                                                        ovfe = os.path.join(OUT_DIR, "v181_comp_ovf.exe")
+                                                        with open(ovf, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    mut x: i32 = 2147483647\n    x += 1\n    print(x)\n}\n")
+                                                        assert run([AV_EXE, "build", ovf, "-o", ovfe]).returncode == 0
+                                                        assert run([ovfe]).returncode == 101
+                                                        return "all 10 op= + array/struct/deref + E020 + overflow trap 101 ok"
+
+                                                    def t_v181_nested_block_comments():
+                                                        src = os.path.join(OUT_DIR, "v181_cmt.av")
+                                                        exe = os.path.join(OUT_DIR, "v181_cmt.exe")
+                                                        code = (
+                                                            "/* outer\n"
+                                                            "   /* inner /* deep */ still inner */\n"
+                                                            "   back outer */\n"
+                                                            "fn main() {\n"
+                                                            "    let v = /* inline /* 1 */ + */ 42\n"
+                                                            "    print(v)\n"
+                                                            "}\n"
+                                                        )
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        assert run([AV_EXE, "build", src, "-o", exe]).returncode == 0
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "42", rr.stdout
+                                                        # Negative: unclosed nested comment -> E014
+                                                        bad = os.path.join(OUT_DIR, "v181_cmt_bad.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write("/* outer /* inner */\nfn main() {}\n")
+                                                        rb = run([AV_EXE, "check", bad])
+                                                        assert rb.returncode != 0 and "E014" in (rb.stdout + rb.stderr), (rb.stdout, rb.stderr)
+                                                        return "nested /* /* */ */ (3-deep) + inline + E014 unclosed ok"
+
+                                                    def t_v181_raw_and_multiline_strings():
+                                                        src = os.path.join(OUT_DIR, "v181_str.av")
+                                                        exe = os.path.join(OUT_DIR, "v181_str.exe")
+                                                        code = (
+                                                            'fn main() {\n'
+                                                            '    let p = r"C:\\new\\tab\\path"\n'
+                                                            '    print(p)\n'
+                                                            '    let ml = """line1\r\n'
+                                                            '  indented\r\n'
+                                                            'line3"""\n'
+                                                            '    print(ml)\n'
+                                                            '}\n'
+                                                        )
+                                                        with open(src, "wb") as f:
+                                                            f.write(code.encode("utf-8"))
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0, (rr.stdout, rr.stderr)
+                                                        lines = rr.stdout.replace("\r\n", "\n").split("\n")
+                                                        assert lines[:4] == ["C:\\new\\tab\\path", "line1", "  indented", "line3"], lines
+                                                        # Formatter preserves raw + multi-line indentation and is idempotent
+                                                        fmt_src = os.path.join(OUT_DIR, "v181_fmt.av")
+                                                        with open(fmt_src, "w", encoding="utf-8", newline="\n") as f:
+                                                            f.write('/* a /* b */\nc */\nfn main() {\n    let p = r"C:\\a\\b"\n    let ml = """x\n  y\nz"""\n    let rm = r"p\n  q"\n    print(p)\n    print(ml)\n    print(rm)\n}\n')
+                                                        rf = run([AV_EXE, "fmt", "--check", fmt_src])
+                                                        assert rf.returncode == 0, (rf.stdout, rf.stderr)
+                                                        return 'r"..." + """...""" (CRLF->LF) + av fmt --check ok'
+
+                                                    def t_v181_hex_and_unicode_escapes():
+                                                        src = os.path.join(OUT_DIR, "v181_esc.av")
+                                                        exe = os.path.join(OUT_DIR, "v181_esc.exe")
+                                                        code = (
+                                                            'fn main() {\n'
+                                                            '    print("\\x41\\x42\\x21")\n'
+                                                            '    print("\\u{41}\\u{00E9}\\u{2603}\\u{1F600}")\n'
+                                                            "    let c1: char = '\\x5A'\n"
+                                                            "    let c2: char = '\\u{0059}'\n"
+                                                            '    print(c1)\n'
+                                                            '    print(c2)\n'
+                                                            '    print(f"hi \\x37 \\u{21}")\n'
+                                                            '}\n'
+                                                        )
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = subprocess.run([exe], capture_output=True)
+                                                        assert rr.returncode == 0, rr.stderr
+                                                        exp = "AB!\nA\u00e9\u2603\U0001f600\nZ\nY\nhi 7 !\n".encode("utf-8")
+                                                        got = rr.stdout.replace(b"\r\n", b"\n")
+                                                        assert got == exp, (got, exp)
+                                                        for idx_b, bad_lit in enumerate(['"\\xGG"', '"\\x4"', '"\\u{}"', '"\\u{D800}"', '"\\u{110000}"']):
+                                                            bp = os.path.join(OUT_DIR, f"v181_esc_bad_{idx_b}.av")
+                                                            with open(bp, "w", encoding="utf-8") as f:
+                                                                f.write(f"fn main() {{ print({bad_lit}) }}\n")
+                                                            rb = run([AV_EXE, "check", bp])
+                                                            assert rb.returncode != 0 and "E003" in (rb.stdout + rb.stderr), (bad_lit, rb.stdout, rb.stderr)
+                                                        return "\\xHH + \\u{...} UTF-8 (1..4B) + char + f-string + 5 E003 checks ok"
+
+                                                    if IS_V181:
+                                                        test("v181/compound_assign_all_ops", t_v181_compound_assign_all_ops)
+                                                        test("v181/nested_block_comments", t_v181_nested_block_comments)
+                                                        test("v181/raw_and_multiline_strings", t_v181_raw_and_multiline_strings)
+                                                        test("v181/hex_and_unicode_escapes", t_v181_hex_and_unicode_escapes)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

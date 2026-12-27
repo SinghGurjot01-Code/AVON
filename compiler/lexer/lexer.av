@@ -49,7 +49,7 @@ pub fn kw_lookup(p: i64, n: i64) -> i64 {
 
 pub fn tok_emit(s: i64, kind: i64, line: i64, col: i64, len: i64, val: i64) -> bool {
     let cnt = gget(s, 32)
-    if cnt >= 262144 {
+    if cnt >= 524288 {
         diag_err(s, "E013", "token buffer capacity exceeded")
         return false
     }
@@ -72,6 +72,55 @@ pub fn decode_escape(ch: i64) -> i64 {
     if ch == 39 { return 39 }    // \'
     if ch == 48 { return 0 }     // \0
     return -1
+}
+
+pub fn esc_hex_byte(src: i64, pos: i64, slen: i64) -> i64 {
+    if pos + 1 >= slen { return -1 }
+    let h1 = hex_val(u8_get(src, pos))
+    let h2 = hex_val(u8_get(src, pos + 1))
+    if h1 < 0 || h2 < 0 { return -1 }
+    return __bit_or(__bit_shl(h1, 4), h2)
+}
+
+pub fn esc_unicode_cp(src: i64, pos: i64, slen: i64, out_end: i64) -> i64 {
+    if pos >= slen || u8_get(src, pos) != 123 { return -1 }
+    mut p = pos + 1
+    mut cp: i64 = 0
+    mut nd: i64 = 0
+    while p < slen && u8_get(src, p) != 125 {
+        let d = hex_val(u8_get(src, p))
+        if d < 0 || nd >= 6 { return -1 }
+        cp = __bit_or(__bit_shl(cp, 4), d)
+        nd = nd + 1
+        p = p + 1
+    }
+    if nd == 0 || p >= slen || u8_get(src, p) != 125 { return -1 }
+    if cp > 1114111 || (cp >= 55296 && cp <= 57343) { return -1 }
+    i64_set(out_end, 0, p + 1)
+    return cp
+}
+
+pub fn utf8_put_cp(sraw: i64, rpos: i64, cp: i64) -> i64 {
+    if cp < 128 {
+        u8_set(sraw, rpos, cp)
+        return rpos + 1
+    }
+    if cp < 2048 {
+        u8_set(sraw, rpos, __bit_or(192, __bit_shr(cp, 6)))
+        u8_set(sraw, rpos + 1, __bit_or(128, __bit_and(cp, 63)))
+        return rpos + 2
+    }
+    if cp < 65536 {
+        u8_set(sraw, rpos, __bit_or(224, __bit_shr(cp, 12)))
+        u8_set(sraw, rpos + 1, __bit_or(128, __bit_and(__bit_shr(cp, 6), 63)))
+        u8_set(sraw, rpos + 2, __bit_or(128, __bit_and(cp, 63)))
+        return rpos + 3
+    }
+    u8_set(sraw, rpos, __bit_or(240, __bit_shr(cp, 18)))
+    u8_set(sraw, rpos + 1, __bit_or(128, __bit_and(__bit_shr(cp, 12), 63)))
+    u8_set(sraw, rpos + 2, __bit_or(128, __bit_and(__bit_shr(cp, 6), 63)))
+    u8_set(sraw, rpos + 3, __bit_or(128, __bit_and(cp, 63)))
+    return rpos + 4
 }
 
 pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
@@ -108,14 +157,22 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
             let sc = col
             i = i + 2
             col = col + 2
+            mut depth: i64 = 1
             mut closed = false
             while i < slen {
                 let c2 = u8_get(src, i)
-                if c2 == 42 && i + 1 < slen && u8_get(src, i + 1) == 47 {
+                if c2 == 47 && i + 1 < slen && u8_get(src, i + 1) == 42 {
+                    depth = depth + 1
                     i = i + 2
                     col = col + 2
-                    closed = true
-                    break
+                } else if c2 == 42 && i + 1 < slen && u8_get(src, i + 1) == 47 {
+                    depth = depth - 1
+                    i = i + 2
+                    col = col + 2
+                    if depth == 0 {
+                        closed = true
+                        break
+                    }
                 } else if c2 == 13 {
                     i = i + 1
                     if i < slen && u8_get(src, i) == 10 { i = i + 1 }
@@ -134,6 +191,83 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
                 diag_at(s, "E014", "unterminated block comment", sl, sc)
                 return false
             }
+        } else if ch == 34 && i + 2 < slen && u8_get(src, i + 1) == 34 && u8_get(src, i + 2) == 34 {
+            // Multi-line string literal: """...""" (normalizes CRLF/CR to LF)
+            let sl = line
+            let sc = col
+            let raw_start = gget(s, 48)
+            mut rpos = raw_start
+            i = i + 3
+            col = col + 3
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 34 && i + 2 < slen && u8_get(src, i + 1) == 34 && u8_get(src, i + 2) == 34 {
+                    i = i + 3
+                    col = col + 3
+                    closed = true
+                    break
+                } else if c2 == 13 {
+                    u8_set(sraw, rpos, 10)
+                    rpos = rpos + 1
+                    i = i + 1
+                    if i < slen && u8_get(src, i) == 10 { i = i + 1 }
+                    line = line + 1
+                    col = 1
+                } else if c2 == 10 {
+                    u8_set(sraw, rpos, 10)
+                    rpos = rpos + 1
+                    i = i + 1
+                    line = line + 1
+                    col = 1
+                } else if c2 == 92 {
+                    if i + 1 >= slen { break }
+                    let ec = u8_get(src, i + 1)
+                    if ec == 120 {
+                        let hv = esc_hex_byte(src, i + 2, slen)
+                        if hv < 0 {
+                            diag_at(s, "E003", "invalid \\xHH escape sequence in literal", line, col)
+                            return false
+                        }
+                        u8_set(sraw, rpos, hv)
+                        rpos = rpos + 1
+                        i = i + 4
+                        col = col + 4
+                    } else if ec == 117 {
+                        let end_buf = gget(s, 408)
+                        let cp = esc_unicode_cp(src, i + 2, slen, end_buf)
+                        if cp < 0 {
+                            diag_at(s, "E003", "invalid \\u{...} escape sequence in literal", line, col)
+                            return false
+                        }
+                        rpos = utf8_put_cp(sraw, rpos, cp)
+                        let ni = i64_get(end_buf, 0)
+                        col = col + (ni - i)
+                        i = ni
+                    } else {
+                        let esc = decode_escape(ec)
+                        if esc < 0 {
+                            diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                            return false
+                        }
+                        u8_set(sraw, rpos, esc)
+                        rpos = rpos + 1
+                        i = i + 2
+                        col = col + 2
+                    }
+                } else {
+                    u8_set(sraw, rpos, c2)
+                    rpos = rpos + 1
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_at(s, "E002", "unterminated multi-line string literal", sl, sc)
+                return false
+            }
+            gset(s, 48, rpos)
+            if !tok_emit(s, 3, sl, sc, rpos - raw_start, raw_start) { return false }
         } else if ch == 34 {
             let sl = line
             let sc = col
@@ -153,15 +287,39 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
                     break
                 } else if c2 == 92 {
                     if i + 1 >= slen { break }
-                    let esc = decode_escape(u8_get(src, i + 1))
-                    if esc < 0 {
-                        diag_at(s, "E003", "invalid escape sequence in literal", line, col)
-                        return false
+                    let ec = u8_get(src, i + 1)
+                    if ec == 120 {
+                        let hv = esc_hex_byte(src, i + 2, slen)
+                        if hv < 0 {
+                            diag_at(s, "E003", "invalid \\xHH escape sequence in literal", line, col)
+                            return false
+                        }
+                        u8_set(sraw, rpos, hv)
+                        rpos = rpos + 1
+                        i = i + 4
+                        col = col + 4
+                    } else if ec == 117 {
+                        let end_buf = gget(s, 408)
+                        let cp = esc_unicode_cp(src, i + 2, slen, end_buf)
+                        if cp < 0 {
+                            diag_at(s, "E003", "invalid \\u{...} escape sequence in literal", line, col)
+                            return false
+                        }
+                        rpos = utf8_put_cp(sraw, rpos, cp)
+                        let ni = i64_get(end_buf, 0)
+                        col = col + (ni - i)
+                        i = ni
+                    } else {
+                        let esc = decode_escape(ec)
+                        if esc < 0 {
+                            diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                            return false
+                        }
+                        u8_set(sraw, rpos, esc)
+                        rpos = rpos + 1
+                        i = i + 2
+                        col = col + 2
                     }
-                    u8_set(sraw, rpos, esc)
-                    rpos = rpos + 1
-                    i = i + 2
-                    col = col + 2
                 } else {
                     u8_set(sraw, rpos, c2)
                     rpos = rpos + 1
@@ -171,6 +329,52 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
             }
             if !closed {
                 diag_at(s, "E002", "unterminated string literal", sl, sc)
+                return false
+            }
+            gset(s, 48, rpos)
+            if !tok_emit(s, 3, sl, sc, rpos - raw_start, raw_start) { return false }
+        } else if ch == 114 && i + 1 < slen && u8_get(src, i + 1) == 34 {
+            // Raw string literal: r"..." (no escape processing, preserves raw bytes)
+            let sl = line
+            let sc = col
+            let raw_start = gget(s, 48)
+            mut rpos = raw_start
+            i = i + 2
+            col = col + 2
+            mut closed = false
+            while i < slen {
+                let c2 = u8_get(src, i)
+                if c2 == 34 {
+                    i = i + 1
+                    col = col + 1
+                    closed = true
+                    break
+                } else if c2 == 13 {
+                    u8_set(sraw, rpos, 13)
+                    rpos = rpos + 1
+                    i = i + 1
+                    if i < slen && u8_get(src, i) == 10 {
+                        u8_set(sraw, rpos, 10)
+                        rpos = rpos + 1
+                        i = i + 1
+                    }
+                    line = line + 1
+                    col = 1
+                } else if c2 == 10 {
+                    u8_set(sraw, rpos, 10)
+                    rpos = rpos + 1
+                    i = i + 1
+                    line = line + 1
+                    col = 1
+                } else {
+                    u8_set(sraw, rpos, c2)
+                    rpos = rpos + 1
+                    i = i + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_at(s, "E002", "unterminated raw string literal", sl, sc)
                 return false
             }
             gset(s, 48, rpos)
@@ -190,13 +394,34 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
                     diag_at(s, "E002", "unterminated char literal", sl, sc)
                     return false
                 }
-                cv = decode_escape(u8_get(src, i + 1))
-                if cv < 0 {
-                    diag_at(s, "E003", "invalid escape sequence in literal", line, col)
-                    return false
+                let ec = u8_get(src, i + 1)
+                if ec == 120 {
+                    cv = esc_hex_byte(src, i + 2, slen)
+                    if cv < 0 {
+                        diag_at(s, "E003", "invalid \\xHH escape sequence in literal", line, col)
+                        return false
+                    }
+                    i = i + 4
+                    col = col + 4
+                } else if ec == 117 {
+                    let end_buf = gget(s, 408)
+                    cv = esc_unicode_cp(src, i + 2, slen, end_buf)
+                    if cv < 0 {
+                        diag_at(s, "E003", "invalid \\u{...} escape sequence in literal", line, col)
+                        return false
+                    }
+                    let ni = i64_get(end_buf, 0)
+                    col = col + (ni - i)
+                    i = ni
+                } else {
+                    cv = decode_escape(ec)
+                    if cv < 0 {
+                        diag_at(s, "E003", "invalid escape sequence in literal", line, col)
+                        return false
+                    }
+                    i = i + 2
+                    col = col + 2
                 }
-                i = i + 2
-                col = col + 2
             } else {
                 i = i + 1
                 col = col + 1
@@ -398,12 +623,25 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 16, sl, sc, 1, 0) { return false } }
             }
             else if ch == 44 { i = i + 1; col = col + 1; if !tok_emit(s, 43, sl, sc, 1, 0) { return false } }
-            else if ch == 43 { i = i + 1; col = col + 1; if !tok_emit(s, 19, sl, sc, 1, 0) { return false } }
-            else if ch == 42 { i = i + 1; col = col + 1; if !tok_emit(s, 20, sl, sc, 1, 0) { return false } }
-            else if ch == 47 { i = i + 1; col = col + 1; if !tok_emit(s, 21, sl, sc, 1, 0) { return false } }
-            else if ch == 37 { i = i + 1; col = col + 1; if !tok_emit(s, 22, sl, sc, 1, 0) { return false } }
+            else if ch == 43 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 71, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 19, sl, sc, 1, 0) { return false } }
+            }
+            else if ch == 42 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 73, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 20, sl, sc, 1, 0) { return false } }
+            }
+            else if ch == 47 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 74, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 21, sl, sc, 1, 0) { return false } }
+            }
+            else if ch == 37 {
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 75, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 22, sl, sc, 1, 0) { return false } }
+            }
             else if ch == 45 {
                 if nxt == 62 { i = i + 2; col = col + 2; if !tok_emit(s, 44, sl, sc, 2, 0) { return false } }
+                else if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 72, sl, sc, 2, 0) { return false } }
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 18, sl, sc, 1, 0) { return false } }
             } else if ch == 61 {
                 if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 23, sl, sc, 2, 0) { return false } }
@@ -414,20 +652,29 @@ pub fn lex_range(s: i64, start_off: i64, range_len: i64) -> bool {
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 31, sl, sc, 1, 0) { return false } }
             } else if ch == 60 {
                 if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 26, sl, sc, 2, 0) { return false } }
-                else if nxt == 60 { i = i + 2; col = col + 2; if !tok_emit(s, 54, sl, sc, 2, 0) { return false } }
+                else if nxt == 60 {
+                    if i + 2 < slen && u8_get(src, i + 2) == 61 { i = i + 3; col = col + 3; if !tok_emit(s, 79, sl, sc, 3, 0) { return false } }
+                    else { i = i + 2; col = col + 2; if !tok_emit(s, 54, sl, sc, 2, 0) { return false } }
+                }
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 25, sl, sc, 1, 0) { return false } }
             } else if ch == 62 {
                 if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 28, sl, sc, 2, 0) { return false } }
-                else if nxt == 62 { i = i + 2; col = col + 2; if !tok_emit(s, 55, sl, sc, 2, 0) { return false } }
+                else if nxt == 62 {
+                    if i + 2 < slen && u8_get(src, i + 2) == 61 { i = i + 3; col = col + 3; if !tok_emit(s, 80, sl, sc, 3, 0) { return false } }
+                    else { i = i + 2; col = col + 2; if !tok_emit(s, 55, sl, sc, 2, 0) { return false } }
+                }
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 27, sl, sc, 1, 0) { return false } }
             } else if ch == 38 {
                 if nxt == 38 { i = i + 2; col = col + 2; if !tok_emit(s, 29, sl, sc, 2, 0) { return false } }
+                else if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 76, sl, sc, 2, 0) { return false } }
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 50, sl, sc, 1, 0) { return false } }
             } else if ch == 124 {
                 if nxt == 124 { i = i + 2; col = col + 2; if !tok_emit(s, 30, sl, sc, 2, 0) { return false } }
+                else if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 77, sl, sc, 2, 0) { return false } }
                 else { i = i + 1; col = col + 1; if !tok_emit(s, 51, sl, sc, 1, 0) { return false } }
             } else if ch == 94 {
-                i = i + 1; col = col + 1; if !tok_emit(s, 52, sl, sc, 1, 0) { return false }
+                if nxt == 61 { i = i + 2; col = col + 2; if !tok_emit(s, 78, sl, sc, 2, 0) { return false } }
+                else { i = i + 1; col = col + 1; if !tok_emit(s, 52, sl, sc, 1, 0) { return false } }
             } else if ch == 126 {
                 i = i + 1; col = col + 1; if !tok_emit(s, 53, sl, sc, 1, 0) { return false }
             } else if ch == 91 {

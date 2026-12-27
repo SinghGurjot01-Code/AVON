@@ -144,4 +144,30 @@ enum Status {
 - Opening `{` on the same line as `fn`, `if`, `else`, `for`, `while`, `struct`, `enum`.
 - No trailing semicolons at end of line.
 - Single trailing newline at EOF.
-- `av fmt` will enforce these rules once implemented `[planned — v0.7.0]`.
+- `av fmt` enforces these rules and preserves raw/multi-line string contents and nested block comments verbatim.
+
+---
+
+## 4. Ergonomic Additions (`v1.8.1`)
+
+Implemented in `compiler/lexer/lexer.av`, `compiler/parser/parser.av`, and `compiler/fmt/fmt.av`:
+
+### Compound Assignment
+Statement-level operators (non-chainable; desugared to `lhs = lhs <op> (rhs)` with full type, immutability `E020`, borrow, bounds, and checked overflow enforcement):
+- Arithmetic: `+=`, `-=`, `*=`, `/=`, `%=`
+- Bitwise: `&=`, `|=`, `^=`, `<<=`, `>>=`
+- Supported targets: `mut` variables (`x += 1`), array/slice/vec indices (`arr[i] += 1`), struct fields (`s.n += 1`), and mutable references/pointers (`*p += 1`).
+
+> Note: because compound assignment desugars `lhs op= rhs` to `lhs = lhs op (rhs)` in the parser, avoid side-effecting calls inside index expressions on the LHS.
+
+### Nested Block Comments
+`/* outer /* inner */ outer */` tracks nesting depth; an unclosed outer comment reports `error[E014]`.
+
+### Raw & Multi-Line Strings
+- **Raw strings (`r"..."`):** no escape processing (backslashes are literal bytes); may span multiple lines and preserve exact raw bytes.
+- **Multi-line strings (`"""..."""`):** may span multiple lines with full escape processing (`\n`, `\r`, `\t`, `\\`, `\"`, `\'`, `\0`, `\xHH`, `\u{...}`); normalizes `CRLF`/`CR` to `LF` for reproducible cross-platform output.
+
+### Hex & Unicode Escape Sequences
+Supported in `"..."`, `"""..."""`, `f"..."`, and char literals `'...'`:
+- `\xHH`: exactly two hexadecimal digits emitting one raw byte (`0x00`–`0xFF`).
+- `\u{...}`: 1–6 hexadecimal digits specifying a Unicode scalar value (`0x0000`–`0x10FFFF`, excluding surrogates `0xD800`–`0xDFFF`), encoded as UTF-8 in strings or stored as a codepoint in `char` literals. Invalid syntax or out-of-range values emit `error[E003]`.

@@ -48,25 +48,38 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 | **v1.4.0** | **Cross-Platform Foundation** | **Completed** | C ABI / FFI (`extern "C" "<library>"` Win64 dynamic tail-call thunks + `extern "C" fn` exports + `E114` target capability guard) & pure-AVON `std.ffi`, multi-target `av.toml` `[target.<triple>]` / `[profile.<name>]` / `--profile`, `av package --target` macOS `.app` & Linux `.deb` packaging, and ARM64 hardware atomics (`ldaxr`/`stlxr`) + Linux ARM64 `std.fs`/`std.time` parity tested live on `ubuntu-24.04-arm` (`396/396` tests, SHA-256 fixpoint `1,222,144 B`). |
 | **v1.5.0** | **AVON Core & Freestanding** | **Completed** | Core/std/platform separation (`docs/CORE_AND_FREESTANDING.md`), `--freestanding` zero-OS compilation mode (3-section PE32+ with zero `.idata`/DLL imports, ELF64 x86-64 with zero `syscall`, ARM64 with zero `svc #0` + bare-metal `ud2`/`brk #1` traps), `E115` compile-time OS/heap capability diagnostics, compile-time target constants (`TARGET_OS`/`ARCH`/`FREESTANDING`/`PTR_BITS`/`OS_ID`), and 18th stdlib module `std.alloc` (`Allocator`, `BumpBuffer`, `FixedPool`) (`401/401` tests, SHA-256 fixpoint `1,234,432 B`). |
 | **v1.6.0** | **AVON Pi** | **Completed** | Full `linux-arm64` syscall parity (`argc`/`argv`/`envp`, `getdents64`, `clone`/`execve`/`wait4`, `getcwd`, `fchmod 0755`, `__ioctl`, `__fd_*`), native `av_linux_arm64` host compiler with live Linux-ARM64-on-ARM64 fixpoint on `ubuntu-24.04-arm` CI, `av new --template app\|iot\|lib`, and Linux device-interface modules `std.gpio`, `std.i2c`, `std.spi`, `std.uart` *(physical Pi pin validation pending on-device)* (`405/405` tests, SHA-256 fixpoint `1,263,616 B`). |
-| **v1.7.0** | **AVON Embedded** | **Next** | Bare-metal ARM Cortex-M code generation, linker scripts, startup/interrupt integration, static/pool memory helpers, HAL/BSP, firmware generation — validated on real MCU hardware before declaring support. |
-| **v1.8.0** | **AVON Mobile & Web** | **Planned** | Android NDK/APK integration workflows, iOS target & Xcode/SDK framework packaging (macOS-hosted), and WebAssembly (`wasm32`) backend + JS interop (only claimed once live execution tests pass). |
-| **v1.9.0** | **Ecosystem Stabilization** | **Planned** | Toolchain/target component management (`av target add/list`, `av doctor`), reproducible dependency pinning, security & fuzz testing, complete reference docs, and `AV Code` (Code - OSS based) engineering prep. |
+| **v1.6.1** | **AVON Pi Patch** | **Completed** | Fixed ARM64 `#26` `getdents64` `SP`/`XZR` (`add sp, uxtx`), `IR_VEC_GROW` (`a64_load_x`), `eor #1` `N=1` bitmask (`0xD2400000`), and `b.hi` → `b.hs` bounds checks; added tri-platform GitHub Release pipeline (`windows-x86_64`, `linux-x86_64`, `linux-arm64`) with verified SHA-256 fixpoints across all 3 platforms (`405/405` tests). |
+| **v1.7.0** | **AVON Embedded** | **Completed** | Bare-metal ARM Cortex-M3 (`thumbv7m-none-eabi`, `target_os == 5`, `--freestanding`), custom zero-LLVM Thumb-2 backend (`compiler/codegen/codegen_thumb.av`), `EM_ARM(40)` ELF32 & raw Flash `.bin` writer (`compiler/linker/elf_arm_writer.av`) with 16-entry vector table, MMIO/halt core intrinsics (`#59`–`#63`), 23rd stdlib module `std.hal`, live QEMU `lm3s6965evb` CI *(physical silicon flashing pending hardware)* (`409/409` tests, SHA-256 fixpoint `1,320,448 B`). |
+| **v1.8.0** | **AVON Mobile & Web** | **Completed** | Pure-AVON zero-LLVM WebAssembly 1.0 MVP emitter (`wasm32`, `target_os == 6`, `compiler/linker/wasm_writer.av`) with native `i64`/`f64`, shadow stack, `memory.grow` bump heap, `br_table` CFG dispatch, `pub fn` exports, `"avon.print_*"` imports, zero-import `--freestanding` mode, AST arena doubled to `262,144` nodes, live Node.js `v24` CI (`413/413` tests, SHA-256 fixpoint `1,387,008 B`). |
+| **v1.8.1** | **Ergonomics & Basics Polish** | **In Progress** | Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`), nested block comments (`/* /* */ */`), raw strings (`r"..."`), multi-line strings (`"""..."""`), and hex/Unicode escapes (`\xHH`, `\u{...}`). |
+| **v1.9.0** | **Ecosystem Stabilization** | **Planned** | Stronger type inference, optional minimal `&dyn Trait` / `&mut dyn Trait` (plus library `enum Value` if needed), toolchain/target component management (`av target add/list`, `av doctor`), reproducible dependency pinning, security & fuzz testing, complete reference docs, and `AV Code` (Code - OSS based) engineering prep. |
 | **v2.0.0** | **AVON Platform** | **Planned** | Coherent, documented, validated native platform across all verified targets, reproducible builds, and optional `AV Code` preview (only if quality gates pass). |
-| **Post-v2.0** | **Independent Validation & Flagship Apps** | **Planned** | Third-party/independent compiler testing, hardware & fuzz validation, and 3–5 maintained flagship AVON applications (`AVON Server`, `AVON Store`, `AVON Desk`, `AVON IoT`, plus the AVON CLI/toolchain itself). |
+| **Post-v2.0** | **Independent Validation & Flagship Apps** | **Planned** | Optional capturing closures & compile-time derives/`comptime`, third-party/independent compiler testing, hardware & fuzz validation, and 3–5 maintained flagship AVON applications (`AVON Server`, `AVON Store`, `AVON Desk`, `AVON IoT`, plus the AVON CLI/toolchain itself). |
 
 ---
 
-## Current Target Support Classification (`v1.6.0`)
+## Permanent Language Design Decisions
+
+- **No `try`/`catch` exceptions:** Recoverable errors use explicit `Option<T>` and `Result<T, E>` with `?` propagation and typed helpers; programmer bugs/invariants use explicit panic/abort traps. Exceptions hide control flow and bloat bare-metal/embedded binaries.
+- **No class inheritance:** AVON uses composition with `struct`, `impl` methods, `trait`, and `Drop` (no inheritance hierarchies or diamond problems).
+- **No language-level `Any` or runtime reflection:** Dynamic/untyped data uses explicit enums (e.g. a library `enum Value` for JSON/config), traits, and generics. Compile-time derives/`comptime` are preferred post-`v2.0`.
+- **No tracing GC, JIT, LLVM, or built-in AI/ML frameworks:** Preserves tiny deterministic native binaries, zero-OS `--freestanding` capability, and a self-hosted compiler.
+
+---
+
+## Current Target Support Classification (`v1.8.0`)
 
 | Target | Classification | Verification Status |
 | --- | --- | --- |
-| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, `extern "C"` Win64 FFI, `--freestanding` 3-section zero-import PE32+, full `405/405` test suite & `windows-latest` CI. |
+| `windows-x64` (PE32+) | **Supported** | Native host compiler, verified fixpoint (`gen2 == gen3`), PE32+ `CheckSum` verified via `imagehlp`, `extern "C"` Win64 FFI, `--freestanding` 3-section zero-import PE32+, full `413/413` test suite & `windows-latest` CI. |
 | `linux-x64` (static ELF64) | **Supported** | Native host compiler, verified Linux-on-Linux fixpoint, full syscall parity, `--freestanding` zero-syscall ELF64 & `ubuntu-latest` CI. |
 | `linux-arm64` (static ELF64) | **Supported (host + Pi API)** | Native `av_linux_arm64` host compiler, full syscall parity (`argc`/`argv`/`envp`/`getdents64`/`clone`/`execve`/`wait4`/`ioctl`), `std.gpio`/`i2c`/`spi`/`uart` (API verified in CI; physical Pi pins pending). |
 | `macos-arm64` (Mach-O + CodeSig) | **Supported (subset)** | Cross-compiled by `av` with built-in SHA-256 ad-hoc `LC_CODE_SIGNATURE`, executed natively on `macos-15` CI. |
 | `android-arm64` (PIC `.so`) | **Supported (library)** | Cross-compiled by `av`, live-loaded via `dlopen`/`dlsym` (`ctypes.CDLL`) on `aarch64` CI. |
-| `windows-arm64`, `linux-arm32`, Cortex-M, `wasm32`, `ios-arm64` | **Planned** | Not implemented yet; requires dedicated backend and hardware/runtime verification. |
-| AI/ML frameworks, tracing GC, JIT, LLVM | **Not Supported** | Explicitly out of scope by design. |
+| `thumbv7m-none-eabi` (ARM Cortex-M3) | **Supported (QEMU-verified)** | Bare-metal `--freestanding` ELF32 (`EM_ARM=40`) & raw Flash `.bin`, built-in 16-entry vector table, MMIO intrinsics `#59`–`#63`, `std.hal`; verified live in `qemu-system-arm -M lm3s6965evb` (physical silicon flashing pending). |
+| `wasm32` (WebAssembly 1.0 MVP) | **Supported (MVP)** | Pure-AVON zero-LLVM `.wasm` emitter (`--freestanding` zero imports or hosted `"avon.print_*"`), verified live in Node.js `v24` locally & in `ubuntu-latest` CI (`IR_CALL_INDIRECT` / WASI / block freeing pending). |
+| `windows-arm64`, `linux-arm32`, `ios-arm64` | **Planned** | Not implemented yet; requires dedicated backend and hardware/runtime verification. |
+| AI/ML frameworks, tracing GC, JIT, LLVM, `try`/`catch`, inheritance, `Any`/reflection | **Not Supported** | Explicitly out of scope by design. |
 
 ---
 
@@ -74,5 +87,5 @@ AVON remains **one language, one frontend, and one type system** scaling from em
 
 - **Stage 0:** Minimal temporary Intel x86-64 assembler (`bootstrap/stage0/asm64.py`) — contains zero `.av` logic.
 - **Stage 1:** Compact `av1` seed compiler in Intel x86-64 assembly (`bootstrap/assembly/`), preserved and regression-tested (`113/113`).
-- **Stage 2:** Single-file AVON seed (`bootstrap/stage2/av2.av`); all `compiler/**/*.av` files stay 100% Stage 2 compatible.
-- **Stage 3/4/5:** 18-module pure-AVON compiler (`compiler/**/*.av`) with verified byte-for-byte Windows and Linux SHA-256 fixpoints.
+- **Stage 2:** Single-file AVON seed (`bootstrap/stage2/av2.av`, `262,144` AST nodes); all `compiler/**/*.av` files stay 100% Stage 2 compatible.
+- **Stage 3/4/5:** 21-module pure-AVON compiler (`compiler/**/*.av`) with verified byte-for-byte Windows x64, Linux x64, and Linux ARM64 SHA-256 fixpoints.

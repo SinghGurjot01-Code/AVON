@@ -167,7 +167,7 @@ fn state_init() -> i64 {
     let s = __mem_alloc(4096)
     gset(s, 0, __mem_alloc(4194304))      // src 4 MiB (multi-module arena)
     gset(s, 16, 4194304)
-    gset(s, 24, __mem_alloc(16777216))    // tok 262144 * 64B
+    gset(s, 24, __mem_alloc(33554432))    // tok 524288 * 64B
     gset(s, 40, __mem_alloc(2097152))     // str_raw 2 MiB
     gset(s, 56, __mem_alloc(16777216))    // ast 262144 * 64B (8 qwords/node -> super simple!)
     gset(s, 72, __mem_alloc(1048576))     // stmt_list 131072 * 8B
@@ -1239,7 +1239,7 @@ fn kw_lookup(p: i64, n: i64) -> i64 {
 
 fn tok_emit(s: i64, kind: i64, line: i64, col: i64, len: i64, val: i64) -> bool {
     let cnt = gget(s, 32)
-    if cnt >= 262144 {
+    if cnt >= 524288 {
         diag_err(s, "E013", "token buffer capacity exceeded")
         return false
     }

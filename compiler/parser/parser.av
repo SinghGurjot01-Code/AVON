@@ -1078,15 +1078,38 @@ pub fn parse_primary(s: i64) -> i64 {
         while pos < end {
             let ch = u8_get(src, pos)
             if ch == 92 {
-                let esc = decode_escape(u8_get(src, pos + 1))
-                if esc < 0 {
-                    diag_at(s, "E003", "invalid escape sequence in literal", ln, cl)
-                    gset(s, 160, sp0)
-                    return -1
+                let ec = u8_get(src, pos + 1)
+                if ec == 120 {
+                    let hv = esc_hex_byte(src, pos + 2, end)
+                    if hv < 0 {
+                        diag_at(s, "E003", "invalid \\xHH escape sequence in literal", ln, cl)
+                        gset(s, 160, sp0)
+                        return -1
+                    }
+                    u8_set(sraw, rpos, hv)
+                    rpos = rpos + 1
+                    pos = pos + 4
+                } else if ec == 117 {
+                    let end_buf = gget(s, 408)
+                    let cp = esc_unicode_cp(src, pos + 2, end, end_buf)
+                    if cp < 0 {
+                        diag_at(s, "E003", "invalid \\u{...} escape sequence in literal", ln, cl)
+                        gset(s, 160, sp0)
+                        return -1
+                    }
+                    rpos = utf8_put_cp(sraw, rpos, cp)
+                    pos = i64_get(end_buf, 0)
+                } else {
+                    let esc = decode_escape(ec)
+                    if esc < 0 {
+                        diag_at(s, "E003", "invalid escape sequence in literal", ln, cl)
+                        gset(s, 160, sp0)
+                        return -1
+                    }
+                    u8_set(sraw, rpos, esc)
+                    rpos = rpos + 1
+                    pos = pos + 2
                 }
-                u8_set(sraw, rpos, esc)
-                rpos = rpos + 1
-                pos = pos + 2
             } else if ch == 123 && pos + 1 < end && u8_get(src, pos + 1) == 123 {
                 u8_set(sraw, rpos, 123)
                 rpos = rpos + 1
@@ -1673,6 +1696,70 @@ pub fn parse_postfix_cast(s: i64) -> i64 {
     return lhs
 }
 
+pub fn compound_assign_op(k: i64) -> i64 {
+    if k == 71 { return 1 }   // +=
+    if k == 72 { return 2 }   // -=
+    if k == 73 { return 3 }   // *=
+    if k == 74 { return 4 }   // /=
+    if k == 75 { return 5 }   // %=
+    if k == 76 { return 14 }  // &=
+    if k == 77 { return 15 }  // |=
+    if k == 78 { return 16 }  // ^=
+    if k == 79 { return 17 }  // <<=
+    if k == 80 { return 18 }  // >>=
+    return 0
+}
+
+pub fn ast_clone_expr(s: i64, idx: i64) -> i64 {
+    if idx < 0 { return -1 }
+    let sp = ast_at(s, idx)
+    let k = i64_get(sp, 0)
+    let nidx = ast_alloc(s, k, i64_get(sp, 8), i64_get(sp, 16))
+    if nidx < 0 { return -1 }
+    let np = ast_at(s, nidx)
+    i64_set(np, 24, i64_get(sp, 24))
+    i64_set(np, 32, i64_get(sp, 32))
+    i64_set(np, 40, i64_get(sp, 40))
+    i64_set(np, 48, i64_get(sp, 48))
+    i64_set(np, 56, i64_get(sp, 56))
+    if k == 10 {
+        let l2 = ast_clone_expr(s, i64_get(sp, 32))
+        let r2 = ast_clone_expr(s, i64_get(sp, 40))
+        if l2 < 0 || r2 < 0 { return -1 }
+        i64_set(np, 32, l2)
+        i64_set(np, 40, r2)
+    } else if k == 11 {
+        let o2 = ast_clone_expr(s, i64_get(sp, 32))
+        if o2 < 0 { return -1 }
+        i64_set(np, 32, o2)
+    } else if k == 26 {
+        let b2 = ast_clone_expr(s, i64_get(sp, 24))
+        let x2 = ast_clone_expr(s, i64_get(sp, 32))
+        if b2 < 0 || x2 < 0 { return -1 }
+        i64_set(np, 24, b2)
+        i64_set(np, 32, x2)
+    } else if k == 30 {
+        let b2 = ast_clone_expr(s, i64_get(sp, 24))
+        if b2 < 0 { return -1 }
+        i64_set(np, 24, b2)
+    } else if k == 46 {
+        let o2 = ast_clone_expr(s, i64_get(sp, 24))
+        if o2 < 0 { return -1 }
+        i64_set(np, 24, o2)
+    }
+    return nidx
+}
+
+pub fn make_compound_rhs(s: i64, cop: i64, lhs_read: i64, rhs: i64, ln: i64, cl: i64) -> i64 {
+    let bidx = ast_alloc(s, 10, ln, cl)
+    if bidx < 0 { return -1 }
+    let bp = ast_at(s, bidx)
+    i64_set(bp, 24, cop)
+    i64_set(bp, 32, lhs_read)
+    i64_set(bp, 40, rhs)
+    return bidx
+}
+
 pub fn bin_prec(k: i64) -> i64 {
     if k == 30 { return 1 }   // ||
     if k == 29 { return 2 }   // &&
@@ -1865,14 +1952,22 @@ pub fn parse_block(s: i64) -> i64 {
             let ncl = i64_get(t, 16)
             let lhs = parse_unary(s)
             if lhs < 0 { return -1 }
-            if cur_kind(s) != 17 {
+            let ak = cur_kind(s)
+            let cop = compound_assign_op(ak)
+            if ak != 17 && cop == 0 {
                 let t2 = cur_tok(s)
                 diag_at(s, "E006", "expected '=' in dereference assignment", i64_get(t2, 8), i64_get(t2, 16))
                 return -1
             }
             tok_adv(s)
-            let rhs = parse_expr(s)
+            mut rhs = parse_expr(s)
             if rhs < 0 { return -1 }
+            if cop != 0 {
+                let lc = ast_clone_expr(s, lhs)
+                if lc < 0 { return -1 }
+                rhs = make_compound_rhs(s, cop, lc, rhs, nln, ncl)
+                if rhs < 0 { return -1 }
+            }
             let idx = ast_alloc(s, 31, nln, ncl)
             if idx < 0 { return -1 }
             let p = ast_at(s, idx)
@@ -1887,10 +1982,19 @@ pub fn parse_block(s: i64) -> i64 {
             let noff = i64_get(t, 32)
             tok_adv(s)
             let k2 = cur_kind(s)
-            if k2 == 17 {
+            let cop2 = compound_assign_op(k2)
+            if k2 == 17 || cop2 != 0 {
                 tok_adv(s)
-                let rhs = parse_expr(s)
+                mut rhs = parse_expr(s)
                 if rhs < 0 { return -1 }
+                if cop2 != 0 {
+                    let vread = ast_alloc(s, 9, nln, ncl)
+                    if vread < 0 { return -1 }
+                    i64_set(ast_at(s, vread), 24, nlen)
+                    i64_set(ast_at(s, vread), 32, noff)
+                    rhs = make_compound_rhs(s, cop2, vread, rhs, nln, ncl)
+                    if rhs < 0 { return -1 }
+                }
                 let idx = ast_alloc(s, 4, nln, ncl)
                 if idx < 0 { return -1 }
                 let p = ast_at(s, idx)
@@ -1907,10 +2011,18 @@ pub fn parse_block(s: i64) -> i64 {
                 let lhs = parse_postfix_ops(s, base_id)
                 if lhs < 0 { return -1 }
                 let lk = i64_get(ast_at(s, lhs), 0)
-                if cur_kind(s) == 17 {
+                let ak = cur_kind(s)
+                let cop = compound_assign_op(ak)
+                if ak == 17 || cop != 0 {
                     tok_adv(s)
-                    let rhs = parse_expr(s)
+                    mut rhs = parse_expr(s)
                     if rhs < 0 { return -1 }
+                    if cop != 0 {
+                        let lc = ast_clone_expr(s, lhs)
+                        if lc < 0 { return -1 }
+                        rhs = make_compound_rhs(s, cop, lc, rhs, nln, ncl)
+                        if rhs < 0 { return -1 }
+                    }
                     if lk == 26 && i64_get(ast_at(s, lhs), 24) == base_id {
                         let idx = ast_alloc(s, 27, nln, ncl)
                         if idx < 0 { return -1 }

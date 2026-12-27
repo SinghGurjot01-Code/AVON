@@ -1,28 +1,36 @@
-# Project AVON — Status Report (`v1.8.0` — WebAssembly `wasm32`)
+# Project AVON — Status Report (`v1.8.1` — Ergonomics & Basics Polish)
 
 **Date:** 2026-12-27
-**Current Version:** **`v1.8.0` (canonical 21-module Stage 3 self-hosted compiler: x86-64 + ARM64 + ARMv7-M Thumb-2 Cortex-M3 + WebAssembly `wasm32`)**
+**Current Version:** **`v1.8.1` (canonical 21-module Stage 3 self-hosted compiler: x86-64 + ARM64 + ARMv7-M Thumb-2 Cortex-M3 + WebAssembly `wasm32`)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`, release [`v1.8.0`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.8.0))
+**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`, release [`v1.8.1`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.8.1))
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
 
 ---
 
-## 1. Compiler Build Status & Self-Hosting Fixpoint (`v1.8.0`)
+## 1. Compiler Build Status & Self-Hosting Fixpoint (`v1.8.1`)
 
 | Artifact | Built By | Size | SHA-256 | Notes |
 | --- | --- | --- | --- | --- |
 | `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`, untouched) |
-| `build\compiler\av2.exe` | `av1` | **984,576 B** | `098ED6E1D66DB526D05ABAE41F3B731D4B1F71A8C7F625CD556ECC26A2A64F35` | Stage 2 single-file seed (`bootstrap/stage2/av2.av`, `262,144` AST nodes) |
-| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,226,688 B** | `DE022C22E1CD340E1AB5F51D384413ED26F2B847FB30117E4D9B7B1E7D5FF0DB` | Stage 3 modular compiler (unoptimized `av2` build, 21 modules) |
-| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,387,008 B** | `519CFFBE5FFE3D61DA5639621BD9A6A51ED5C4936669E4A906094262137484FF` | **-37.7% smaller vs `gen1` (`gen2 == gen3`)** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,387,008 B** | `519CFFBE5FFE3D61DA5639621BD9A6A51ED5C4936669E4A906094262137484FF` | **Canonical `v1.8.0` Windows self-hosted compiler** |
-| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,391,872 B** | `E3F048EAC7ACEFD9EDFF41309E08397BBF30CE0AA89A7B50F4ED9372ED15F347` | **Native Linux x86-64 host compiler** |
-| `build\compiler\av_linux_arm64` | `av.exe --target linux-arm64` | **1,805,376 B** | `CCA5E79B1FF11A85F814125E108D6B10331F07128170C82EEC7C3F88EC25C0CD` | **Native Linux ARM64 host compiler** |
+| `build\compiler\av2.exe` | `av1` | **984,576 B** | `7C9AAF7BA5FCF2FD9C61FE763A7E2170CF0099CCF49508118F55ABE9F85C2149` | Stage 2 single-file seed (`524,288` tokens, `262,144` AST nodes) |
+| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,266,112 B** | `062DEA178266F180ADB1D1F1BC2BF1071BB6EFDB822E8F5C55DE030C4B480FA4` | Stage 3 modular compiler (unoptimized `av2` build, 21 modules) |
+| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,407,488 B** | `B4FAF9BFF58AABBC392324E4F5ACA6E2CCEAD251EB65666C3863C5A32FED7532` | **-37.9% smaller vs `gen1` (`gen2 == gen3`)** |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,407,488 B** | `B4FAF9BFF58AABBC392324E4F5ACA6E2CCEAD251EB65666C3863C5A32FED7532` | **Canonical `v1.8.1` Windows self-hosted compiler** |
+| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,412,512 B** | `D96FCDF02A68C6B1A733B30A39B45E2371439EFA928F78FE0DE77CD2692A8456` | **Native Linux x86-64 host compiler** |
+| `build\compiler\av_linux_arm64` | `av.exe --target linux-arm64` | **1,838,304 B** | `526207E8A0E1D39670ADEE1C6616EA065A85FBC3B887BA9AAE4788C460F96E7F` | **Native Linux ARM64 host compiler** |
 
 ---
 
-## 2. Completed in `v1.8.0` — WebAssembly (`wasm32`)
+## 2. Completed in `v1.8.1` — Ergonomics & Basics Polish
+
+- **Compound Assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`):** Tokens `71`–`80`, parser desugaring across `mut` variables, array/slice/vec indices, struct fields, and deref pointers with full `E020`/borrow/bounds/overflow checks.
+- **Nested Block Comments (`/* /* */ */`):** Depth-counted in both lexer (`E014` if unclosed) and shared formatter (`av fmt` / `av lsp`).
+- **Raw (`r"..."`) & Multi-Line (`"""..."""`) Strings:** Verbatim raw strings, CRLF→LF normalized multi-line strings, and formatter preservation of whitespace/indentation.
+- **Hex & Unicode Escapes (`\xHH`, `\u{...}`):** 1–4 byte UTF-8 encoding in strings, scalar codepoints in `char` literals, `f"..."` support, surrogate/range validation (`E003`).
+- **Token Buffer Expansion:** Doubled from `262,144` (16 MiB) to `524,288` tokens (32 MiB) in `bootstrap/stage2/av2.av`, `compiler/types/types.av`, and `compiler/lexer/lexer.av`.
+
+## 2a. Completed in `v1.8.0` — WebAssembly (`wasm32`)
 
 - **Pure-AVON WebAssembly 1.0 MVP Backend (`wasm32`, `target_os == 6`):** Custom zero-LLVM, zero-Binaryen `.wasm` binary writer (`compiler/linker/wasm_writer.av`) supporting native `i64`/`f64`, shadow stack, `memory.grow` bump heap, `br_table` multi-block CFG dispatch, `pub fn` exports, `"avon.print_*"` imports in hosted mode, and **zero imports** under `--freestanding`.
 - **Examples, Browser Page & Documentation:** `examples/web/wasm_demo.av`, `examples/web/run_wasm.mjs`, `examples/web/index.html`, and `docs/WEBASSEMBLY.md` *(verified live in Node.js v24 locally and in Ubuntu CI; `IR_CALL_INDIRECT` / `IR_FN_ADDR`, WASI fs/net, and block freeing remain pending future work)*.
@@ -48,9 +56,9 @@
 
 ## 3. Test Totals & Verification
 
-- **Canonical modular Stage 3 `v1.8.0` (`build\compiler\av.exe`):** **`300/300 passed, 0 failed`**
+- **Canonical modular Stage 3 `v1.8.1` (`build\compiler\av.exe`):** **`304/304 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Combined Automated Suite:** **`413/413 passed, 0 failed`**
+- **Combined Automated Suite:** **`417/417 passed, 0 failed`**
 - **Strict Warning Self-Compile (`av.exe check --deny-warnings compiler/main.av`):** Passed with `0` warnings.
 - **Live WebAssembly (`wasm32`) Execution (`node examples/web/run_wasm.mjs`):** Passed locally on Node.js `v24.13.1` and wired into `ubuntu-latest` CI.
 
