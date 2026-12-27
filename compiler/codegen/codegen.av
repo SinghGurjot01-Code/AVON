@@ -822,7 +822,7 @@ pub fn emit_intr_stubs(s: i64) {
         add_fix(s, b + 41, b + 45, 19, 0)
     }
     mut id: i64 = 1
-    while id <= 53 {
+    while id <= 58 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             mut b: i64 = 0
             if id == 1 {
@@ -1093,6 +1093,42 @@ pub fn emit_intr_stubs(s: i64) {
                     add_fix(s, b + 113, b + 117, 62, 0)
                     add_fix(s, b + 190, b + 194, 62, 0)
                     add_fix(s, b + 243, b + 247, 62, 0)
+                }
+            } else if id == 54 {
+                if gget(s, 1536) == 1 {
+                    // __ioctl(rcx=fd, rdx=req, r8=arg) -> rax
+                    b = ehex(s, "57564889CF4889D64C89C2B8100000000F055E5FC3")
+                } else {
+                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                }
+            } else if id == 55 {
+                if gget(s, 1536) == 1 {
+                    // __fd_open(rcx=path, rdx=plen, r8=flags, r9=mode) -> rax (fd or -errno)
+                    // save rdi/rsi/r12/r13, copy path to [rsp..], openat(-100, rsp, flags, mode)
+                    b = ehex(s, "5657415441554881EC100200004D89C44D89CD4881FAFE0100000F87340000004889CE4889E74889D1F3A4C604140048C7C79CFFFFFF4889E64C89E24D89EAB8010100000F054881C410020000415D415C5F5EC348C7C0FFFFFFFF4881C410020000415D415C5F5EC3")
+                } else {
+                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                }
+            } else if id == 56 {
+                if gget(s, 1536) == 1 {
+                    // __fd_read(rcx=fd, rdx=buf, r8=cap) -> rax
+                    b = ehex(s, "57564889CF4889D64C89C231C00F055E5FC3")
+                } else {
+                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                }
+            } else if id == 57 {
+                if gget(s, 1536) == 1 {
+                    // __fd_write(rcx=fd, rdx=buf, r8=len) -> rax
+                    b = ehex(s, "57564889CF4889D64C89C2B8010000000F055E5FC3")
+                } else {
+                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                }
+            } else if id == 58 {
+                if gget(s, 1536) == 1 {
+                    // __fd_close(rcx=fd) -> rax
+                    b = ehex(s, "574889CFB8030000000F055FC3")
+                } else {
+                    b = ehex(s, "48C7C0FFFFFFFFC3")
                 }
             }
             i64_set(offs, __bit_shl(id, 3), b)

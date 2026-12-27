@@ -1,6 +1,6 @@
-# AVON Standard Library (`v1.5.0` — 18 Pure-AVON Modules)
+# AVON Standard Library (`v1.6.0` — 22 Pure-AVON Modules)
 
-All 18 standard-library modules are implemented in pure AVON under `std/` with zero CRT/libc dependencies, cross-platform Windows & Linux syscall parity, and verified zero-symbol-collision interoperability. Core freestanding modules (`std.alloc`, `std.math`, `std.array`) work in `--freestanding` mode with zero OS dependencies.
+All 22 standard-library modules are implemented in pure AVON under `std/` with zero CRT/libc dependencies, cross-platform Windows & Linux syscall parity, and verified zero-symbol-collision interoperability. Core freestanding modules (`std.alloc`, `std.math`, `std.array`) work in `--freestanding` mode with zero OS dependencies.
 
 | Module | Source | Key APIs |
 | --- | --- | --- |
@@ -22,5 +22,9 @@ All 18 standard-library modules are implemented in pure AVON under `std/` with z
 | `std.crypto` | `std/crypto/crypto.av` | Audited OS-backed `random_bytes`, `sha256`, `sha256_hex`, `hmac_sha256_hex` (Windows CNG `bcrypt.dll` / Linux `getrandom` + `AF_ALG`) |
 | `std.ffi` | `std/ffi/ffi.av` | C string FFI helpers: `cstr_len`, `cstr_to_str`, `str_to_cstr` |
 | `std.alloc` | `std/alloc/alloc.av` | **Freestanding** zero-OS allocators: `Allocator` trait, `BumpBuffer`, `FixedPool` |
+| `std.gpio` | `std/gpio/gpio.av` | Linux GPIO v2 chardev (`/dev/gpiochip*`): `GpioChip`, `GpioLine` (`Drop`), `open`, `num_lines`, `request_output`/`request_input`, `set_value`, `get_value` *(Pi hardware validation pending)* |
+| `std.i2c` | `std/i2c/i2c.av` | Linux `i2c-dev` (`/dev/i2c-*`): `I2cBus` (`Drop`), `open`, `set_addr`, `write_bytes`, `read_bytes`, `write_byte`, `read_byte` *(Pi hardware validation pending)* |
+| `std.spi` | `std/spi/spi.av` | Linux `spidev` (`/dev/spidev*`): `SpiDevice` (`Drop`), `open`, `configure`, `write_bytes`, `read_bytes` *(Pi hardware validation pending)* |
+| `std.uart` | `std/uart/uart.av` | Linux serial/UART (`/dev/tty*`): `UartPort` (`Drop`), `open`, `write_str`, `write_bytes`, `read_bytes` *(Pi hardware validation pending)* |
 
 > Plus built-in compiler-supported core types: `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>` (`Vector<T>`), `Drop` trait, and `str` methods (`.len()`, `.byte_at()`, `.slice()`, `.starts_with()`, `.ends_with()`, `.contains()`).

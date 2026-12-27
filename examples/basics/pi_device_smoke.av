@@ -1,0 +1,38 @@
+// AVON v1.6.0 — AVON Pi Linux Device-Interface & Raw fd/ioctl Smoke Test
+// Runs live on both linux-x64 and linux-arm64 CI runners without needing physical GPIO pins.
+import std.gpio
+import std.i2c
+import std.spi
+import std.uart
+
+fn main() {
+    let g = GpioChip::open("/dev/gpiochip_missing_avon")
+    print(g.is_err())
+    let i = I2cBus::open("/dev/i2c-999")
+    print(i.is_err())
+    let s = SpiDevice::open("/dev/spidev99.9")
+    print(s.is_err())
+    let u = UartPort::open("/dev/tty_missing_avon")
+    print(u.is_err())
+
+    // Verify real Linux openat/write/read/ioctl/close syscalls on a temp file
+    let path = "/tmp/avon_pi_fd_smoke.bin"
+    // O_RDWR|O_CREAT|O_TRUNC = 2 | 64 | 512 = 578, mode = 0644 (420)
+    let fd = __fd_open(__str_ptr(path), __str_len(path), 578, 420)
+    print(fd >= 0)
+    let msg = "pi_ok"
+    let nw = __fd_write(fd, __str_ptr(msg), __str_len(msg))
+    print(nw)
+    let io_rc = __ioctl(fd, I2C_SLAVE, 64)
+    print(io_rc < 0)
+    let cl = __fd_close(fd)
+    print(cl == 0)
+
+    let rfd = __fd_open(__str_ptr(path), __str_len(path), 0, 0)
+    let rbuf = __mem_alloc(32)
+    let nr = __fd_read(rfd, rbuf, 32)
+    __fd_close(rfd)
+    __file_delete(__str_ptr(path), __str_len(path))
+    print(nr)
+    print(__mem_load_u8(rbuf, 0) == 112 && __mem_load_u8(rbuf, 4) == 107)
+}

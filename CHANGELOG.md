@@ -3,6 +3,25 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.6.0] — 2026-12-27 (AVON Pi — Full Linux ARM64 Syscall Parity, Native `av_linux_arm64` Host Compiler, `av new --template` & Linux Device Modules)
+
+### Added
+- **Full Linux ARM64 Syscall Parity & Native `av_linux_arm64` Host Compiler ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av), [compiler/types/types.av](compiler/types/types.av), [compiler/main.av](compiler/main.av)):**
+  - Implemented `#14` `__arg_count`, `#15` `__arg_len`, `#16` `__arg_copy`, `#21` `__run_exe` (`clone(SIGCHLD)` + `execve` + `wait4`), `#26` `__dir_list` (`openat(O_DIRECTORY=0x4000)` + `getdents64`), `#30` `__env_get`, `#31` `__cwd_get` (`getcwd`), and `#18` `fchmod(fd, 0755)` on Linux ARM64.
+  - Added runtime host OS/arch detection (`host_detect_os()` checking `/proc/self/exe` ELF `e_machine == 183`) plus native `av run` / `av test` support on `linux-arm64`.
+  - Cross-compiles `av_linux_arm64` (`1,645,168 B`, `EM_AARCH64`) with live **Linux-ARM64-on-ARM64 SHA-256 fixpoint** verification on `ubuntu-24.04-arm` CI.
+- **Raw File Descriptor & `ioctl` Intrinsics (`#54`–`#58`, [compiler/types/types.av](compiler/types/types.av), [compiler/codegen/codegen.av](compiler/codegen/codegen.av), [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):**
+  - Added `__ioctl`, `__fd_open`, `__fd_read`, `__fd_write`, and `__fd_close` on both Linux x86-64 and Linux ARM64 (returning `-1` cleanly on Windows and blocked with `E115` under `--freestanding`).
+- **Project Templates (`av new <name> --template app|iot|lib`, [compiler/main.av](compiler/main.av)):**
+  - Added `--template iot` generating multi-target Raspberry Pi (`[profile.pi]`), freestanding (`[profile.bare]`), and desktop (`[profile.desktop]`) `av.toml` profiles plus a `std.alloc` starter, and `--template lib` generating `src/lib.av`.
+- **4 Linux Device-Interface Modules ([std/gpio/gpio.av](std/gpio/gpio.av), [std/i2c/i2c.av](std/i2c/i2c.av), [std/spi/spi.av](std/spi/spi.av), [std/uart/uart.av](std/uart/uart.av), [docs/AVON_PI.md](docs/AVON_PI.md), [examples/basics/pi_device_smoke.av](examples/basics/pi_device_smoke.av)):**
+  - Added pure-AVON `std.gpio` (Linux GPIO v2 chardev ABI), `std.i2c` (`i2c-dev`), `std.spi` (`spidev`), and `std.uart` (`/dev/tty*`) — total **22 stdlib modules** — returning explicit `Result<T, str>` with deterministic `Drop` fd cleanup and wired into `av lsp` completions. *(Note: real syscall/ioctl plumbing verified in CI; physical Raspberry Pi pin-level validation pending on-device hardware testing.)*
+- **Tests & Verified `v1.6.0` Self-Hosting Fixpoint:**
+  - Expanded `tools/test/run_tests.py` to **405/405 passed** (`292/292` Stage 3 + `113/113` Stage 1), adding `v160/av_new_templates_app_iot_lib`, `v160/arm64_host_compiler_cross_build`, `v160/pi_device_modules_and_freestanding_guard`, and `v160/fd_ioctl_windows_safe_errors`.
+  - Windows fixpoint `av3_gen2.exe` == `av3_gen3.exe` == `build/compiler/av.exe`: `1,263,616 B`, SHA-256 `61232D7660D97F4B2E127212D72899DDFD78B831EBBAEC445F1230A8095DD75E` (`0` warnings under `--deny-warnings`).
+  - Native Linux x64 host binary `av`: `1,268,528 B`, SHA-256 `200797C2817F22BF42484D16037D7869AB5D29DAB6624DE79ECA54A98800FBD3`.
+  - Native Linux ARM64 host binary `av_linux_arm64`: `1,645,168 B`, SHA-256 `4C0A5DB7141FAB9481079CA3D304F98D01072881CD93AFBA7CE6FCBAAC903305`.
+
 ## [1.5.0] — 2026-12-27 (AVON Core & Freestanding — Zero-OS `--freestanding` Mode, `E115` Capability Diagnostics, Compile-Time Target Constants & `std.alloc`)
 
 ### Added

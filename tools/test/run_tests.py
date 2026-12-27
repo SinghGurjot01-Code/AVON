@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V150 = "avon 1.5." in _ver_out
+    IS_V160 = "avon 1.6." in _ver_out
+    IS_V150 = IS_V160 or ("avon 1.5." in _ver_out)
     IS_V140 = IS_V150 or ("avon 1.4." in _ver_out)
     IS_V130 = IS_V140 or ("avon 1.3." in _ver_out)
     IS_V120 = IS_V130 or ("avon 1.2." in _ver_out)
@@ -197,7 +198,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V150:
+        if IS_V160:
+            exp_ver = "avon 1.6."
+        elif IS_V150:
             exp_ver = "avon 1.5."
         elif IS_V140:
             exp_ver = "avon 1.4."
@@ -4981,6 +4984,86 @@ deny_warnings = true
                                                         test("v150/std_alloc_bump_and_fixed_pool_runtime", t_v150_std_alloc_bump_and_fixed_pool_runtime)
                                                         test("v150/target_compile_time_constants", t_v150_target_compile_time_constants)
                                                         test("v150/av_toml_freestanding_profile", t_v150_av_toml_freestanding_profile)
+
+                                                    # ---- v1.6.0: AVON Pi (ARM64 Host Compiler, Templates & Device Modules) ----
+                                                    def t_v160_av_new_templates_app_iot_lib():
+                                                        for tpl in ("app", "iot", "lib"):
+                                                            d = os.path.join(OUT_DIR, f"v160_tpl_{tpl}")
+                                                            if os.path.exists(d):
+                                                                shutil.rmtree(d)
+                                                            r = run([AV_EXE, "new", f"v160_tpl_{tpl}", "--template", tpl], cwd=OUT_DIR)
+                                                            assert r.returncode == 0, (tpl, r.stdout, r.stderr)
+                                                            toml = open(os.path.join(d, "av.toml"), encoding="utf-8").read()
+                                                            if tpl == "iot":
+                                                                assert "[profile.pi]" in toml and 'target = "linux-arm64"' in toml and "[profile.bare]" in toml
+                                                                rb = run([AV_EXE, "build", "--profile", "pi", "-o", "pi_app"], cwd=d)
+                                                                assert rb.returncode == 0, (rb.stdout, rb.stderr)
+                                                                rb2 = run([AV_EXE, "build", "--profile", "bare", "-o", "bare_app"], cwd=d)
+                                                                assert rb2.returncode == 0, (rb2.stdout, rb2.stderr)
+                                                            elif tpl == "lib":
+                                                                assert 'entry = "src/lib.av"' in toml and os.path.isfile(os.path.join(d, "src", "lib.av"))
+                                                            else:
+                                                                assert 'entry = "src/main.av"' in toml and os.path.isfile(os.path.join(d, "src", "main.av"))
+                                                        return "av new --template app|iot|lib (+ iot pi/bare builds) ok"
+
+                                                    def t_v160_arm64_host_compiler_cross_build():
+                                                        main_av = os.path.join(ROOT, "compiler", "main.av")
+                                                        o1 = os.path.join(OUT_DIR, "v160_av_arm64_1")
+                                                        o2 = os.path.join(OUT_DIR, "v160_av_arm64_2")
+                                                        r1 = run([AV_EXE, "build", "--target", "linux-arm64", main_av, "-o", o1])
+                                                        r2 = run([AV_EXE, "build", "--target", "linux-arm64", main_av, "-o", o2])
+                                                        assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+                                                        b1 = open(o1, "rb").read()
+                                                        b2 = open(o2, "rb").read()
+                                                        assert b1 == b2, "av_linux_arm64 build is not deterministic"
+                                                        assert b1[:4] == b"\x7fELF" and struct.unpack_from("<H", b1, 18)[0] == 183
+                                                        return f"deterministic linux-arm64 host compiler av ({len(b1)}B, EM_AARCH64) ok"
+
+                                                    def t_v160_pi_device_modules_and_freestanding_guard():
+                                                        src = os.path.join(ROOT, "examples", "basics", "pi_device_smoke.av")
+                                                        o_lx = os.path.join(OUT_DIR, "v160_pi_lx64")
+                                                        o_la = os.path.join(OUT_DIR, "v160_pi_la64")
+                                                        r_lx = run([AV_EXE, "build", "--target", "linux-x64", src, "-o", o_lx])
+                                                        assert r_lx.returncode == 0, (r_lx.stdout, r_lx.stderr)
+                                                        r_la = run([AV_EXE, "build", "--target", "linux-arm64", src, "-o", o_la])
+                                                        assert r_la.returncode == 0, (r_la.stdout, r_la.stderr)
+                                                        assert open(o_lx, "rb").read()[:4] == b"\x7fELF"
+                                                        assert open(o_la, "rb").read()[:4] == b"\x7fELF"
+                                                        rf = run([AV_EXE, "check", "--freestanding", src])
+                                                        assert rf.returncode != 0 and "E115" in rf.stderr, rf.stderr
+                                                        return "std.gpio/i2c/spi/uart built for linux-x64 & linux-arm64 + E115 freestanding guard ok"
+
+                                                    def t_v160_fd_ioctl_windows_safe_errors():
+                                                        code = (
+                                                            'import std.gpio\n'
+                                                            'import std.i2c\n'
+                                                            'import std.spi\n'
+                                                            'import std.uart\n'
+                                                            'fn main() {\n'
+                                                            '    print(GpioChip::open("/dev/gpiochip0").is_err())\n'
+                                                            '    print(I2cBus::open("/dev/i2c-1").is_err())\n'
+                                                            '    print(SpiDevice::open("/dev/spidev0.0").is_err())\n'
+                                                            '    print(UartPort::open("/dev/ttyAMA0").is_err())\n'
+                                                            '    print(__ioctl(-1, 0, 0) < 0)\n'
+                                                            '}\n'
+                                                        )
+                                                        src = os.path.join(OUT_DIR, "v160_win_pi_err.av")
+                                                        exe = os.path.join(OUT_DIR, "v160_win_pi_err.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0
+                                                        lines = [ln.strip() for ln in rr.stdout.strip().splitlines()]
+                                                        assert lines == ["true", "true", "true", "true", "true"], lines
+                                                        return "std.gpio/i2c/spi/uart return clean Result::Error on Windows ok"
+
+                                                    if IS_V160:
+                                                        test("v160/av_new_templates_app_iot_lib", t_v160_av_new_templates_app_iot_lib)
+                                                        test("v160/arm64_host_compiler_cross_build", t_v160_arm64_host_compiler_cross_build)
+                                                        test("v160/pi_device_modules_and_freestanding_guard", t_v160_pi_device_modules_and_freestanding_guard)
+                                                        test("v160/fd_ioctl_windows_safe_errors", t_v160_fd_ioctl_windows_safe_errors)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

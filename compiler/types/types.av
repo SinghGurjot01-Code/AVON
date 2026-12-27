@@ -131,6 +131,17 @@ pub fn host_is_linux() -> bool {
     return n > 0 && u8_get(b, 0) == 47
 }
 
+pub fn host_detect_os() -> i64 {
+    if !host_is_linux() { return 0 }
+    let hdr = __mem_alloc(32)
+    let p = "/proc/self/exe"
+    let n = __file_read(__str_ptr(p), 14, hdr, 24)
+    if n >= 20 && u8_get(hdr, 0) == 127 && u8_get(hdr, 1) == 69 && u8_get(hdr, 18) == 183 {
+        return 2
+    }
+    return 1
+}
+
 pub fn state_init() -> i64 {
     let s = __mem_alloc(4096)
     gset(s, 0, __mem_alloc(4194304))      // src 4 MiB (multi-module arena)
@@ -228,7 +239,7 @@ pub fn state_init() -> i64 {
     gset(s, 1512, 0)                      // subst_sp
     gset(s, 1520, __mem_alloc(8192))      // ptr_struct_gtid (1024 * 8B)
     gset(s, 1528, __mem_alloc(8192))      // ptr_enum_gtid (1024 * 8B)
-    if host_is_linux() { gset(s, 1536, 1) } else { gset(s, 1536, 0) } // target_os (0=windows-x64, 1=linux-x64)
+    gset(s, 1536, host_detect_os()) // target_os (0=windows-x64, 1=linux-x64, 2=linux-arm64)
     gset(s, 1544, __mem_alloc(256))       // ptr_lin_offs (24 * 8B Linux syscall trampoline .text offsets)
     gset(s, 1552, __mem_alloc(32768))     // ptr_const (512 * 64B)
     gset(s, 1560, 0)                      // const_count
@@ -1376,14 +1387,19 @@ pub fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__crypto_random") { return 51 }
     if str_eq_buf(p, n, "__crypto_sha256") { return 52 }
     if str_eq_buf(p, n, "__crypto_hmac_sha256") { return 53 }
+    if str_eq_buf(p, n, "__ioctl") { return 54 }
+    if str_eq_buf(p, n, "__fd_open") { return 55 }
+    if str_eq_buf(p, n, "__fd_read") { return 56 }
+    if str_eq_buf(p, n, "__fd_write") { return 57 }
+    if str_eq_buf(p, n, "__fd_close") { return 58 }
     return 0
 }
 
 pub fn intr_argc(id: i64) -> i64 {
     if id == 14 || id == 32 { return 0 }
-    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 || id == 36 || id == 40 || id == 42 || id == 46 || id == 50 || id == 53 { return 1 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 || id == 36 || id == 40 || id == 42 || id == 46 || id == 50 || id == 53 || id == 58 { return 1 }
     if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 || id == 37 || id == 38 || id == 39 || id == 41 || id == 43 || id == 47 || id == 51 { return 2 }
-    if id == 17 || id == 18 || id == 26 || id == 30 || id == 48 || id == 49 { return 4 }
+    if id == 17 || id == 18 || id == 26 || id == 30 || id == 48 || id == 49 || id == 55 { return 4 }
     return 3
 }
 
@@ -1399,7 +1415,7 @@ pub fn intr_param_ty(id: i64, idx: i64) -> i64 {
 }
 
 pub fn intr_is_sys(id: i64) -> bool {
-    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34) || (id >= 39 && id <= 53)
+    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34) || (id >= 39 && id <= 58)
 }
 
 pub fn intr_is_ext_sys(id: i64) -> bool {

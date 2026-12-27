@@ -197,7 +197,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "freestanding android-arm64 .so build failed" }
           .\build\compiler\av.exe build --target linux-arm64 examples\basics\arm64_stdlib_smoke.av -o "$OutArm\arm64_stdlib_smoke"
           if ($LASTEXITCODE -ne 0) { throw "linux-arm64 arm64_stdlib_smoke build failed" }
-          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + arm64_stdlib_smoke + 8 macos-arm64 + libandroid_lib.so + libfreestanding_alloc.so"
+          .\build\compiler\av.exe build --target linux-arm64 build\binaries\_ci_linux_sys_parity.av -o "$OutArm\linux_sys_parity"
+          if ($LASTEXITCODE -ne 0) { throw "linux-arm64 linux_sys_parity build failed" }
+          .\build\compiler\av.exe build --target linux-arm64 examples\basics\pi_device_smoke.av -o "$OutArm\pi_device_smoke"
+          if ($LASTEXITCODE -ne 0) { throw "linux-arm64 pi_device_smoke build failed" }
+          .\build\compiler\av.exe build --target linux-arm64 compiler\main.av -o "$OutArm\av_linux_arm64_gen1"
+          if ($LASTEXITCODE -ne 0) { throw "linux-arm64 host compiler cross-build failed" }
+          Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + arm64_stdlib_smoke + linux_sys_parity + pi_device_smoke + av_linux_arm64_gen1 + 8 macos-arm64 + 2 .so"
 
       - name: Upload Linux/Android ARM64 binaries
         uses: actions/upload-artifact@v4
@@ -343,6 +349,9 @@ jobs:
     needs: windows-x64
     runs-on: ubuntu-24.04-arm
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download Linux/Android ARM64 binaries
         uses: actions/download-artifact@v4
         with:
@@ -354,7 +363,8 @@ jobs:
           set -euo pipefail
           chmod +x arm64_ci/hello arm64_ci/variables_and_types arm64_ci/expressions \
             arm64_ci/control_flow arm64_ci/functions arm64_ci/floats_strings_arrays \
-            arm64_ci/data_structures arm64_ci/memory_and_errors arm64_ci/arm64_stdlib_smoke
+            arm64_ci/data_structures arm64_ci/memory_and_errors arm64_ci/arm64_stdlib_smoke \
+            arm64_ci/linux_sys_parity arm64_ci/pi_device_smoke arm64_ci/av_linux_arm64_gen1
 
           file_out=$(file arm64_ci/hello)
           echo "$file_out"
@@ -383,6 +393,40 @@ jobs:
           printf "10\ntrue\n42\ntrue\narm64_ok\ntrue\ntrue\n" > /tmp/exp_arm64_stdlib.txt
           diff -u /tmp/exp_arm64_stdlib.txt /tmp/out_arm64_stdlib.txt
           echo "[PASS] linux-arm64 arm64_stdlib_smoke (AtomicI64 + std.fs + std.time)"
+
+          echo "=== Running arm64_ci/linux_sys_parity (argc/argv, envp, getdents64, clone/execve/wait4) ==="
+          AVON_CI_ENV=hello_linux ./arm64_ci/linux_sys_parity alpha beta > /tmp/out_arm64_sys.txt
+          printf "3\nalpha\nbeta\nhello_linux\ntrue\n1\none.txt\n0\n7\n" > /tmp/exp_arm64_sys.txt
+          diff -u /tmp/exp_arm64_sys.txt /tmp/out_arm64_sys.txt
+          echo "[PASS] linux-arm64 linux_sys_parity (full Linux ARM64 syscall parity!)"
+
+          echo "=== Running arm64_ci/pi_device_smoke (std.gpio/i2c/spi/uart + fd/ioctl) ==="
+          rm -f /tmp/avon_pi_fd_smoke.bin
+          ./arm64_ci/pi_device_smoke > /tmp/out_arm64_pi.txt
+          printf "true\ntrue\ntrue\ntrue\ntrue\n5\ntrue\ntrue\n5\ntrue\n" > /tmp/exp_arm64_pi.txt
+          diff -u /tmp/exp_arm64_pi.txt /tmp/out_arm64_pi.txt
+          echo "[PASS] linux-arm64 pi_device_smoke (std.gpio/i2c/spi/uart + openat/read/write/ioctl/close)"
+
+      - name: Verify Native Linux-ARM64-on-ARM64 Self-Hosting Fixpoint
+        run: |
+          set -euo pipefail
+          ver=$(./arm64_ci/av_linux_arm64_gen1 --version)
+          echo "[AVON ARM64] $ver"
+          echo "$ver" | grep -q "aarch64-linux-elf64"
+
+          ./arm64_ci/av_linux_arm64_gen1 build compiler/main.av -o /tmp/av_linux_arm64_gen2
+          /tmp/av_linux_arm64_gen2 build compiler/main.av -o /tmp/av_linux_arm64_gen3
+
+          h2=$(sha256sum /tmp/av_linux_arm64_gen2 | awk '{print $1}')
+          h3=$(sha256sum /tmp/av_linux_arm64_gen3 | awk '{print $1}')
+          echo "[AVON ARM64] gen2: $(stat -c%s /tmp/av_linux_arm64_gen2) bytes  SHA256=$h2"
+          echo "[AVON ARM64] gen3: $(stat -c%s /tmp/av_linux_arm64_gen3) bytes  SHA256=$h3"
+          test "$h2" = "$h3"
+          echo "[PASS] VERIFIED LINUX-ARM64-ON-ARM64 SELF-HOSTING FIXPOINT: SHA256(gen2) == SHA256(gen3)!"
+
+          out=$(/tmp/av_linux_arm64_gen2 run examples/hello_world/hello.av)
+          echo "[AVON ARM64] av run hello.av -> $out"
+          test "$out" = "Hello, World!"
 
       - name: Live-load android-arm64 .so via dlopen/dlsym (ctypes.CDLL)
         run: |

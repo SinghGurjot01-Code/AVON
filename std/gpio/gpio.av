@@ -1,0 +1,136 @@
+// AVON Standard Library — std.gpio (v1.6.0)
+// Linux GPIO chardev v2 ABI interface (/dev/gpiochip*) for Raspberry Pi & Linux SBCs.
+// Status: API & real Linux syscall/ioctl implementation complete; physical Raspberry Pi
+//         pin-level validation pending on-device hardware testing.
+// All operations return explicit Result<T, str> and clean up file descriptors via Drop.
+
+pub const GPIO_V2_GET_LINE_IOCTL: i64 = 3260068871
+pub const GPIO_V2_LINE_GET_VALUES_IOCTL: i64 = 3222320142
+pub const GPIO_V2_LINE_SET_VALUES_IOCTL: i64 = 3222320143
+pub const GPIO_GET_CHIPINFO_IOCTL: i64 = 2151986177
+pub const GPIO_FLAG_INPUT: i64 = 4
+pub const GPIO_FLAG_OUTPUT: i64 = 8
+
+pub struct GpioLine {
+    fd: i64,
+    pin: i64,
+}
+
+impl GpioLine {
+    pub fn set_value(&self, high: bool) -> Result<bool, str> {
+        if self.fd < 0 { return Error("gpio line is closed") }
+        let buf = __mem_alloc(16)
+        mut bits: i64 = 0
+        if high { bits = 1 }
+        __mem_store_i64(buf, 0, bits)
+        __mem_store_i64(buf, 8, 1)
+        let rc = __ioctl(self.fd, GPIO_V2_LINE_SET_VALUES_IOCTL, buf)
+        __mem_free(buf)
+        if rc < 0 { return Error("GPIO_V2_LINE_SET_VALUES_IOCTL failed") }
+        return Ok(true)
+    }
+
+    pub fn get_value(&self) -> Result<bool, str> {
+        if self.fd < 0 { return Error("gpio line is closed") }
+        let buf = __mem_alloc(16)
+        __mem_store_i64(buf, 0, 0)
+        __mem_store_i64(buf, 8, 1)
+        let rc = __ioctl(self.fd, GPIO_V2_LINE_GET_VALUES_IOCTL, buf)
+        let bits = __mem_load_i64(buf, 0)
+        __mem_free(buf)
+        if rc < 0 { return Error("GPIO_V2_LINE_GET_VALUES_IOCTL failed") }
+        return Ok(__bit_and(bits, 1) != 0)
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __fd_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for GpioLine {
+    fn drop(&mut self) {
+        self.close()
+    }
+}
+
+pub struct GpioChip {
+    fd: i64,
+}
+
+impl GpioChip {
+    pub fn open(path: str) -> Result<GpioChip, str> {
+        // O_RDWR = 2
+        let fd = __fd_open(__str_ptr(path), __str_len(path), 2, 0)
+        if fd < 0 { return Error("failed to open gpiochip device") }
+        return Ok(GpioChip { fd: fd })
+    }
+
+    pub fn num_lines(&self) -> Result<i64, str> {
+        if self.fd < 0 { return Error("gpiochip is closed") }
+        let info = __mem_alloc(80)
+        mut i: i64 = 0
+        while i < 80 { __mem_store_u8(info, i, 0); i = i + 1 }
+        let rc = __ioctl(self.fd, GPIO_GET_CHIPINFO_IOCTL, info)
+        let b0 = __mem_load_u8(info, 64)
+        let b1 = __mem_load_u8(info, 65)
+        let b2 = __mem_load_u8(info, 66)
+        let b3 = __mem_load_u8(info, 67)
+        __mem_free(info)
+        if rc < 0 { return Error("GPIO_GET_CHIPINFO_IOCTL failed") }
+        return Ok(__bit_or(__bit_or(b0, __bit_shl(b1, 8)), __bit_or(__bit_shl(b2, 16), __bit_shl(b3, 24))))
+    }
+
+    pub fn request_line(&self, pin: i64, flags: i64) -> Result<GpioLine, str> {
+        if self.fd < 0 { return Error("gpiochip is closed") }
+        if pin < 0 || pin > 255 { return Error("invalid gpio pin number") }
+        let req = __mem_alloc(600)
+        mut i: i64 = 0
+        while i < 600 { __mem_store_u8(req, i, 0); i = i + 1 }
+        // offsets[0] = pin (u32 LE at offset 0)
+        __mem_store_u8(req, 0, __bit_and(pin, 255))
+        __mem_store_u8(req, 1, __bit_and(__bit_shr(pin, 8), 255))
+        // consumer = "avon" at offset 256
+        __mem_store_u8(req, 256, 97)
+        __mem_store_u8(req, 257, 118)
+        __mem_store_u8(req, 258, 111)
+        __mem_store_u8(req, 259, 110)
+        // config.flags (u64) at offset 288
+        __mem_store_i64(req, 288, flags)
+        // num_lines = 1 (u32) at offset 560
+        __mem_store_u8(req, 560, 1)
+        let rc = __ioctl(self.fd, GPIO_V2_GET_LINE_IOCTL, req)
+        let l0 = __mem_load_u8(req, 588)
+        let l1 = __mem_load_u8(req, 589)
+        let l2 = __mem_load_u8(req, 590)
+        let l3 = __mem_load_u8(req, 591)
+        __mem_free(req)
+        if rc < 0 { return Error("GPIO_V2_GET_LINE_IOCTL failed") }
+        let lfd = __bit_or(__bit_or(l0, __bit_shl(l1, 8)), __bit_or(__bit_shl(l2, 16), __bit_shl(l3, 24)))
+        if lfd < 0 { return Error("kernel returned invalid gpio line fd") }
+        return Ok(GpioLine { fd: lfd, pin: pin })
+    }
+
+    pub fn request_output(&self, pin: i64) -> Result<GpioLine, str> {
+        return self.request_line(pin, GPIO_FLAG_OUTPUT)
+    }
+
+    pub fn request_input(&self, pin: i64) -> Result<GpioLine, str> {
+        return self.request_line(pin, GPIO_FLAG_INPUT)
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __fd_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for GpioChip {
+    fn drop(&mut self) {
+        self.close()
+    }
+}

@@ -1,0 +1,53 @@
+// AVON Standard Library — std.uart (v1.6.0)
+// Linux serial / UART interface (/dev/tty*) for Raspberry Pi & Linux SBCs.
+// Status: API & real Linux syscall implementation complete; physical Raspberry Pi
+//         serial/baud-rate termios validation pending on-device hardware testing.
+
+pub struct UartPort {
+    fd: i64,
+}
+
+impl UartPort {
+    pub fn open(path: str) -> Result<UartPort, str> {
+        // O_RDWR = 2
+        let fd = __fd_open(__str_ptr(path), __str_len(path), 2, 0)
+        if fd < 0 { return Error("failed to open uart/serial device") }
+        return Ok(UartPort { fd: fd })
+    }
+
+    pub fn write_str(&self, msg: str) -> Result<i64, str> {
+        if self.fd < 0 { return Error("uart port is closed") }
+        let n = __fd_write(self.fd, __str_ptr(msg), __str_len(msg))
+        if n < 0 { return Error("uart write failed") }
+        return Ok(n)
+    }
+
+    pub fn write_bytes(&self, buf: *const u8, len: i64) -> Result<i64, str> {
+        if self.fd < 0 { return Error("uart port is closed") }
+        if len < 0 { return Error("negative write length") }
+        let n = __fd_write(self.fd, buf as i64, len)
+        if n < 0 { return Error("uart write failed") }
+        return Ok(n)
+    }
+
+    pub fn read_bytes(&self, buf: *mut u8, cap: i64) -> Result<i64, str> {
+        if self.fd < 0 { return Error("uart port is closed") }
+        if cap < 0 { return Error("negative read length") }
+        let n = __fd_read(self.fd, buf as i64, cap)
+        if n < 0 { return Error("uart read failed") }
+        return Ok(n)
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __fd_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for UartPort {
+    fn drop(&mut self) {
+        self.close()
+    }
+}

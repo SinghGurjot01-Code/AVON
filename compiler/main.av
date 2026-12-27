@@ -298,7 +298,7 @@ pub fn run_one_test(path_p: i64, path_len: i64, release_mode: bool) -> bool {
     load_av_toml_deps(s)
     __mem_copy(gget(s, 432), path_p, path_len)
     gset(s, 440, path_len)
-    if gget(s, 1536) == 1 {
+    if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
         let rt = "./av_run_tmp"
         __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
         gset(s, 456, __str_len(rt))
@@ -318,10 +318,14 @@ pub fn run_one_test(path_p: i64, path_len: i64, release_mode: bool) -> bool {
     if release_mode {
         if !opt_run(s) { return false }
     }
-    if !codegen_x64(s) { return false }
-    if gget(s, 1536) == 1 {
+    if gget(s, 1536) == 2 {
+        if !codegen_arm64(s) { return false }
+        if !elf_arm64_build(s) { return false }
+    } else if gget(s, 1536) == 1 {
+        if !codegen_x64(s) { return false }
         if !elf_build(s) { return false }
     } else {
+        if !codegen_x64(s) { return false }
         if !pe_build(s) { return false }
     }
     if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
@@ -471,7 +475,8 @@ pub fn fmt_walk(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) ->
     return true
 }
 
-pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
+pub fn cmd_new_tpl(name_p: i64, name_len: i64, tpl_kind: i64) -> bool {
+    // tpl_kind: 0=app, 1=iot (Raspberry Pi + multi-target), 2=lib
     if name_len <= 0 || name_len > 200 {
         put_str(1, "error[E001]: invalid project name\n")
         return false
@@ -492,56 +497,90 @@ pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
         return false
     }
     // Write av.toml
-    let tb = __mem_alloc(2048)
+    let tb = __mem_alloc(4096)
     mut tl: i64 = 0
     let t1 = "[package]\nname = \""
     __mem_copy(tb, __str_ptr(t1), __str_len(t1)); tl = __str_len(t1)
     __mem_copy(tb + tl, name_p, name_len); tl = tl + name_len
-    let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/main.av\"\n"
-    __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
+    if tpl_kind == 1 {
+        let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/main.av\"\n\n[profile.pi]\ntarget = \"linux-arm64\"\nrelease = true\n\n[profile.bare]\ntarget = \"linux-arm64\"\nfreestanding = true\nrelease = true\n\n[profile.desktop]\ntarget = \"windows-x64\"\nrelease = true\n"
+        __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
+    } else if tpl_kind == 2 {
+        let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/lib.av\"\n"
+        __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
+    } else {
+        let t2 = "\"\nversion = \"0.1.0\"\nentry = \"src/main.av\"\n"
+        __mem_copy(tb + tl, __str_ptr(t2), __str_len(t2)); tl = tl + __str_len(t2)
+    }
     __mem_copy(pb + name_len, __str_ptr("/av.toml"), 8)
     if __file_write(pb, name_len + 8, tb, tl) < 0 {
         put_str(1, "error[E009]: failed to write av.toml\n")
         return false
     }
-    // Write src/main.av
-    let mb = __mem_alloc(2048)
+    // Write entry source
+    let mb = __mem_alloc(4096)
     mut ml: i64 = 0
-    let m1 = "fn main() {\n    print(\"Hello from "
-    __mem_copy(mb, __str_ptr(m1), __str_len(m1)); ml = __str_len(m1)
-    __mem_copy(mb + ml, name_p, name_len); ml = ml + name_len
-    let m2 = "!\")\n}\n"
-    __mem_copy(mb + ml, __str_ptr(m2), __str_len(m2)); ml = ml + __str_len(m2)
-    __mem_copy(pb + name_len, __str_ptr("/src/main.av"), 12)
-    if __file_write(pb, name_len + 12, mb, ml) < 0 {
-        put_str(1, "error[E009]: failed to write src/main.av\n")
-        return false
+    if tpl_kind == 1 {
+        let m1 = "// AVON IoT / Raspberry Pi template\n// Build for Pi:    av build --profile pi\n// Build bare-core: av build --profile bare\nimport std.alloc\n\nfn main() {\n    mut buf: [i64; 8] = [0; 8]\n    mut bump = BumpBuffer::from_raw(((&mut buf[0]) as *mut i64) as *mut u8, 64)\n    let p = bump.alloc_i64(42)\n    assert(!p.is_null())\n    assert(TARGET_PTR_BITS == 64)\n}\n"
+        __mem_copy(mb, __str_ptr(m1), __str_len(m1)); ml = __str_len(m1)
+        __mem_copy(pb + name_len, __str_ptr("/src/main.av"), 12)
+        if __file_write(pb, name_len + 12, mb, ml) < 0 {
+            put_str(1, "error[E009]: failed to write src/main.av\n")
+            return false
+        }
+    } else if tpl_kind == 2 {
+        let m1 = "// AVON Library template\npub fn add(a: i64, b: i64) -> i64 {\n    return a + b\n}\n"
+        __mem_copy(mb, __str_ptr(m1), __str_len(m1)); ml = __str_len(m1)
+        __mem_copy(pb + name_len, __str_ptr("/src/lib.av"), 11)
+        if __file_write(pb, name_len + 11, mb, ml) < 0 {
+            put_str(1, "error[E009]: failed to write src/lib.av\n")
+            return false
+        }
+    } else {
+        let m1 = "fn main() {\n    print(\"Hello from "
+        __mem_copy(mb, __str_ptr(m1), __str_len(m1)); ml = __str_len(m1)
+        __mem_copy(mb + ml, name_p, name_len); ml = ml + name_len
+        let m2 = "!\")\n}\n"
+        __mem_copy(mb + ml, __str_ptr(m2), __str_len(m2)); ml = ml + __str_len(m2)
+        __mem_copy(pb + name_len, __str_ptr("/src/main.av"), 12)
+        if __file_write(pb, name_len + 12, mb, ml) < 0 {
+            put_str(1, "error[E009]: failed to write src/main.av\n")
+            return false
+        }
     }
     put_str(0, "Created new AVON project '")
     put_bytes(0, name_p, name_len)
-    put_str(0, "'\n")
+    if tpl_kind == 1 { put_str(0, "' (template: iot)\n") }
+    else if tpl_kind == 2 { put_str(0, "' (template: lib)\n") }
+    else { put_str(0, "'\n") }
     return true
+}
+
+pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
+    return cmd_new_tpl(name_p, name_len, 0)
 }
 
 fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v1.5.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v1.6.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        if gget(s, 1536) == 1 {
-            put_str(0, "avon 1.5.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+        if gget(s, 1536) == 2 {
+            put_str(0, "avon 1.6.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
+        } else if gget(s, 1536) == 1 {
+            put_str(0, "avon 1.6.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 1.5.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 1.6.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v1.5.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name>\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v1.6.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "lsp") {
@@ -561,8 +600,37 @@ fn main() {
             diag_err(s, "E001", "missing project name after 'av new'")
             __exit(1)
         }
-        let nlen = __arg_copy(2, tmp, 1020)
-        if !cmd_new(tmp, nlen) { __exit(1) }
+        let nbuf = __mem_alloc(1024)
+        mut nlen: i64 = 0
+        mut tpl_kind: i64 = 0
+        mut ni: i64 = 2
+        while ni < argc {
+            let alen = __arg_copy(ni, tmp, 1020)
+            if str_eq_buf(tmp, alen, "--template") {
+                ni = ni + 1
+                if ni >= argc {
+                    diag_err(s, "E001", "missing template name after '--template' (supported: app, iot, lib)")
+                    __exit(1)
+                }
+                let tlen = __arg_copy(ni, tmp, 1020)
+                if str_eq_buf(tmp, tlen, "app") { tpl_kind = 0 }
+                else if str_eq_buf(tmp, tlen, "iot") { tpl_kind = 1 }
+                else if str_eq_buf(tmp, tlen, "lib") { tpl_kind = 2 }
+                else {
+                    diag_err(s, "E001", "unknown template (supported: app, iot, lib)")
+                    __exit(1)
+                }
+            } else if nlen == 0 {
+                __mem_copy(nbuf, tmp, alen)
+                nlen = alen
+            }
+            ni = ni + 1
+        }
+        if nlen == 0 {
+            diag_err(s, "E001", "missing project name after 'av new'")
+            __exit(1)
+        }
+        if !cmd_new_tpl(nbuf, nlen, tpl_kind) { __exit(1) }
         return
     }
     if str_eq_buf(tmp, c1len, "fmt") {
@@ -737,7 +805,7 @@ fn main() {
         __exit(1)
     }
     if gget(s, 736) != 0 {
-        if gget(s, 1536) == 1 {
+        if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
             let rt = "./av_run_tmp"
             __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
             gset(s, 456, __str_len(rt))

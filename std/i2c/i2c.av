@@ -1,0 +1,78 @@
+// AVON Standard Library — std.i2c (v1.6.0)
+// Linux i2c-dev interface (/dev/i2c-*) for Raspberry Pi & Linux SBCs.
+// Status: API & real Linux syscall/ioctl implementation complete; physical Raspberry Pi
+//         bus validation pending on-device hardware testing.
+
+pub const I2C_SLAVE: i64 = 1795
+
+pub struct I2cBus {
+    fd: i64,
+    addr: i64,
+}
+
+impl I2cBus {
+    pub fn open(path: str) -> Result<I2cBus, str> {
+        // O_RDWR = 2
+        let fd = __fd_open(__str_ptr(path), __str_len(path), 2, 0)
+        if fd < 0 { return Error("failed to open i2c device") }
+        return Ok(I2cBus { fd: fd, addr: -1 })
+    }
+
+    pub fn set_addr(&mut self, addr: i64) -> Result<bool, str> {
+        if self.fd < 0 { return Error("i2c bus is closed") }
+        if addr < 0 || addr > 127 { return Error("invalid 7-bit i2c address") }
+        let rc = __ioctl(self.fd, I2C_SLAVE, addr)
+        if rc < 0 { return Error("I2C_SLAVE ioctl failed") }
+        self.addr = addr
+        return Ok(true)
+    }
+
+    pub fn write_bytes(&self, buf: *const u8, len: i64) -> Result<i64, str> {
+        if self.fd < 0 { return Error("i2c bus is closed") }
+        if len < 0 { return Error("negative write length") }
+        let n = __fd_write(self.fd, buf as i64, len)
+        if n < 0 { return Error("i2c write failed") }
+        return Ok(n)
+    }
+
+    pub fn read_bytes(&self, buf: *mut u8, cap: i64) -> Result<i64, str> {
+        if self.fd < 0 { return Error("i2c bus is closed") }
+        if cap < 0 { return Error("negative read length") }
+        let n = __fd_read(self.fd, buf as i64, cap)
+        if n < 0 { return Error("i2c read failed") }
+        return Ok(n)
+    }
+
+    pub fn write_byte(&self, val: i64) -> Result<bool, str> {
+        if self.fd < 0 { return Error("i2c bus is closed") }
+        let b = __mem_alloc(8)
+        __mem_store_u8(b, 0, __bit_and(val, 255))
+        let n = __fd_write(self.fd, b, 1)
+        __mem_free(b)
+        if n != 1 { return Error("i2c write_byte failed") }
+        return Ok(true)
+    }
+
+    pub fn read_byte(&self) -> Result<i64, str> {
+        if self.fd < 0 { return Error("i2c bus is closed") }
+        let b = __mem_alloc(8)
+        let n = __fd_read(self.fd, b, 1)
+        let v = __mem_load_u8(b, 0)
+        __mem_free(b)
+        if n != 1 { return Error("i2c read_byte failed") }
+        return Ok(v)
+    }
+
+    pub fn close(&mut self) {
+        if self.fd >= 0 {
+            __fd_close(self.fd)
+            self.fd = -1
+        }
+    }
+}
+
+impl Drop for I2cBus {
+    fn drop(&mut self) {
+        self.close()
+    }
+}
