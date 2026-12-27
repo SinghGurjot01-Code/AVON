@@ -5,6 +5,7 @@ build/bootstrap/*.map
 build/compiler/*
 build/objects/*
 build/binaries/*
+build/apps/*
 
 # Preserve directory READMEs
 !build/bootstrap/README.md
