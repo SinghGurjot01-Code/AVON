@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V200 = "avon 2.0." in _ver_out
+    IS_V210 = "avon 2.1." in _ver_out
+    IS_V200 = IS_V210 or ("avon 2.0." in _ver_out)
     IS_V190 = IS_V200 or ("avon 1.9." in _ver_out)
     IS_V181 = IS_V190 or ("avon 1.8.1" in _ver_out)
     IS_V180 = IS_V181 or ("avon 1.8." in _ver_out)
@@ -203,7 +204,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V200:
+        if IS_V210:
+            exp_ver = "avon 2.1."
+        elif IS_V200:
             exp_ver = "avon 2.0."
         elif IS_V190:
             exp_ver = "avon 1.9."
@@ -5146,7 +5149,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')))
+                                                        exp_lsp = '2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5404,7 +5407,7 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        exp_doc = "avon 2.0.0" if IS_V200 else "avon 1.9.0"
+                                                        exp_doc = "avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")
                                                         assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
@@ -5549,6 +5552,7 @@ deny_warnings = true
                                                         return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
 
                                                     def t_v200_version_sync_docs_and_fuzz():
+                                                        exp_sync = "2.1.0" if IS_V210 else "2.0.0"
                                                         for rel in [
                                                             "dist/npm/package.json",
                                                             "editors/vscode/package.json",
@@ -5559,20 +5563,119 @@ deny_warnings = true
                                                             "compiler/lsp/lsp.av",
                                                         ]:
                                                             txt = open(os.path.join(ROOT, rel), "r", encoding="utf-8").read()
-                                                            assert "2.0.0" in txt, f"missing 2.0.0 in {rel}"
+                                                            assert exp_sync in txt, f"missing {exp_sync} in {rel}"
                                                         spec = open(os.path.join(ROOT, "docs", "LANGUAGE_SPEC.md"), "r", encoding="utf-8").read()
                                                         sdoc = open(os.path.join(ROOT, "docs", "STANDARD_LIBRARY.md"), "r", encoding="utf-8").read()
                                                         assert "v2.0.0" in spec and "wasm32" in spec and "thumbv7m-none-eabi" in spec
                                                         assert "24 Pure-AVON Modules" in sdoc and "std.json" in sdoc and "std.hal" in sdoc
                                                         rf = run(["python", os.path.join(ROOT, "tools", "test", "fuzz_compiler.py"), "--av", AV_EXE, "--iters", "150", "--seed", "20001"])
                                                         assert rf.returncode == 0, (rf.stdout, rf.stderr)
-                                                        return f"7 files synced to 2.0.0 + spec/stdlib docs + {rf.stdout.strip()}"
+                                                        return f"7 files synced to {exp_sync} + spec/stdlib docs + {rf.stdout.strip()}"
 
                                                     if IS_V200:
                                                         test("v200/flagship_avon_store", t_v200_flagship_avon_store)
                                                         test("v200/flagship_avon_server", t_v200_flagship_avon_server)
                                                         test("v200/flagship_avon_desk", t_v200_flagship_avon_desk)
                                                         test("v200/version_sync_docs_and_fuzz", t_v200_version_sync_docs_and_fuzz)
+
+                                                    def t_v210_mut_reborrow_and_negative():
+                                                        pos_src = os.path.join(OUT_DIR, "v210_reborrow_pos.av")
+                                                        pos_exe = os.path.join(OUT_DIR, "v210_reborrow_pos.exe")
+                                                        with open(pos_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "fn inc(v: &mut Vec<i64>, i: i64) { v[i] = v[i] + 1 }\n"
+                                                                "fn step(v: &mut Vec<i64>, n: i64) {\n"
+                                                                "    if n <= 0 { return }\n"
+                                                                "    inc(v, 0)\n"
+                                                                "    step(v, n - 1)\n"
+                                                                "}\n"
+                                                                "fn main() {\n"
+                                                                "    mut v: Vec<i64> = Vec::with_capacity(2)\n"
+                                                                "    v.push(10)\n"
+                                                                "    step(&mut v, 5)\n"
+                                                                "    print(v[0])\n"
+                                                                "}\n"
+                                                            )
+                                                        rc = run([AV_EXE, "build", pos_src, "--release", "-o", pos_exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([pos_exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "15", (rr.returncode, rr.stdout)
+                                                        # Negative: double &mut alias in same call must fail with E092
+                                                        for name, code in [
+                                                            ("reborrow_neg_ref", "fn two(a: &mut i64, b: &mut i64) { *a = 1; *b = 2 }\nfn main() { mut x: i64 = 0; let r = &mut x; two(r, r) }\n"),
+                                                            ("reborrow_neg_param", "fn two(a: &mut i64, b: &mut i64) { *a = 1; *b = 2 }\nfn f(p: &mut i64) { two(p, p) }\nfn main() { mut x: i64 = 0; f(&mut x) }\n"),
+                                                        ]:
+                                                            nsrc = os.path.join(OUT_DIR, f"{name}.av")
+                                                            nexe = os.path.join(OUT_DIR, f"{name}.exe")
+                                                            with open(nsrc, "w", encoding="utf-8") as f:
+                                                                f.write(code)
+                                                            rn = run([AV_EXE, "build", nsrc, "-o", nexe])
+                                                            assert rn.returncode != 0 and "E092" in rn.stderr, (name, rn.returncode, rn.stderr)
+                                                        return "&mut reborrow sequential+recursive ok, double-&mut E092 rejected"
+
+                                                    def t_v210_android_16kb_align_and_soname():
+                                                        src = os.path.join(OUT_DIR, "v210_android.av")
+                                                        out_so = os.path.join(OUT_DIR, "v210_libavon.so")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write("pub fn add(a: i64, b: i64) -> i64 { return a + b }\nfn main() {}\n")
+                                                        rc = run([AV_EXE, "build", "--target", "android-arm64", src, "-o", out_so])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        data = open(out_so, "rb").read()
+                                                        assert data[:4] == b"\x7fELF"
+                                                        e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                                                        e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                                                        loads = []
+                                                        dyn_off = None
+                                                        for idx in range(e_phnum):
+                                                            off = e_phoff + idx * e_phentsize
+                                                            p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = struct.unpack_from("<IIQQQQQQ", data, off)
+                                                            if p_type == 1:
+                                                                loads.append((p_offset, p_vaddr, p_align))
+                                                                assert p_align == 16384, f"PT_LOAD[{idx}] align={p_align} != 16384"
+                                                                assert (p_offset % 16384) == (p_vaddr % 16384)
+                                                            elif p_type == 2:
+                                                                dyn_off = (p_offset, p_filesz)
+                                                        assert len(loads) >= 2 and dyn_off is not None
+                                                        has_soname = False
+                                                        for d in range(dyn_off[0], dyn_off[0] + dyn_off[1], 16):
+                                                            d_tag, d_val = struct.unpack_from("<QQ", data, d)
+                                                            if d_tag == 14:
+                                                                has_soname = True
+                                                                assert d_val == 1
+                                                        assert has_soname, "missing DT_SONAME (tag 14)"
+                                                        assert b"\x00libavon.so\x00" in data, "missing libavon.so in .dynstr"
+                                                        return f"android-arm64 .so {len(data)}B, {len(loads)}x PT_LOAD align=16384, DT_SONAME=libavon.so ok"
+
+                                                    def t_v210_release_opt_parity_and_traps():
+                                                        # Verify release vs debug parity on float/arith/collatz/overflow traps
+                                                        ov_src = os.path.join(OUT_DIR, "v210_ovf.av")
+                                                        ov_exe = os.path.join(OUT_DIR, "v210_ovf.exe")
+                                                        with open(ov_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "fn add_dyn(a: i64, b: i64) -> i64 { return a + b }\n"
+                                                                "fn main() { print(add_dyn(9223372036854775807, 1)) }\n"
+                                                            )
+                                                        rc = run([AV_EXE, "build", ov_src, "--release", "-o", ov_exe])
+                                                        assert rc.returncode == 0, rc.stderr
+                                                        rr = run([ov_exe])
+                                                        assert rr.returncode == 101 and "overflow" in rr.stderr, (rr.returncode, rr.stderr)
+                                                        # Verify Debug == Release parity on mandel400 & arith50m
+                                                        for bname, exp in [("mandel400", "10652928"), ("arith50m", "1742591808"), ("collatz500k", "62134795"), ("fib35", "9227465")]:
+                                                            bsrc = os.path.join(ROOT, "examples", "benchmarks", "suite", f"{bname}.av")
+                                                            br = os.path.join(OUT_DIR, f"v210_{bname}_r.exe")
+                                                            bd = os.path.join(OUT_DIR, f"v210_{bname}_d.exe")
+                                                            assert run([AV_EXE, "build", bsrc, "--release", "-o", br]).returncode == 0
+                                                            assert run([AV_EXE, "build", bsrc, "-o", bd]).returncode == 0
+                                                            or_ = run([br])
+                                                            od_ = run([bd])
+                                                            assert or_.returncode == 0 and od_.returncode == 0
+                                                            assert or_.stdout.strip() == exp and od_.stdout.strip() == exp, (bname, or_.stdout, od_.stdout, exp)
+                                                        return "release overflow trap (exit 101) + 4x Debug==Release parity ok"
+
+                                                    if IS_V200:
+                                                        test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
+                                                        test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
+                                                        test("v210/release_opt_parity_and_traps", t_v210_release_opt_parity_and_traps)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

@@ -93,9 +93,11 @@ pub fn elf_sysv_hash(p: i64, n: i64) -> i64 {
 }
 
 pub fn elf_arm64_so_build(s: i64) -> bool {
+    // Android 15+ / Google Play requires 16 KB (16384-byte) PT_LOAD alignment.
+    let page_align: i64 = 16384
     mut clen = gget(s, 400)
     if clen == 0 { clen = 4 }
-    let rdata_off = align_up(4096 + clen, 16)
+    let rdata_off = align_up(page_align + clen, 16)
     mut plen = gget(s, 288)
     if plen == 0 { plen = 1 }
 
@@ -106,7 +108,10 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
 
     let dynstr = __mem_alloc(65536)
     u8_set(dynstr, 0, 0)
-    mut ds_len: i64 = 1
+    // Reserve offset 1 for DT_SONAME ("libavon.so\0")
+    __mem_copy(dynstr + 1, __str_ptr("libavon.so"), 10)
+    u8_set(dynstr, 11, 0)
+    mut ds_len: i64 = 12
 
     let sym_fids = __mem_alloc(16384)
     let sym_noffs = __mem_alloc(16384)
@@ -141,9 +146,9 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
     let hash_sz = (2 + nbuckets + nsyms) * 4
     let rx_end = hash_off + hash_sz
 
-    let rw_off = align_up(rx_end, 4096)
+    let rw_off = align_up(rx_end, page_align)
     let dyn_off = rw_off
-    let dyn_sz: i64 = 8 * 16 // 8 Elf64_Dyn entries
+    let dyn_sz: i64 = 8 * 16 // 8 Elf64_Dyn entries (incl. DT_SONAME)
     let bss_va = align_up(dyn_off + dyn_sz, 16)
     let bss_vs: i64 = 64
 
@@ -158,7 +163,7 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
         return false
     }
 
-    a64_apply_fixups(s, 4096, rdata_off, bss_va)
+    a64_apply_fixups(s, page_align, rdata_off, bss_va)
     gset(s, 424, elf_sz)
 
     let buf = gget(s, 416)
@@ -187,11 +192,11 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
     u16_set(buf, 60, 8)   // 8 sections
     u16_set(buf, 62, 7)   // .shstrtab = section 7
 
-    elf_write_phdr(buf, 64, 1, 5, 0, 0, rx_end, rx_end, 4096)
-    elf_write_phdr(buf, 120, 1, 6, rw_off, rw_off, dyn_sz, dyn_sz + 16 + bss_vs, 4096)
+    elf_write_phdr(buf, 64, 1, 5, 0, 0, rx_end, rx_end, page_align)
+    elf_write_phdr(buf, 120, 1, 6, rw_off, rw_off, dyn_sz, dyn_sz + 16 + bss_vs, page_align)
     elf_write_phdr(buf, 176, 2, 6, dyn_off, dyn_off, dyn_sz, dyn_sz, 8)
 
-    if gget(s, 400) > 0 { __mem_copy(buf + 4096, gget(s, 392), gget(s, 400)) }
+    if gget(s, 400) > 0 { __mem_copy(buf + page_align, gget(s, 392), gget(s, 400)) }
     if gget(s, 288) > 0 { __mem_copy(buf + rdata_off, gget(s, 280), gget(s, 288)) }
 
     // Write .dynsym & SysV .hash
@@ -210,7 +215,7 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
         u8_set(buf, ent + 4, 18) // STB_GLOBAL (1<<4) | STT_FUNC (2)
         u8_set(buf, ent + 5, 0)  // STV_DEFAULT
         u16_set(buf, ent + 6, 1) // shndx = 1 (.text)
-        i64_set(buf, ent + 8, 4096 + i64_get(foffs, __bit_shl(fid, 3)))
+        i64_set(buf, ent + 8, page_align + i64_get(foffs, __bit_shl(fid, 3)))
         i64_set(buf, ent + 16, 4)
 
         let bidx = hval % nbuckets
@@ -227,8 +232,9 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
     i64_set(buf, dyn_off + 32, 6);  i64_set(buf, dyn_off + 40, dynsym_off)  // DT_SYMTAB
     i64_set(buf, dyn_off + 48, 10); i64_set(buf, dyn_off + 56, ds_len)      // DT_STRSZ
     i64_set(buf, dyn_off + 64, 11); i64_set(buf, dyn_off + 72, 24)          // DT_SYMENT
-    i64_set(buf, dyn_off + 80, 30); i64_set(buf, dyn_off + 88, 8)           // DT_FLAGS = DF_BIND_NOW
-    i64_set(buf, dyn_off + 96, 0);  i64_set(buf, dyn_off + 104, 0)          // DT_NULL
+    i64_set(buf, dyn_off + 80, 14); i64_set(buf, dyn_off + 88, 1)           // DT_SONAME = "libavon.so"
+    i64_set(buf, dyn_off + 96, 30); i64_set(buf, dyn_off + 104, 8)          // DT_FLAGS = DF_BIND_NOW
+    i64_set(buf, dyn_off + 112, 0); i64_set(buf, dyn_off + 120, 0)          // DT_NULL
 
     // .shstrtab: 1=".text" 7=".rodata" 15=".dynsym" 23=".dynstr" 31=".hash" 37=".dynamic" 46=".shstrtab"
     __mem_copy(buf + shstr_off + 1, __str_ptr(".text"), 5)
@@ -239,7 +245,7 @@ pub fn elf_arm64_so_build(s: i64) -> bool {
     __mem_copy(buf + shstr_off + 37, __str_ptr(".dynamic"), 8)
     __mem_copy(buf + shstr_off + 46, __str_ptr(".shstrtab"), 9)
 
-    elf_write_shdr(buf, shdr_off + 64, 1, 1, 6, 4096, 4096, clen, 16)
+    elf_write_shdr(buf, shdr_off + 64, 1, 1, 6, page_align, page_align, clen, 16)
     elf_write_shdr(buf, shdr_off + 128, 7, 1, 2, rdata_off, rdata_off, plen, 8)
     elf_write_shdr(buf, shdr_off + 192, 15, 11, 2, dynsym_off, dynsym_off, dynsym_sz, 8)
     u32_set(buf, shdr_off + 192 + 40, 4) // sh_link = .dynstr

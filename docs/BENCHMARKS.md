@@ -1,79 +1,99 @@
-# AVON `v1.2.0` Benchmarks — Honest, Reproducible Results
+# AVON `v2.1.0` Benchmarks — Honest, Reproducible Results
 
-Every benchmark runs **identical algorithms**, asserts **exact numerical output equality** across all languages before recording any timing, and is 100% reproducible via:
+Every benchmark runs **identical algorithms**, asserts **exact numerical/string output equality** across all languages before recording any timing, and uses strict IEEE-754 floating-point semantics (`-ffp-contract=off` for Clang `-O2` so FMA contraction does not diverge on `mandel400`).
+
+Reproduce the full 9-workload suite from [examples/benchmarks/suite/](../examples/benchmarks/suite/):
 
 ```bash
 python tools/scripts/run_benchmarks.py --runs 5 --hello-runs 15
 ```
 
-Source code for all 4 workloads lives under [examples/benchmarks/suite/](../examples/benchmarks/suite/):
-1. **`fib(35)`** — recursive Fibonacci (`9,227,465`), measuring function call & stack-frame overhead.
-2. **`sieve(100k)`** — Sieve of Eratosthenes counting primes `<= 100,000` (`9,592`), measuring heap-allocated array indexing, loops, and branching.
-3. **`arith(50M)`** — 50,000,000-iteration integer arithmetic & bitwise loop (`1,742,591,808`), measuring tight-loop throughput (AVON keeps **checked integer overflow traps enabled in `--release`**).
-4. **`hello`** — cold-start process launch + print `"Hello, World!"` + exit (15-run median), plus standalone executable size and compile time.
+Workloads:
+1. **`fib35`** (`9227465`) & **`fib40`** (`102334155`) — recursive Fibonacci (call & frame overhead).
+2. **`sieve100k`** (`9592`) & **`sieve1m`** (`78498`) — Sieve of Eratosthenes (`Vec<i64>` indexing, loops, branches).
+3. **`arith50m`** (`1742591808`) — 50M-iteration integer & bitwise loop (overflow checks remain ON unless mathematically proven safe).
+4. **`collatz500k`** (`62134795`) — Collatz stopping-time sum `1..500,000` (inlining, branching, shifts).
+5. **`mandel400`** (`10652928`) — 400×400 Mandelbrot (`max_iter=200`, strict IEEE-754 `f64`).
+6. **`qsort50k`** (`1629877284`) — recursive quicksort over 50,000 deterministic PRNG integers (`&mut Vec<i64>` reborrowing).
+7. **`hello`** (`Hello, World!`) — cold-start process latency (15-run median), binary size, and compile time.
 
 ---
 
-## 1. Windows 11 x86-64 — `v1.2.0` Same-Run Comparison & Historical Baseline
+## 1. Windows 11 x86-64 — `v2.1.0` Same-Run Results vs `v2.0.0` Baseline
 
-**Environment:** Windows 11 AMD64 (`Windows-11-10.0.26300-SP0`)
-**Verified Outputs:** `fib(35)=9227465`, `sieve(100k)=9592`, `arith(50M)=1742591808`
+**Host:** Windows 11 (`Windows-11-10.0.26300-SP0`, AMD64, AMD Ryzen 5 7235HS 4C/8T, 16 GB RAM)
+**Toolchains:**
+- **AVON** `v2.1.0` (zero LLVM, zero CRT/libc, checked overflow & bounds ON by default) — benchmarked on the pre-version-bump fixpoint (`70F83255...F1A0248`; identical codegen to final `v2.1.0` bump)
+- **Zig** `0.16.0` (`-OReleaseSafe` and `-OReleaseFast`)
+- **Clang** `21.1.0` (`-O2 -ffp-contract=off`, via `zig cc`)
+- **Java** OpenJDK `21.0.12.1` (HotSpot JIT)
+- **Node.js** `v24.13.1` (V8 JIT)
+- **Python** `3.14.4` (CPython)
 
-### `v1.2.0` Same-Run Results (`2026-12-27`, `--runs 5 --hello-runs 15`)
+### Execution Time — Median (ms, lower is better)
 
-| Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
+| Workload | `v2.0.0` `av_rel` | **`v2.1.0` `av_rel`** | Speedup vs `v2.0.0` | `v2.1.0` `av_dbg` | `zig_safe` | `zig_fast` | `c_o2` | `java` | `node` | `py` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib35` | 135.69 | **114.53** | **1.18×** | 129.06 | 74.08 | 51.85 | 53.38 | 143.64 | 214.76 | 2,149.94 |
+| `fib40` | 1,445.03 | **1,150.13** | **1.26×** | 1,289.64 | 676.50 | 423.62 | 445.40 | 612.18 | 1,682.78 | — |
+| `sieve100k` | 12.31 | **16.01** | *(noise)* | 16.06 | 15.76 | 15.34 | 16.93 | 115.49 | 76.17 | 65.58 |
+| `sieve1m` | 34.33 | **33.61** | **1.02×** | 37.31 | 29.13 | 22.50 | 23.84 | 118.24 | 83.77 | 137.62 |
+| `arith50m` | 127.36 | **78.53** | **1.62×** | 94.54 | 41.27 | 43.71 | 38.33 | 140.41 | 123.47 | 8,900.00 |
+| `collatz500k` | 305.85 | **179.10** | **1.71×** | 217.30 | 162.60 | 101.01 | 99.76 | 237.30 | 1,300.06 | 12,954.88 |
+| `mandel400` | 177.57 | **75.49** | **2.35×** | 178.75 | 58.82 | 57.72 | 66.42 | 147.86 | 119.94 | 2,339.10 |
+| `qsort50k` | 28.12 | **24.96** | **1.13×** | 26.33 | 19.15 | 19.81 | 21.85 | 125.01 | 94.16 | 199.78 |
+| `hello` | 10.41 | **13.76** | *(noise)* | 13.66 | 14.56 | 15.82 | 16.30 | 96.58 | 69.03 | 56.40 |
+
+> **Noise note:** Both `sieve100k` and `hello` are dominated by Windows process-launch latency (~13–16 ms); compare same-run columns (`v2.1.0` vs `zig_safe`/`c_o2`) rather than cross-session launch jitter (`v2.0.0` was captured in an earlier session at ~10 ms launch overhead). Note that `qsort50k` in `v2.0.0` ran the iterative variant because recursive `&mut Vec<i64>` reborrowing was broken until `v2.1.0`; in `v2.1.0` all languages run identical recursive quicksort.
+
+### Compile Time & Binary Size
+
+| Metric | `av_dbg` | **`av_rel`** | `c_o2` | `java` | `zig_fast` | `zig_safe` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **AVON 1.2.0 (`--release`)** | **138.8** | **17.4** | **123.0** | **15.6** | **2,560 B** | **15.6** |
-| Java 21 (HotSpot JIT) | 148.2 | 109.6 | 144.1 | 99.4 | N/A (VM/JIT) | 742.8 |
-| Node.js v24 (V8 JIT) | 217.9 | 75.4 | 128.0 | 70.9 | N/A (VM/JIT) | N/A |
-| Python 3.14 (CPython) | 2,209.7 | 77.0 | 14,433.8 | 58.4 | N/A (VM/JIT) | N/A |
-
-> **Same-run honesty note:** In this `v1.2.0` run (executed on battery/higher background load, where Java/Node/Python also ran slower in absolute ms than the plugged-in `v1.1.0` capture below), **AVON `1.2.0` beat same-run Java 21 HotSpot, Node.js v24 V8, and Python 3.14 on all 4 workloads** while keeping checked integer overflow traps enabled. Additionally, `v1.2.0`'s new A-IR optimizer passes (leaf inlining, scalar copy propagation, direct-store fusion, local DSE) shrank the self-hosted compiler binary itself by **-21.6%** (`1,462,784 B -> 1,146,368 B`).
-
-### Earlier Plugged-In Windows 11 Reference (`v1.0.0` vs `v1.1.0`)
-
-| Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| AVON 1.1.0 (`--release`, `r12`–`r15` + imm) | 98.9 | 12.8 | 146.0 | 9.1 | 2,560 B | 10.5 |
-| AVON 1.0.0 (`--release`, stack locals) | 172.8 | 22.1 | 448.1 | 14.3 | 2,560 B | 16.2 |
-| Java 21 (HotSpot JIT) | 90.9 | 77.4 | 89.5 | 63.8 | N/A (VM/JIT) | 455.8 |
-| Node.js v24 (V8 JIT) | 129.9 | 50.4 | 78.5 | 49.1 | N/A (VM/JIT) | N/A |
-| Python 3.14 (CPython) | 1,235.6 | 53.2 | 7,742.9 | 56.1 | N/A (VM/JIT) | N/A |
+| Median compile time (9 progs) | **16.9 ms** | **17.8 ms** | 448.8 ms | 759.0 ms | 13,393.6 ms | 16,915.3 ms |
+| `hello` standalone binary | **2,560 B** | **2,560 B** | 189,952 B | N/A (JVM) | 805,888 B | 879,104 B |
+| Self-compile (`av build compiler/main.av --release`) | — | **2,431.9 ms / 1,438,720 B** | — | — | — | — |
 
 ---
 
-## 2. Linux x86-64 (`ubuntu-latest` CI run [`51912105675`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/51912105675) — AVON `v1.1.0` vs C, Rust, Go, Java, Node.js, Python)
+## 2. What Changed in `v2.1.0`
 
-**Environment:** Linux x86_64 (`Linux-7.0.0-1024-azure-x86_64-with-glibc2.43`)
-**Verified Outputs:** `fib(35)=9227465`, `sieve(100k)=9592`, `arith(50M)=1742591808`
+- **Fixed `&mut` parameter reborrowing** in `compiler/semantic/semantic.av` while preserving double-`&mut` alias rejection (`E092`).
+- **Fixed Android ARM64 `.so` 16 KB `PT_LOAD` alignment** and added `DT_SONAME = "libavon.so"` in `compiler/linker/elf_arm64_writer.av`.
+- **Removed duplicate `opt_run(s)` calls** in `compiler/main.av` and expanded small-helper inlining thresholds in `compiler/optimizer/optimizer.av`.
+- **Major x86-64 `--release` codegen upgrades** in `compiler/codegen/codegen.av`:
+  - Fixed a longstanding register-allocator bug (`lm+8 != 0` was banning **all** local variables and parameters from home registers because `lm+8` stores the type ID, not a ban flag!).
+  - Expanded home registers to `7` GPRs on Win64 (`r12–r15, rbx, rsi, rdi`) / `5` on SysV Linux (`r12–r15, rbx`) and added `xmm6–xmm13` float home registers on Win64 `--release`.
+  - Switched both int and XMM allocators to nested loop-depth weighting (`16^depth`), prioritized locals/params over short-lived 1-def-1-use temps, and boosted cross-call values.
+  - Added conservative, mathematically sound `build_no_trap_flags` interval/induction-variable/guarded-subtraction range analysis (`--release` only) to omit `jo` **only** when overflow is provably impossible (`arith50m` loop, `fib` `n-1`/`n-2` after `if n <= 1`). All unprovable arithmetic stays checked (verified by `exit 101` trap tests).
+  - Added `lea [rax+rax*2]` / `shl` strength reduction (on `NO_TRAP` ops only), direct GPR-reg / GPR-imm ALU, `copy-coalescing` (`skip_j`, extended to bitwise/shifts), `op 17 -> ret` & `op 17 -> 1-arg call` peepholes, dead temp-store skipping (sound `ns_is64` + alias guarded), and fused `cmp`/`ucomisd` + inverted `jcc`.
+
+---
+
+## 3. Honest Engineering Assessment
+
+### Where `v2.1.0` Excels
+- **Floating-point & tight loops jumped `1.6×–2.35×`:** `mandel400` (`75.49 ms`, **2.35×** faster than `v2.0.0`, **2.37×** faster than `av_dbg`, **1.96×** faster than Java 21, **1.59×** faster than Node v24, **31×** faster than Python, within **1.14×** of Clang `-O2`!).
+- **Within `1.10×–1.30×` of `Zig ReleaseSafe` on `collatz500k` (`1.10×`), `sieve1m` (`1.15×`), `mandel400` (`1.28×`), `qsort50k` (`1.30×`)** — with **zero LLVM** and **950× faster** compile times (`17.8 ms` vs `16,915 ms`).
+- **Tiny native binaries & instant cold start:** `2,560 B` PE32+ (`kernel32.dll` only) and `13.76 ms` cold start — fastest in the table.
+
+### Remaining Gaps vs `Zig ReleaseSafe` / `Clang -O2` (and Why)
+- **`arith50m` (`78.53 ms` vs `41.27 ms` `zig_safe` / `38.33 ms` `c_o2`, `1.90×–2.05×`):** One intermediate temp (`t1 = i * 3`) still spills to `[rbp - 0xa0]` inside the 50M loop; full linear-scan or SSA temp allocation will remove it.
+- **`fib35` / `fib40` (`114.53 ms / 1,150.13 ms` vs `74.08 / 676.50 ms` `zig_safe`, `1.55×–1.70×`):** Still uses a full `0xe0`-byte stack frame and lacks base-case specialization/unrolling that LLVM performs.
+- **ARM64 & Linux x86-64:** Stage C XMM/range/fusion upgrades are x86-64 Win64/Linux first (SysV Linux gets `5` GPR home regs + fusion + range proofs, **without** Win64-only `xmm6–xmm13` yet). Porting to ARM64 (`x19–x26`, `d8–d15`, fused `cbz`/`cmp+b.cc`) is the next backend milestone.
+
+---
+
+## 4. Historical Linux x86-64 CI Baseline (`v1.1.0`, run [`51912105675`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/51912105675))
+
+*Captured earlier on `ubuntu-latest` (`7.0.0-1024-azure-x86_64`) before `v2.1.0` — to be refreshed on Linux CI once `v2.1.0` is pushed.*
 
 | Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **AVON 1.1.0 (`--release`)** | **52.9** | **1.2** | **62.3** | **0.1** | **8,752 B** | **0.8** |
+| AVON `1.1.0` (`--release`) | 52.9 | 1.2 | 62.3 | 0.1 | 8,752 B | 0.8 |
 | C (`gcc -O2`) | 9.3 | 0.8 | 22.7 | 0.4 | 15,952 B | 36.2 |
-| C (`gcc -O0`) | 34.4 | 1.0 | 24.3 | 0.4 | 15,952 B | 189.3 |
 | Rust (`rustc -O`) | 18.5 | 0.9 | 11.8 | 0.6 | 4,492,320 B | 47.2 |
 | Go (`go build`) | 32.5 | 1.6 | 23.6 | 1.0 | 2,401,790 B | 91.4 |
 | Java (HotSpot JIT) | 49.5 | 26.6 | 48.1 | 24.2 | N/A (VM/JIT) | 288.4 |
 | Node.js (V8 JIT) | 73.1 | 21.4 | 211.1 | 17.9 | N/A (VM/JIT) | N/A |
 | Python (CPython) | 527.1 | 13.6 | 3,803.1 | 7.9 | N/A (VM/JIT) | N/A |
-
-> **Methodology & honesty notes:**
-> - Timings are end-to-end wall-clock medians (5 runs for compute, 3 for Python compute, 15 for `hello`), including VM startup for Java/Node/Python (which dominates `sieve(100k)`).
-> - Note that the `v1.0.0` CI run (`51909886080`) ran on an AWS runner (`7.0.0-1021-aws`) while `v1.1.0` (`51912105675`) ran on an Azure runner (`7.0.0-1024-azure`), so compare AVON `v1.1.0` primarily against same-run competitors above (`sieve(100k)` beats Go, `arith(50M)` is **3.4× faster** than Node.js V8, **61× faster** than CPython, and within **1.3×** of Java 25 HotSpot). For an exact apples-to-apples `v1.0.0 -> v1.1.0` comparison, use the same-machine Windows 11 table in Section 1.
-
----
-
-## 3. Honest Engineering Takeaways
-
-### Where AVON `v1.2.0` Excels
-- **Sub-millisecond Linux compile time & instant startup:** `0.8 ms` Linux compile (`v1.1.0` CI, **45× faster** than `gcc -O2`, **59×** than `rustc -O`, **114×** than `go build`, **360×** than `javac`) and `0.1 ms` cold start.
-- **Tiny, zero-dependency native binaries:** `2,560 B` Windows PE32+ (`kernel32.dll` only, valid `CheckSum`) and `8,752 B` static zero-libc Linux ELF64; self-hosted compiler itself shrank **-21.6%** in `v1.2.0` (`1,146,368 B`).
-- **Real native speed with zero LLVM:** On Windows 11 `v1.2.0`, beats same-run Java 21 HotSpot, Node.js v24 V8, and Python 3.14 across all 4 workloads while keeping checked integer overflow traps enabled.
-
-### Where AVON `v1.2.0` Is Still Honestly Slower (and Why)
-- Against same-run C (`gcc -O2`), Rust (`rustc -O`), and Go on Linux (`v1.1.0` CI baseline; `v1.2.0` Linux CI numbers will be updated once pushed):
-  - `arith(50M)` (`62.3 ms`): **2.6×** slower than Go (`23.6 ms`), **2.7×** than `gcc -O2` (`22.7 ms`), **5.3×** than `rustc -O` (`11.8 ms`).
-  - `fib(35)` (`52.9 ms`): **1.6×** slower than Go (`32.5 ms`), **2.9×** than `rustc -O` (`18.5 ms`), **5.7×** than `gcc -O2` (`9.3 ms`).
-  - `sieve(100k)` (`1.2 ms`): **1.3×** slower than `rustc -O` (`0.9 ms`), **1.5×** than `gcc -O2` (`0.8 ms`).
-- **Two exact root causes:** (1) AVON keeps **checked integer overflow traps enabled in `--release`**, whereas `gcc -O2` and `rustc -O` omit overflow checks; (2) AVON still allocates temporaries to stack slots around callee-saved home registers (`r12`–`r15` on x86-64, `x19`–`x22` on ARM64) rather than full SSA graph coloring or proven-safe loop-bounds check hoisting.

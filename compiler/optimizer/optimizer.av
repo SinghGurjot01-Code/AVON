@@ -188,7 +188,7 @@ pub fn opt_inline_leaf_fns(s: i64) {
             let pcnt = i64_get(fp, 24)
             let rty = i64_get(fp, 32)
             let tot = i64_get(fp, 72) + i64_get(fp, 80)
-            mut ok = fid != main_fid && i64_get(fn_uns, __bit_shl(fid, 3)) == 0 && pcnt <= 6 && tot >= 0 && tot <= 48 && (rty == 1 || opt_is_scalar_ty(rty))
+            mut ok = fid != main_fid && i64_get(fn_uns, __bit_shl(fid, 3)) == 0 && pcnt <= 6 && tot >= 0 && tot <= 64 && (rty == 1 || opt_is_scalar_ty(rty))
             if ok {
                 mut pi: i64 = 0
                 while pi < pcnt {
@@ -206,7 +206,7 @@ pub fn opt_inline_leaf_fns(s: i64) {
                     let kop = i64_get(kp, 0)
                     if kop == 6 { k = k + 1; continue }
                     nops = nops + 1
-                    if nops > 28 { ok = false; break }
+                    if nops > 40 { ok = false; break }
                     if kop == 4 {
                         // ok
                     } else if kop == 27 {
@@ -288,7 +288,7 @@ pub fn opt_inline_leaf_fns(s: i64) {
             let is_intr = __bit_and(tag, 32768) != 0
             let cfid = __bit_and(tag, 32767)
             let ir_as = __bit_and(i64_get(p, 24), 4294967295)
-            if !is_intr && cfid != caller_fid && cfid < 2048 && u8_get(can_inl, cfid) != 0 && inl_cnt < 8 {
+            if !is_intr && cfid != caller_fid && cfid < 2048 && u8_get(can_inl, cfid) != 0 && inl_cnt < 12 {
                 let ctot = i64_get(fn_tot, __bit_shl(cfid, 3))
                 let cops = i64_get(fn_ops, __bit_shl(cfid, 3))
                 let cur_out = i64_get(out_cnt_p, 0)

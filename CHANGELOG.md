@@ -3,6 +3,29 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [2.1.0] — 2026-12-28 (x86-64 `--release` Performance, `&mut` Reborrowing & Android 16 KB ELF64 Alignment)
+
+### Fixed
+- **`&mut` Parameter Reborrowing ([compiler/semantic/semantic.av](compiler/semantic/semantic.av)):** Added `maybe_move_call_arg()` across all 4 call-argument checking paths so `&mut T` parameters (such as recursive `qsort(arr: &mut Vec<i64>, ...)`) can be reborrowed cleanly across sequential calls while preserving `error[E092]` rejection for double-`&mut` aliasing in the same call (`two(r, r)`, `two(p, p)`).
+- **Android ARM64 `.so` 16 KB Page Alignment & `DT_SONAME` ([compiler/linker/elf_arm64_writer.av](compiler/linker/elf_arm64_writer.av)):** Raised `PT_LOAD` segment alignment and section rounding from `4096` to `16384` (16 KB Android 15+/16+ requirement) and added `DT_SONAME = "libavon.so"` (tag `14`).
+- **Register Allocator Ban Bug ([compiler/codegen/codegen.av](compiler/codegen/codegen.av)):** Fixed `analyze_fn_regs` checking `lm+8 != 0` (the type ID slot rather than a ban flag), which had been banning every local variable and parameter from home registers.
+- **Duplicate Optimizer Invocation ([compiler/main.av](compiler/main.av)):** Removed redundant second `opt_run(s)` calls in `run_one_test` and `build`.
+
+### Changed
+- **x86-64 `--release` Codegen & Optimizer Upgrades ([compiler/codegen/codegen.av](compiler/codegen/codegen.av), [compiler/optimizer/optimizer.av](compiler/optimizer/optimizer.av)):**
+  - Expanded integer home registers to `7` GPRs on Win64 (`r12–r15, rbx, rsi, rdi`) / `5` on SysV Linux (`r12–r15, rbx`) and added `xmm6–xmm13` float home registers on Win64 `--release` (including `op == 8` float local initialization).
+  - Switched both int and XMM allocators to nested loop-depth weighting (`16^depth`), prioritized locals/params over short-lived adjacent temps, and boosted cross-call values.
+  - Added conservative, sound `build_no_trap_flags` interval/induction-variable/guarded-subtraction range analysis (`--release` only) to omit `jo` **only** when overflow is mathematically impossible; unprovable arithmetic remains checked (`exit 101`).
+  - Added `lea [rax+rax*2]` / `shl` strength reduction (on `NO_TRAP` ops only), direct GPR-reg/GPR-imm ALU, `emit_alu_rax_hr`, commutative operand swap, copy-coalescing (`skip_j`, extended to bitwise/shift ops), `op 17 -> ret` / `1-arg call` peepholes, sound dead temp-store skipping (`ns_is64` + alias guarded), and fused `cmp`/`ucomisd` + inverted `jcc`.
+  - Expanded small-helper inlining thresholds in `opt_inline_leaf_fns` (`tot <= 64`, `nops <= 40`, `inl_cnt < 12`).
+- **9-Workload Cross-Language Benchmark Suite ([examples/benchmarks/suite/](examples/benchmarks/suite/), [tools/scripts/run_benchmarks.py](tools/scripts/run_benchmarks.py), [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):** Added `fib40`, `sieve1m`, `collatz500k`, `mandel400` (strict IEEE-754), and recursive `qsort50k` alongside `fib35`, `sieve100k`, `arith50m`, and `hello` across AVON, Zig, C, Java, Node.js, and Python.
+  - On Ryzen 5 7235HS (Windows 11, exact output parity): `mandel400` **2.35×** faster (`177.57` → `75.49 ms`), `collatz500k` **1.71×** (`305.85` → `179.10 ms`), `arith50m` **1.62×** (`127.36` → `78.53 ms`), `fib40` **1.26×** (`1,445.03` → `1,150.13 ms`), `fib35` **1.18×** (`135.69` → `114.53 ms`), `qsort50k` **1.13×** (`28.12` → `24.96 ms`); median compile time `17.8 ms` (`--release`), `hello` binary `2,560 B`.
+- **Cross-Platform Target Matrix ([docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md)):** Updated stale `v0.7.0` / `v0.0.1` matrix to accurate `v2.1.0` status across all 7 targets.
+- **Synchronized Version Metadata to `2.1.0`:** Updated `compiler/main.av`, `compiler/lsp/lsp.av`, `dist/npm/package.json`, `editors/vscode/package.json`, `installer/avon_setup.iss`, `tools/scripts/install.ps1`, and `tools/build/package_release.ps1`.
+
+### Added
+- **New `v210/*` Regression Tests ([tools/test/run_tests.py](tools/test/run_tests.py)):** `v210/mut_reborrow_and_negative`, `v210/android_16kb_align_and_soname`, and `v210/release_opt_parity_and_traps`.
+
 ## [2.0.0] — 2026-12-27 (AVON Platform — 3 Flagship Native Apps, Stable `v2.0.0` Spec, 24-Module Stdlib & Full Version Sync)
 
 ### Added

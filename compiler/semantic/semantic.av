@@ -415,6 +415,17 @@ pub fn maybe_move_expr(s: i64, ex_node: i64, ty: i64, ln: i64) {
     }
 }
 
+pub fn maybe_move_call_arg(s: i64, ex_node: i64, ty: i64, ln: i64) {
+    // Reborrow `&mut T` arguments for the duration of a call instead of permanently
+    // moving the binding, so sequential calls like `qsort(arr, lo, j); qsort(arr, i, hi)` work.
+    if ty_is_mut_ref(s, ty) && i64_get(ast_at(s, ex_node), 0) == 9 {
+        let sid = i64_get(ast_at(s, ex_node), 40)
+        check_not_borrowed(s, sid, ln, i64_get(ast_at(s, ex_node), 16), "cannot mutably borrow value while it is borrowed")
+        return
+    }
+    maybe_move_expr(s, ex_node, ty, ln)
+}
+
 pub fn unify_pair(s: i64, lhs: i64, rhs: i64, hint: i64, op_node: i64) -> i64 {
     let lk = i64_get(ast_at(s, lhs), 0)
     let rk = i64_get(ast_at(s, rhs), 0)
@@ -544,14 +555,15 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
                     }
                     return 0
                 }
-                maybe_move_expr(s, aex, pty, ln)
+                maybe_move_call_arg(s, aex, pty, ln)
                 if gget(s, 464) != 0 { return 0 }
                 let ak = i64_get(ast_at(s, aex), 0)
-                if (ak == 44 || ak == 45) && tbc < 16 {
-                    let btgt = expr_ref_origin(s, aex)
+                if (ak == 44 || ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty))) && tbc < 16 {
+                    mut btgt = expr_ref_origin(s, aex)
+                    if ak == 9 && ty_is_mut_ref(s, pty) { btgt = i64_get(ast_at(s, aex), 40) }
                     if btgt >= 0 {
                         i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
-                        if ak == 45 {
+                        if ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty)) {
                             i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
                             i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
                         } else {
@@ -638,14 +650,15 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
                 }
                 return 0
             }
-            maybe_move_expr(s, aex, pty, ln)
+            maybe_move_call_arg(s, aex, pty, ln)
             if gget(s, 464) != 0 { return 0 }
             let ak = i64_get(ast_at(s, aex), 0)
-            if (ak == 44 || ak == 45) && tbc < 16 {
-                let btgt = expr_ref_origin(s, aex)
+            if (ak == 44 || ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty))) && tbc < 16 {
+                mut btgt = expr_ref_origin(s, aex)
+                if ak == 9 && ty_is_mut_ref(s, pty) { btgt = i64_get(ast_at(s, aex), 40) }
                 if btgt >= 0 {
                     i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
-                    if ak == 45 {
+                    if ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty)) {
                         i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
                         i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
                     } else {
@@ -1108,7 +1121,7 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
                 }
                 return 0
             }
-            maybe_move_expr(s, aex, pty, ln)
+            maybe_move_call_arg(s, aex, pty, ln)
             if gget(s, 464) != 0 {
                 mut rj: i64 = 0
                 while rj < tbc {
@@ -1120,11 +1133,12 @@ pub fn check_method_call(s: i64, idx: i64) -> i64 {
                 return 0
             }
             let ak = i64_get(ast_at(s, aex), 0)
-            if (ak == 44 || ak == 45) && tbc < 16 {
-                let btgt = expr_ref_origin(s, aex)
+            if (ak == 44 || ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty))) && tbc < 16 {
+                mut btgt = expr_ref_origin(s, aex)
+                if ak == 9 && ty_is_mut_ref(s, pty) { btgt = i64_get(ast_at(s, aex), 40) }
                 if btgt >= 0 {
                     i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
-                    if ak == 45 {
+                    if ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty)) {
                         i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
                         i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
                     } else {
@@ -2898,14 +2912,15 @@ pub fn check_expr_ext(s: i64, idx: i64, exp: i64) -> i64 {
                     }
                     return 0
                 }
-                maybe_move_expr(s, aex, pty, ln)
+                maybe_move_call_arg(s, aex, pty, ln)
                 if gget(s, 464) != 0 { return 0 }
                 let ak = i64_get(ast_at(s, aex), 0)
-                if (ak == 44 || ak == 45) && tbc < 16 {
-                    let btgt = expr_ref_origin(s, aex)
+                if (ak == 44 || ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty))) && tbc < 16 {
+                    mut btgt = expr_ref_origin(s, aex)
+                    if ak == 9 && ty_is_mut_ref(s, pty) { btgt = i64_get(ast_at(s, aex), 40) }
                     if btgt >= 0 {
                         i64_set(tmp_bt, __bit_shl(tbc, 3), btgt)
-                        if ak == 45 {
+                        if ak == 45 || (ak == 9 && ty_is_mut_ref(s, pty)) {
                             i64_set(tmp_bm, __bit_shl(tbc, 3), 1)
                             i64_set(gget(s, 1272), __bit_shl(btgt, 3), ln)
                         } else {

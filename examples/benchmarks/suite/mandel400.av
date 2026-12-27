@@ -1,0 +1,27 @@
+fn mandel(size: i64, max_it: i64) -> i64 {
+    mut total: i64 = 0
+    mut py: i64 = 0
+    while py < size {
+        let ci: f64 = (py as f64) * (2.0 / (size as f64)) - 1.0
+        mut px: i64 = 0
+        while px < size {
+            let cr: f64 = (px as f64) * (2.5 / (size as f64)) - 2.0
+            mut zr: f64 = 0.0
+            mut zi: f64 = 0.0
+            mut it: i64 = 0
+            while it < max_it {
+                let zr2 = zr * zr
+                let zi2 = zi * zi
+                if (zr2 + zi2) > 4.0 { break }
+                zi = 2.0 * zr * zi + ci
+                zr = zr2 - zi2 + cr
+                it = it + 1
+            }
+            total = total + it
+            px = px + 1
+        }
+        py = py + 1
+    }
+    return total
+}
+fn main() { print(mandel(400, 200)) }

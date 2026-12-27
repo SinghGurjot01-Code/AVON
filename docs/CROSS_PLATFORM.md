@@ -4,17 +4,15 @@ AVON targets a single source language and common standard-library API across ope
 
 ## Target Matrix
 
-| Target Triple | CPU Arch | Binary Format | Library Format | Status |
+| Target | CPU Arch | Binary Format | Freestanding | Status (`v2.1.0`) |
 | --- | --- | --- | --- | --- |
-| `x86_64-windows-pe32+` | x86-64 | PE32+ (`.exe`) | DLL (planned) | **Active (`v0.0.1` EXE)** |
-| `arm64-windows-pe32+` | ARM64 | PE32+ (`.exe`) | DLL | Planned (`v0.7.0`) |
-| `x86_64-linux-elf64` | x86-64 | ELF64 | `.so` | Planned (`v0.7.0`) |
-| `arm64-linux-elf64` | ARM64 | ELF64 | `.so` | Planned (`v0.7.0`) |
-| `arm64-macos-macho` | ARM64 | Mach-O 64 | `.dylib` | Planned (`v0.7.0`) |
-| `x86_64-macos-macho` | x86-64 | Mach-O 64 | `.dylib` | Planned (`v0.7.0`) |
-| `arm64-android-elf64` | ARM64 | `.so` (NDK/APK) | `.so` | Planned (`v0.7.0`) |
-| `wasm32-wasi` | WebAssembly | `.wasm` | — | Future |
-| `riscv64-linux-elf64` | RISC-V 64 | ELF64 | `.so` | Future |
+| `windows-x64` | x86-64 | PE32+ (`.exe`) | Yes (0 imports) | **Supported** (native host + `windows-latest` CI) |
+| `linux-x64` | x86-64 | Static ELF64 | Yes (0 syscalls) | **Supported** (native host + `ubuntu-latest` CI) |
+| `linux-arm64` | ARM64 | Static ELF64 | Yes (0 `svc #0`) | **Supported** (native host + Pi API; physical pins pending) |
+| `macos-arm64` | ARM64 | Mach-O 64 + CodeSig | No | **Supported** (subset, `macos-15` CI) |
+| `android-arm64` | ARM64 | PIC ELF64 (`.so`, **16 KB aligned**, `DT_SONAME`) | Yes (0 `svc #0`) | **Supported** (library, `aarch64` CI; Bionic emulator test pending) |
+| `thumbv7m-none-eabi` | ARM Cortex-M3 | ELF32 / raw `.bin` | Always | **Supported** (QEMU `lm3s6965evb` CI; physical silicon pending) |
+| `wasm32` | WebAssembly | Wasm 1.0 MVP (`.wasm`) | Yes (0 imports) | **Supported** (MVP, live Node.js `v24` CI) |
 
 ## Isolation Boundaries
 
@@ -31,4 +29,4 @@ AVON targets a single source language and common standard-library API across ope
 
 ## Discipline
 
-Per project rules, **only `x86_64-windows-pe32+` is built and claimed in `v0.0.1`**. Cross-platform targets will be added sequentially once automated execution tests exist for each target (native hardware, CI runner, or emulator).
+Every target marked **Supported** runs automated CI tests on real runners or emulators (`windows-latest`, `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15`, QEMU `lm3s6965evb`, Node.js `v24`). Hardware-specific or Bionic runtime claims remain explicitly labeled pending until tested on real hardware/emulators.
