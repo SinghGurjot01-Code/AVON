@@ -960,7 +960,7 @@ pub fn a64_emit_intr_stubs(s: i64) {
     let offs = gget(s, 680)
     let is_lin_a64 = gget(s, 1536) == 2
     mut id: i64 = 1
-    while id <= 58 {
+    while id <= 63 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             let b = gget(s, 400)
             if id == 1 { a64_b(s, 37, 0) }
@@ -1603,6 +1603,29 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 // __fd_close(x0=fd) -> x0
                 a64_movz(s, 8, 57, 0)
                 a64_w(s, 3556769793)
+                a64_ret(s)
+            } else if id == 59 {
+                // __mmio_read_u32(x0=addr) -> x0
+                a64_w(s, 3107979264) // ldr w0, [x0, #0]
+                a64_w(s, 3573759903) // dsb sy
+                a64_ret(s)
+            } else if id == 60 {
+                // __mmio_write_u32(x0=addr, x1=val)
+                a64_w(s, 3103784961) // str w1, [x0, #0]
+                a64_w(s, 3573759903) // dsb sy
+                a64_ret(s)
+            } else if id == 61 {
+                // __mmio_read_u8(x0=addr) -> x0
+                a64_w(s, 960495616)  // ldrb w0, [x0, #0]
+                a64_w(s, 3573759903) // dsb sy
+                a64_ret(s)
+            } else if id == 62 {
+                // __mmio_write_u8(x0=addr, x1=val)
+                a64_w(s, 956301313)  // strb w1, [x0, #0]
+                a64_w(s, 3573759903) // dsb sy
+                a64_ret(s)
+            } else if id == 63 {
+                // __cpu_halt() (no-op on hosted ARM64)
                 a64_ret(s)
             } else { a64_movn(s, 0, 0, 0); a64_ret(s) }
             i64_set(offs, __bit_shl(id, 3), b)

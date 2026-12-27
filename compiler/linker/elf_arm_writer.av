@@ -1,0 +1,155 @@
+// AVON Stage 3 Modular Compiler — Bare-Metal ARM Cortex-M (ARMv7-M) ELF32 & Raw Firmware Writer
+// Emits:
+//   - Standard ET_EXEC EM_ARM(40) EABI5 ELF32 (when output does not end in '.bin')
+//   - Flat Flash firmware binary image (when output ends in '.bin')
+// Memory map (matches targets/cortex_m/lm3s6965evb.ld):
+//   FLASH (RX): 0x00000000 (256 KB) — 16-entry Cortex-M vector table + .text + .rodata
+//   SRAM  (RW): 0x20000000 ( 64 KB) — .bss + initial MSP = 0x20010000
+
+import types.types
+import codegen.codegen_thumb
+
+pub fn elf32_write_phdr(buf: i64, off: i64, ptype: i64, foff: i64, vaddr: i64, paddr: i64, filesz: i64, memsz: i64, flags: i64, palign: i64) {
+    u32_set(buf, off + 0, ptype)
+    u32_set(buf, off + 4, foff)
+    u32_set(buf, off + 8, vaddr)
+    u32_set(buf, off + 12, paddr)
+    u32_set(buf, off + 16, filesz)
+    u32_set(buf, off + 20, memsz)
+    u32_set(buf, off + 24, flags)
+    u32_set(buf, off + 28, palign)
+}
+
+pub fn elf32_write_shdr(buf: i64, off: i64, sh_name: i64, sh_type: i64, sh_flags: i64, sh_addr: i64, sh_off: i64, sh_size: i64, sh_align: i64) {
+    u32_set(buf, off + 0, sh_name)
+    u32_set(buf, off + 4, sh_type)
+    u32_set(buf, off + 8, sh_flags)
+    u32_set(buf, off + 12, sh_addr)
+    u32_set(buf, off + 16, sh_off)
+    u32_set(buf, off + 20, sh_size)
+    u32_set(buf, off + 24, 0)
+    u32_set(buf, off + 28, 0)
+    u32_set(buf, off + 32, sh_align)
+    u32_set(buf, off + 36, 0)
+}
+
+pub fn out_has_bin_ext(s: i64) -> bool {
+    let p = gget(s, 448)
+    let n = gget(s, 456)
+    if n < 4 { return false }
+    if u8_get(p, n - 4) != 46 { return false }
+    let c1 = __bit_or(u8_get(p, n - 3), 32)
+    let c2 = __bit_or(u8_get(p, n - 2), 32)
+    let c3 = __bit_or(u8_get(p, n - 1), 32)
+    return c1 == 98 && c2 == 105 && c3 == 110
+}
+
+pub fn elf_arm_build(s: i64) -> bool {
+    let sram_base: i64 = 536870912  // 0x20000000
+    let sram_top: i64 = 536936448   // 0x20010000 (initial MSP)
+    let vec_sz: i64 = 64            // 16 vectors * 4 bytes (0x00000000..0x0000003F)
+    let text_va: i64 = vec_sz       // 0x00000040 (Reset_Handler starts here)
+
+    mut clen = gget(s, 400)
+    if clen == 0 { clen = 4 }
+    let rdata_va = align_up(text_va + clen, 4)
+    let plen = gget(s, 288)
+    let flash_sz = align_up(rdata_va + plen, 4)
+    let bss_sz: i64 = 64
+
+    if flash_sz > 262144 {
+        diag_err(s, "E013", "ARM Cortex-M flash image exceeded 256 KB")
+        return false
+    }
+
+    t_apply_fixups(s, text_va, rdata_va, sram_base)
+
+    let buf = gget(s, 416)
+    let default_handler_va = text_va + 4 // points to 'wfi; b -2' right after 'bl main'
+
+    // If output ends in '.bin', emit raw flat Flash firmware image starting at 0x00000000
+    if out_has_bin_ext(s) {
+        mem_zero(buf, flash_sz)
+        u32_set(buf, 0, sram_top)
+        u32_set(buf, 4, __bit_or(text_va, 1))
+        mut vi: i64 = 2
+        while vi < 16 {
+            u32_set(buf, vi * 4, __bit_or(default_handler_va, 1))
+            vi = vi + 1
+        }
+        if gget(s, 400) > 0 { __mem_copy(buf + text_va, gget(s, 392), gget(s, 400)) }
+        if plen > 0 { __mem_copy(buf + rdata_va, gget(s, 280), plen) }
+        gset(s, 424, flash_sz)
+        return true
+    }
+
+    // Standard ELF32 Header (52B) + 2 PT_LOAD headers (2 * 32B = 64B) -> image at offset 0x1000
+    let img_foff: i64 = 4096
+    let shstr_foff = align_up(img_foff + flash_sz, 16)
+    let shstr_len: i64 = 38 // "\0.vectors\0.text\0.rodata\0.bss\0.shstrtab\0" = 40? count exact below
+    let shstr_tot: i64 = 40
+    let shdr_foff = align_up(shstr_foff + shstr_tot, 4)
+    let elf_sz = shdr_foff + 6 * 40
+
+    if elf_sz > 4194304 {
+        diag_err(s, "E013", "ARM Cortex-M ELF32 output buffer exceeded")
+        return false
+    }
+
+    mem_zero(buf, elf_sz)
+
+    // ELF32 identification & header (ET_EXEC=2, EM_ARM=40, EABI5=0x05000000)
+    u8_set(buf, 0, 127)
+    u8_set(buf, 1, 69)
+    u8_set(buf, 2, 76)
+    u8_set(buf, 3, 70)
+    u8_set(buf, 4, 1) // ELFCLASS32
+    u8_set(buf, 5, 1) // ELFDATA2LSB
+    u8_set(buf, 6, 1) // EV_CURRENT
+    u8_set(buf, 7, 0)
+    u16_set(buf, 16, 2)  // ET_EXEC
+    u16_set(buf, 18, 40) // EM_ARM
+    u32_set(buf, 20, 1)
+    u32_set(buf, 24, __bit_or(text_va, 1)) // e_entry = Reset_Handler | 1
+    u32_set(buf, 28, 52) // e_phoff
+    u32_set(buf, 32, shdr_foff) // e_shoff
+    u32_set(buf, 36, 83886080)  // e_flags = 0x05000000 (EF_ARM_EABI_VER5)
+    u16_set(buf, 40, 52) // e_ehsize
+    u16_set(buf, 42, 32) // e_phentsize
+    u16_set(buf, 44, 2)  // e_phnum
+    u16_set(buf, 46, 40) // e_shentsize
+    u16_set(buf, 48, 6)  // e_shnum
+    u16_set(buf, 50, 5)  // e_shstrndx = section 5 (.shstrtab)
+
+    // PT_LOAD 0: FLASH (PF_R | PF_X = 5) at 0x00000000
+    elf32_write_phdr(buf, 52, 1, img_foff, 0, 0, flash_sz, flash_sz, 5, 4096)
+    // PT_LOAD 1: SRAM  (PF_R | PF_W = 6) at 0x20000000
+    elf32_write_phdr(buf, 84, 1, 0, sram_base, sram_base, 0, bss_sz, 6, 4096)
+
+    // Write vector table + .text + .rodata at img_foff
+    u32_set(buf, img_foff + 0, sram_top)
+    u32_set(buf, img_foff + 4, __bit_or(text_va, 1))
+    mut vi: i64 = 2
+    while vi < 16 {
+        u32_set(buf, img_foff + vi * 4, __bit_or(default_handler_va, 1))
+        vi = vi + 1
+    }
+    if gget(s, 400) > 0 { __mem_copy(buf + img_foff + text_va, gget(s, 392), gget(s, 400)) }
+    if plen > 0 { __mem_copy(buf + img_foff + rdata_va, gget(s, 280), plen) }
+
+    // .shstrtab: 1=".vectors"(8) 10=".text"(5) 16=".rodata"(7) 24=".bss"(4) 29=".shstrtab"(9) -> end=39 (pad 40)
+    __mem_copy(buf + shstr_foff + 1, __str_ptr(".vectors"), 8)
+    __mem_copy(buf + shstr_foff + 10, __str_ptr(".text"), 5)
+    __mem_copy(buf + shstr_foff + 16, __str_ptr(".rodata"), 7)
+    __mem_copy(buf + shstr_foff + 24, __str_ptr(".bss"), 4)
+    __mem_copy(buf + shstr_foff + 29, __str_ptr(".shstrtab"), 9)
+
+    elf32_write_shdr(buf, shdr_foff + 40, 1, 1, 2, 0, img_foff, vec_sz, 4)
+    elf32_write_shdr(buf, shdr_foff + 80, 10, 1, 6, text_va, img_foff + text_va, clen, 4)
+    elf32_write_shdr(buf, shdr_foff + 120, 16, 1, 2, rdata_va, img_foff + rdata_va, plen, 4)
+    elf32_write_shdr(buf, shdr_foff + 160, 24, 8, 3, sram_base, shdr_foff, bss_sz, 4)
+    elf32_write_shdr(buf, shdr_foff + 200, 29, 3, 0, 0, shstr_foff, shstr_len + 2, 1)
+
+    gset(s, 424, elf_sz)
+    return true
+}

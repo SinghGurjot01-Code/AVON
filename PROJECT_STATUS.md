@@ -1,28 +1,34 @@
-# Project AVON — Status Report (`v1.6.1` — AVON Pi)
+# Project AVON — Status Report (`v1.7.0` — AVON Embedded)
 
 **Date:** 2026-12-27
-**Current Version:** **`v1.6.1` (canonical 18-module Stage 3 self-hosted compiler `build\compiler\av.exe`, Linux x64 `av`, & Linux ARM64 `av_linux_arm64`)**
+**Current Version:** **`v1.7.0` (canonical 20-module Stage 3 self-hosted compiler: x86-64 + ARM64 + ARMv7-M Thumb-2 Cortex-M3)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`, release [`v1.6.1`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.6.1))
+**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`, release [`v1.7.0`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v1.7.0))
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
 
 ---
 
-## 1. Compiler Build Status & Self-Hosting Fixpoint (`v1.6.1`)
+## 1. Compiler Build Status & Self-Hosting Fixpoint (`v1.7.0`)
 
 | Artifact | Built By | Size | SHA-256 | Notes |
 | --- | --- | --- | --- | --- |
 | `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`, untouched) |
 | `build\compiler\av2.exe` | `av1` | **984,576 B** | `9A12B46A59E95BD9294B40CF7497B87DFA51C37D19B5903EE2E642F58F6AE9A2` | Stage 2 single-file seed (`bootstrap/stage2/av2.av`) |
-| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,009,600 B** | `C1E8BA71B2636B3AA129040EC8F6D0EEF10868B87A647D7F64DBBD5ACE81C2D5` | Stage 3 modular compiler (unoptimized `av2` build, 18 modules) |
-| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,263,616 B** | `CA924C835BCDA7BE873F3B753DD01A601DD509ED7C20795E0FBF02063D786F8A` | **-37.1% smaller vs `gen1` (`gen2 == gen3`)** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,263,616 B** | `CA924C835BCDA7BE873F3B753DD01A601DD509ED7C20795E0FBF02063D786F8A` | **Canonical `v1.6.1` Windows self-hosted compiler** |
-| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,268,528 B** | `CFAB37FEB8E8A60023A9043337AA009A17D955AB36B956338843E3E4DAC11EFF` | **Native Linux x86-64 host compiler (`gen2 == gen3` in CI)** |
-| `build\compiler\av_linux_arm64` | `av.exe --target linux-arm64` | **1,645,168 B** | `3CBF9636305F2A30052FA250DA5E9D2A6C7CD2CB5D14605092BEDEF0D2EC570A` | **Native Linux ARM64 host compiler (`gen2 == gen3` live on `ubuntu-24.04-arm`!)** |
+| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,100,224 B** | `384AF627A8431D9F04B1F596012AA46E208574992178A55D4D97157C75C4EB4B` | Stage 3 modular compiler (unoptimized `av2` build, 20 modules) |
+| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,320,448 B** | `4FF26780A648905C4D2D5B39E4FE29ADD37290D29A89BD87472D4D7D4010D47B` | **-37.1% smaller vs `gen1` (`gen2 == gen3`)** |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,320,448 B** | `4FF26780A648905C4D2D5B39E4FE29ADD37290D29A89BD87472D4D7D4010D47B` | **Canonical `v1.7.0` Windows self-hosted compiler** |
+| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,326,192 B** | `053F895BA67B9F8CE58C4343E8C6ECDA05D1E9A9F778C612C3812851E33D7C2C` | **Native Linux x86-64 host compiler** |
+| `build\compiler\av_linux_arm64` | `av.exe --target linux-arm64` | **1,715,120 B** | `4FE590BEC6DF3D47D58872EEB0F69A76BC3CF7AE9BC6E8BFA0FF21C238EA6DAE` | **Native Linux ARM64 host compiler** |
 
 ---
 
-## 2. Completed in `v1.6.0` / `v1.6.1`
+## 2. Completed in `v1.7.0` — AVON Embedded
+
+- **Bare-Metal ARM Cortex-M3 (`thumbv7m-none-eabi`, `target_os == 5`):** Custom zero-LLVM Thumb-2 machine-code generator (`compiler/codegen/codegen_thumb.av`) + ELF32 (`EM_ARM=40`, EABI5) & flat Flash `.bin` writer (`compiler/linker/elf_arm_writer.av`) with built-in 16-entry Cortex-M vector table.
+- **MMIO & Halt Core Intrinsics (`#59`–`#63`):** `__mmio_read_u32`, `__mmio_write_u32`, `__mmio_read_u8`, `__mmio_write_u8`, `__cpu_halt` across x86-64, ARM64, and Thumb-2 (`--freestanding` safe).
+- **`std.hal` (23rd stdlib module) & `examples/embedded/lm3s_hello.av`:** MMIO helpers, `Lm3sUart0`, `SysTick`, reference linker map `targets/cortex_m/lm3s6965evb.ld`, and `docs/EMBEDDED.md` *(verified in QEMU `lm3s6965evb` emulation; physical silicon flashing pending hardware testing)*.
+
+## 2b. Completed in `v1.6.0` / `v1.6.1`
 
 - **Verified ARM64 Fixes (`v1.6.1`):** Fixed `#26` `getdents64` `SP`/`XZR` (`add sp, uxtx`), `op == 49` (`IR_VEC_GROW` `a64_load_x` vs `a64_lea_x` enabling `Vec::push()` on all ARM64 targets), `eor #1` `N=1` bitmask (`0xD2400000`), and `b.hi` → `b.hs` bounds checks in `#15`/`#16`/`#30`.
 - **Tri-Platform Release (`v1.6.1`):** Publishes `windows-x86_64`, `linux-x86_64`, and `linux-arm64` with live-verified SHA-256 self-hosting fixpoints.
@@ -36,9 +42,9 @@
 
 ## 3. Test Totals & Verification
 
-- **Canonical modular Stage 3 `v1.6.1` (`build\compiler\av.exe`):** **`292/292 passed, 0 failed`**
+- **Canonical modular Stage 3 `v1.7.0` (`build\compiler\av.exe`):** **`296/296 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Combined Automated Suite:** **`405/405 passed, 0 failed`**
+- **Combined Automated Suite:** **`409/409 passed, 0 failed`**
 - **Pure-AVON Self-Hosting Fixpoint (`av.exe run tools/build/selfhost.av`):** Verified (`1,263,616 B`, `4,593 ms`, exact matching `SHA256`).
 - **Strict Warning Self-Compile (`av.exe check --deny-warnings compiler/main.av`):** Passed with `0` warnings.
 
@@ -46,4 +52,4 @@
 
 ## 4. Next Milestone
 
-Proceed to **`v1.7.0` — AVON Embedded** (bare-metal ARM Cortex-M code generation, linker scripts, startup vector table, static/pool memory helpers, HAL/BSP, QEMU validation).
+Proceed to **`v1.8.0` — AVON Mobile & Web** (WebAssembly `wasm32` zero-LLVM binary emitter with live Node.js/browser execution, plus mobile packaging refinements).

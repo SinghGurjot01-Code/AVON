@@ -3,6 +3,22 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [1.7.0] — 2026-12-27 (AVON Embedded — Bare-Metal ARM Cortex-M3 `thumbv7m-none-eabi`, ELF32/Raw `.bin` Firmware & `std.hal`)
+
+### Added
+- **Bare-Metal ARM Cortex-M3 (ARMv7-M Thumb-2) Backend ([compiler/codegen/codegen_thumb.av](compiler/codegen/codegen_thumb.av), [compiler/linker/elf_arm_writer.av](compiler/linker/elf_arm_writer.av)):**
+  - Added 6th native target `thumbv7m-none-eabi` (`target_os == 5`, automatically enables `--freestanding`), zero LLVM, zero C/libc, zero external assembler/linker.
+  - Emits 16-bit Thumb and 32-bit Thumb-2 machine code (AAPCS32 32-bit word ABI, `r7` frame pointer, hardware `SDIV`/`UDIV`/`MLS`, `bkpt #0; b .` traps) directly into standard `ET_EXEC EM_ARM(40)` EABI5 ELF32 images or flat Flash `.bin` firmware images.
+  - Built-in 16-entry Cortex-M vector table at `0x00000000` (initial `MSP = 0x20010000`, `Reset_Handler | 1` at `0x00000040`, fault vectors → `Default_Handler | 1`), matching reference memory map [targets/cortex_m/lm3s6965evb.ld](targets/cortex_m/lm3s6965evb.ld).
+- **MMIO & Bare-Metal Core Intrinsics (`#59`–`#63`, [compiler/types/types.av](compiler/types/types.av), [compiler/codegen/codegen.av](compiler/codegen/codegen.av), [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av), [compiler/codegen/codegen_thumb.av](compiler/codegen/codegen_thumb.av)):**
+  - Added `__mmio_read_u32`, `__mmio_write_u32`, `__mmio_read_u8`, `__mmio_write_u8`, and `__cpu_halt` as freestanding-safe AVON Core primitives across x86-64, ARM64, and Thumb-2 (`dsb sy` barrier on ARM64/Thumb-2, `wfi; b -2` halt loop on Cortex-M).
+- **Compile-Time Embedded Target Constants ([compiler/semantic/semantic.av](compiler/semantic/semantic.av)):**
+  - `thumbv7m-none-eabi` defines `TARGET_OS = "none"`, `TARGET_OS_ID = 5`, `TARGET_ARCH = "thumbv7m"`, `TARGET_PTR_BITS = 32`, and `TARGET_FREESTANDING = true`.
+- **Standard Library Module `std.hal` (23rd module, [std/hal/hal.av](std/hal/hal.av), [examples/embedded/lm3s_hello.av](examples/embedded/lm3s_hello.av), [docs/EMBEDDED.md](docs/EMBEDDED.md)):**
+  - Added pure-AVON MMIO helpers (`mmio_read_u32`, `mmio_write_u32`, `mmio_read_u8`, `mmio_write_u8`, `mmio_set_bits`, `mmio_clear_bits`, `cpu_halt`), `Lm3sUart0` (`0x4000C000`), and `SysTick` (`0xE000E010`), registered in `compiler/parser/parser.av` and `av lsp` completions.
+- **Live QEMU Cortex-M3 CI Execution ([.github/workflows/ci.yml](.github/workflows/ci.yml)):**
+  - Cross-compiles `examples/embedded/lm3s_hello.av` (`std.hal` + `std.alloc::BumpBuffer` + recursion `fib(10)`) to `lm3s_hello.elf` & `lm3s_hello.bin` and boots it live under `qemu-system-arm -M lm3s6965evb` in CI, diffing exact UART0 output. *(Physical microcontroller silicon flashing remains pending on-device hardware testing.)*
+
 ## [1.6.1] — 2026-12-27 (AVON Pi Patch — Verified Tri-Platform Self-Hosting Fixpoint on Windows x64, Linux x64 & Linux ARM64)
 
 ### Fixed

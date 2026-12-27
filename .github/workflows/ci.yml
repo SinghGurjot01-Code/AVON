@@ -219,6 +219,23 @@ jobs:
           path: build/macos_ci
           retention-days: 7
 
+      - name: Cross-compile bare-metal ARM Cortex-M3 firmware (thumbv7m-none-eabi)
+        run: |
+          $OutCm = "build\arm_cm_ci"
+          New-Item -ItemType Directory -Force -Path $OutCm | Out-Null
+          .\build\compiler\av.exe build --target thumbv7m-none-eabi examples\embedded\lm3s_hello.av -o "$OutCm\lm3s_hello.elf"
+          if ($LASTEXITCODE -ne 0) { throw "thumbv7m-none-eabi ELF32 build failed" }
+          .\build\compiler\av.exe build --target thumbv7m-none-eabi examples\embedded\lm3s_hello.av -o "$OutCm\lm3s_hello.bin"
+          if ($LASTEXITCODE -ne 0) { throw "thumbv7m-none-eabi .bin build failed" }
+          Write-Host "[AVON CI] Cross-compiled lm3s_hello.elf ($((Get-Item "$OutCm\lm3s_hello.elf").Length) B) & lm3s_hello.bin ($((Get-Item "$OutCm\lm3s_hello.bin").Length) B)"
+
+      - name: Upload Cortex-M3 firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cortex-m3-firmware
+          path: build/arm_cm_ci
+          retention-days: 7
+
   linux-x64-exec:
     name: Linux x86-64 (Live Ubuntu Execution & Linux-on-Linux Fixpoint)
     needs: windows-x64
@@ -339,6 +356,24 @@ jobs:
           assert p.wait(timeout=5) == 0
           print("[PASS] Linux native av lsp (initialize, diagnostics, hover, shutdown/exit)")
           PY
+
+      - name: Download & execute bare-metal ARM Cortex-M3 firmware in QEMU (lm3s6965evb)
+        uses: actions/download-artifact@v4
+        with:
+          name: cortex-m3-firmware
+          path: arm_cm_ci
+
+      - name: Run AVON Cortex-M3 firmware on emulated ARM Cortex-M3 (QEMU lm3s6965evb)
+        run: |
+          set -euo pipefail
+          file arm_cm_ci/lm3s_hello.elf
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-arm >/dev/null
+          timeout 4 qemu-system-arm -M lm3s6965evb -nographic -monitor none -serial stdio -kernel arm_cm_ci/lm3s_hello.elf > /tmp/out_cm3.txt 2>/dev/null || true
+          cat /tmp/out_cm3.txt
+          printf "AVON v1.7.0 Cortex-M3 OK!\nfib(10)=55\nbump=42\nptr_bits=32\n" > /tmp/exp_cm3.txt
+          diff -u /tmp/exp_cm3.txt /tmp/out_cm3.txt
+          echo "[PASS] Bare-metal ARM Cortex-M3 (thumbv7m-none-eabi) executed live in QEMU lm3s6965evb!"
 
       - name: Run honest cross-language benchmarks on Ubuntu x86-64 (AVON vs C, Rust, Go, Node, Python)
         run: |

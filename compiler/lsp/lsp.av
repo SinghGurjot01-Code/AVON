@@ -923,6 +923,7 @@ pub fn lsp_handle_completion(dp: i64, req_id: i64, line0: i64, col0: i64, out: i
         lsp_emit_comp_str(out, pos_p, cap, cnt_p, "i2c", 9, "std.i2c (Linux/Pi)", pfx, plen)
         lsp_emit_comp_str(out, pos_p, cap, cnt_p, "spi", 9, "std.spi (Linux/Pi)", pfx, plen)
         lsp_emit_comp_str(out, pos_p, cap, cnt_p, "uart", 9, "std.uart (Linux/Pi)", pfx, plen)
+        lsp_emit_comp_str(out, pos_p, cap, cnt_p, "hal", 9, "std.hal (Embedded)", pfx, plen)
     } else if is_dot && s != 0 && recv_len > 0 {
         let src = gget(s, 0)
         // Find receiver type in sym table
@@ -1260,7 +1261,7 @@ pub fn run_lsp() {
             i64_set(pos_p, 0, 0)
             ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
             ob_put_int(out, pos_p, out_cap, req_id)
-            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"1.6.1\"}}}")
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"1.7.0\"}}}")
             lsp_send_json(out, i64_get(pos_p, 0))
         } else if str_eq_buf(meth, m_n, "initialized") {
             // notification: no response

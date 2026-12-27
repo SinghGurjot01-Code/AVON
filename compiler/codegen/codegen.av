@@ -822,7 +822,7 @@ pub fn emit_intr_stubs(s: i64) {
         add_fix(s, b + 41, b + 45, 19, 0)
     }
     mut id: i64 = 1
-    while id <= 58 {
+    while id <= 63 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             mut b: i64 = 0
             if id == 1 {
@@ -1130,6 +1130,21 @@ pub fn emit_intr_stubs(s: i64) {
                 } else {
                     b = ehex(s, "48C7C0FFFFFFFFC3")
                 }
+            } else if id == 59 {
+                // __mmio_read_u32(rcx=addr) -> rax
+                b = ehex(s, "8B01C3")
+            } else if id == 60 {
+                // __mmio_write_u32(rcx=addr, rdx=val)
+                b = ehex(s, "8911C3")
+            } else if id == 61 {
+                // __mmio_read_u8(rcx=addr) -> rax
+                b = ehex(s, "0FB601C3")
+            } else if id == 62 {
+                // __mmio_write_u8(rcx=addr, rdx=val)
+                b = ehex(s, "8811C3")
+            } else if id == 63 {
+                // __cpu_halt() (no-op on hosted x86-64)
+                b = ehex(s, "C3")
             }
             i64_set(offs, __bit_shl(id, 3), b)
         }

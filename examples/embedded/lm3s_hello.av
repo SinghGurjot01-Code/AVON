@@ -1,0 +1,35 @@
+// AVON v1.7.0 — Bare-Metal ARM Cortex-M3 Firmware (LM3S6965EVB)
+// Build ELF32: av build --target thumbv7m-none-eabi examples/embedded/lm3s_hello.av -o fw.elf
+// Build .bin:  av build --target thumbv7m-none-eabi examples/embedded/lm3s_hello.av -o fw.bin
+// Run in QEMU: qemu-system-arm -M lm3s6965evb -nographic -kernel fw.elf
+import std.hal
+import std.alloc
+
+fn fib(n: i32) -> i32 {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn main() {
+    let uart = Lm3sUart0::default()
+    uart.write_line("AVON v1.7.0 Cortex-M3 OK!")
+
+    uart.write_str("fib(10)=")
+    uart.write_i32(fib(10) as i64)
+    uart.write_byte(10)
+
+    mut buf: [i64; 8] = [0; 8]
+    mut bump = BumpBuffer::from_raw(((&mut buf[0]) as *mut i64) as *mut u8, 64)
+    let p = bump.alloc_i64(42)
+    uart.write_str("bump=")
+    uart.write_i32((unsafe { *p }))
+    uart.write_byte(10)
+
+    uart.write_str("ptr_bits=")
+    uart.write_i32(TARGET_PTR_BITS)
+    uart.write_byte(10)
+
+    cpu_halt()
+}

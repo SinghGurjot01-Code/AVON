@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V160 = "avon 1.6." in _ver_out
+    IS_V170 = "avon 1.7." in _ver_out
+    IS_V160 = IS_V170 or ("avon 1.6." in _ver_out)
     IS_V150 = IS_V160 or ("avon 1.5." in _ver_out)
     IS_V140 = IS_V150 or ("avon 1.4." in _ver_out)
     IS_V130 = IS_V140 or ("avon 1.3." in _ver_out)
@@ -198,7 +199,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V160:
+        if IS_V170:
+            exp_ver = "avon 1.7."
+        elif IS_V160:
             exp_ver = "avon 1.6."
         elif IS_V150:
             exp_ver = "avon 1.5."
@@ -5064,6 +5067,85 @@ deny_warnings = true
                                                         test("v160/arm64_host_compiler_cross_build", t_v160_arm64_host_compiler_cross_build)
                                                         test("v160/pi_device_modules_and_freestanding_guard", t_v160_pi_device_modules_and_freestanding_guard)
                                                         test("v160/fd_ioctl_windows_safe_errors", t_v160_fd_ioctl_windows_safe_errors)
+
+                                                    def t_v170_cortex_m3_elf32_and_raw_bin():
+                                                        fw_src = os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av")
+                                                        elf_p = os.path.join(OUT_DIR, "v170_lm3s.elf")
+                                                        elf_p2 = os.path.join(OUT_DIR, "v170_lm3s_2.elf")
+                                                        bin_p = os.path.join(OUT_DIR, "v170_lm3s.bin")
+                                                        r1 = run([AV_EXE, "build", "--target", "thumbv7m-none-eabi", fw_src, "-o", elf_p])
+                                                        assert r1.returncode == 0, (r1.stdout, r1.stderr)
+                                                        r2 = run([AV_EXE, "build", "--target", "thumbv7m-none-eabi", fw_src, "-o", elf_p2])
+                                                        assert r2.returncode == 0, (r2.stdout, r2.stderr)
+                                                        r3 = run([AV_EXE, "build", "--target", "thumbv7m-none-eabi", fw_src, "-o", bin_p])
+                                                        assert r3.returncode == 0, (r3.stdout, r3.stderr)
+                                                        e1 = open(elf_p, "rb").read()
+                                                        e2 = open(elf_p2, "rb").read()
+                                                        assert e1 == e2, "ELF32 output must be deterministic"
+                                                        assert e1[:4] == b"\x7fELF" and e1[4] == 1 and e1[5] == 1
+                                                        e_type, e_mach, _, e_entry, _, _, e_flags = struct.unpack_from("<HHIIIII", e1, 16)
+                                                        assert (e_type, e_mach, e_entry, e_flags) == (2, 40, 0x41, 0x05000000), (e_type, e_mach, e_entry, e_flags)
+                                                        raw = open(bin_p, "rb").read()
+                                                        msp, rst, nmi = struct.unpack_from("<III", raw, 0)
+                                                        assert msp == 0x20010000 and rst == 0x41 and nmi == 0x45, (hex(msp), hex(rst), hex(nmi))
+                                                        assert b"AVON v1.7.0 Cortex-M3 OK!" in raw
+                                                        return f"ELF32 EM_ARM(40)={len(e1)}B, raw .bin={len(raw)}B, MSP=0x20010000, Reset=0x41"
+
+                                                    def t_v170_cortex_m3_constants_and_e115():
+                                                        good_src = os.path.join(OUT_DIR, "v170_consts.av")
+                                                        good_elf = os.path.join(OUT_DIR, "v170_consts.elf")
+                                                        with open(good_src, "w", encoding="utf-8") as f:
+                                                            f.write('import std.hal\nconst OS: str = TARGET_OS\nconst ARCH: str = TARGET_ARCH\nconst BITS: i64 = TARGET_PTR_BITS\nfn main() {\n    assert(TARGET_FREESTANDING)\n    assert(BITS == 32)\n    assert(TARGET_OS_ID == 5)\n    assert(OS == "none")\n    assert(ARCH == "thumbv7m")\n    cpu_halt()\n}\n')
+                                                        rg = run([AV_EXE, "build", "--target", "thumbv7m-none-eabi", good_src, "-o", good_elf])
+                                                        assert rg.returncode == 0, (rg.stdout, rg.stderr)
+                                                        bad_src = os.path.join(OUT_DIR, "v170_bad_hosted.av")
+                                                        with open(bad_src, "w", encoding="utf-8") as f:
+                                                            f.write('fn main() {\n    print("nope")\n}\n')
+                                                        rb = run([AV_EXE, "build", "--target", "thumbv7m-none-eabi", bad_src, "-o", os.path.join(OUT_DIR, "v170_bad.elf")])
+                                                        assert rb.returncode != 0 and "E115" in (rb.stdout + rb.stderr), (rb.stdout, rb.stderr)
+                                                        return "TARGET_OS=none/ARCH=thumbv7m/PTR_BITS=32/FREESTANDING=true + E115 guard ok"
+
+                                                    def t_v170_mmio_intrinsics_host_runtime():
+                                                        code = (
+                                                            'import std.hal\n'
+                                                            'fn main() {\n'
+                                                            '    mut words: [i64; 4] = [0; 4]\n'
+                                                            '    let addr = ((&mut words[0]) as *mut i64) as i64\n'
+                                                            '    mmio_write_u32(addr, 0x12345678)\n'
+                                                            '    mmio_set_bits(addr, 0x00000003)\n'
+                                                            '    print(mmio_read_u32(addr))\n'
+                                                            '    mmio_clear_bits(addr, 0x00000008)\n'
+                                                            '    print(mmio_read_u32(addr))\n'
+                                                            '    mmio_write_u8(addr + 8, 205)\n'
+                                                            '    print(mmio_read_u8(addr + 8))\n'
+                                                            '    cpu_halt()\n'
+                                                            '    print("ok")\n'
+                                                            '}\n'
+                                                        )
+                                                        src = os.path.join(OUT_DIR, "v170_mmio_host.av")
+                                                        exe = os.path.join(OUT_DIR, "v170_mmio_host.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(code)
+                                                        rc = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rc.returncode == 0, (rc.stdout, rc.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0
+                                                        lines = [ln.strip() for ln in rr.stdout.strip().splitlines()]
+                                                        assert lines == [str(0x1234567B), str(0x12345673), "205", "ok"], lines
+                                                        return "std.hal mmio_read/write_u32/u8 + set/clear_bits + cpu_halt ok"
+
+                                                    def t_v170_all_23_stdlib_and_lsp():
+                                                        lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
+                                                        assert '"hal"' in lsp_src and '1.7.0' in lsp_src
+                                                        p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
+                                                        assert "std.hal" in p_src and "Lm3sUart0" in p_src
+                                                        return "std.hal (23rd module) + av lsp completion + version 1.7.0 ok"
+
+                                                    if IS_V170:
+                                                        test("v170/cortex_m3_elf32_and_raw_bin", t_v170_cortex_m3_elf32_and_raw_bin)
+                                                        test("v170/cortex_m3_constants_and_e115", t_v170_cortex_m3_constants_and_e115)
+                                                        test("v170/mmio_intrinsics_host_runtime", t_v170_mmio_intrinsics_host_runtime)
+                                                        test("v170/all_23_stdlib_and_lsp", t_v170_all_23_stdlib_and_lsp)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

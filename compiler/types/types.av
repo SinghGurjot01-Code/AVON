@@ -1392,19 +1392,24 @@ pub fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__fd_read") { return 56 }
     if str_eq_buf(p, n, "__fd_write") { return 57 }
     if str_eq_buf(p, n, "__fd_close") { return 58 }
+    if str_eq_buf(p, n, "__mmio_read_u32") { return 59 }
+    if str_eq_buf(p, n, "__mmio_write_u32") { return 60 }
+    if str_eq_buf(p, n, "__mmio_read_u8") { return 61 }
+    if str_eq_buf(p, n, "__mmio_write_u8") { return 62 }
+    if str_eq_buf(p, n, "__cpu_halt") { return 63 }
     return 0
 }
 
 pub fn intr_argc(id: i64) -> i64 {
-    if id == 14 || id == 32 { return 0 }
-    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 || id == 36 || id == 40 || id == 42 || id == 46 || id == 50 || id == 53 || id == 58 { return 1 }
-    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 || id == 37 || id == 38 || id == 39 || id == 41 || id == 43 || id == 47 || id == 51 { return 2 }
+    if id == 14 || id == 32 || id == 63 { return 0 }
+    if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 || id == 36 || id == 40 || id == 42 || id == 46 || id == 50 || id == 53 || id == 58 || id == 59 || id == 61 { return 1 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 || id == 37 || id == 38 || id == 39 || id == 41 || id == 43 || id == 47 || id == 51 || id == 60 || id == 62 { return 2 }
     if id == 17 || id == 18 || id == 26 || id == 30 || id == 48 || id == 49 || id == 55 { return 4 }
     return 3
 }
 
 pub fn intr_ret_ty(id: i64) -> i64 {
-    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 || id == 34 || id == 37 { return 1 }
+    if id == 3 || id == 5 || id == 6 || id == 20 || id == 22 || id == 33 || id == 34 || id == 37 || id == 60 || id == 62 || id == 63 { return 1 }
     if id == 28 { return 14 }
     return 5
 }

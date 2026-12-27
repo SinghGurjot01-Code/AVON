@@ -1,0 +1,123 @@
+// AVON Standard Library — std.hal (v1.7.0)
+// Bare-metal Hardware Abstraction Layer (MMIO, CPU halt, LM3S6965 UART0, SysTick).
+// Zero OS, zero heap allocation, 100% --freestanding & thumbv7m-none-eabi compatible.
+// Note: LM3S6965EVB UART0 is verified under QEMU Cortex-M3 emulation; physical silicon
+// flashing and pin-level testing remain pending on-device hardware validation.
+
+pub fn mmio_read_u32(addr: i64) -> i64 {
+    return __mmio_read_u32(addr)
+}
+
+pub fn mmio_write_u32(addr: i64, val: i64) {
+    __mmio_write_u32(addr, val)
+}
+
+pub fn mmio_read_u8(addr: i64) -> i64 {
+    return __mmio_read_u8(addr)
+}
+
+pub fn mmio_write_u8(addr: i64, val: i64) {
+    __mmio_write_u8(addr, val)
+}
+
+pub fn mmio_set_bits(addr: i64, mask: i64) {
+    let cur = __mmio_read_u32(addr)
+    __mmio_write_u32(addr, __bit_or(cur, mask))
+}
+
+pub fn mmio_clear_bits(addr: i64, mask: i64) {
+    let cur = __mmio_read_u32(addr)
+    __mmio_write_u32(addr, __bit_and(cur, __bit_xor(mask, -1)))
+}
+
+pub fn cpu_halt() {
+    __cpu_halt()
+}
+
+// ---- TI/Luminary LM3S6965EVB PL011-compatible UART0 (0x4000C000) ----
+
+pub struct Lm3sUart0 {
+    base: i64,
+}
+
+impl Lm3sUart0 {
+    pub fn default() -> Lm3sUart0 {
+        return Lm3sUart0 { base: 1073790976 } // 0x4000C000
+    }
+
+    pub fn from_base(base_addr: i64) -> Lm3sUart0 {
+        return Lm3sUart0 { base: base_addr }
+    }
+
+    pub fn write_byte(&self, b: i64) {
+        // Wait while TXFF (bit 5 = 0x20) in UARTFR (offset 0x18) is set
+        while __bit_and(__mmio_read_u32(self.base + 24), 32) != 0 {
+            let _ = 0
+        }
+        __mmio_write_u32(self.base, __bit_and(b, 255))
+    }
+
+    pub fn write_str(&self, msg: str) {
+        let n = msg.len() as i64
+        mut i: i64 = 0
+        while i < n {
+            self.write_byte(msg.byte_at(i) as i64)
+            i = i + 1
+        }
+    }
+
+    pub fn write_line(&self, msg: str) {
+        self.write_str(msg)
+        self.write_byte(10)
+    }
+
+    pub fn write_i32(&self, val: i64) {
+        mut v = val
+        if v == 0 {
+            self.write_byte(48)
+            return
+        }
+        if v < 0 {
+            self.write_byte(45)
+            v = 0 - v
+        }
+        mut digits: [i64; 12] = [0; 12]
+        mut cnt: i64 = 0
+        while v > 0 && cnt < 12 {
+            digits[cnt] = 48 + (v % 10)
+            v = v / 10
+            cnt = cnt + 1
+        }
+        mut i = cnt - 1
+        while i >= 0 {
+            self.write_byte(digits[i])
+            i = i - 1
+        }
+    }
+}
+
+// ---- ARM Cortex-M System Timer (SysTick at 0xE000E010) ----
+
+pub struct SysTick {
+    base: i64,
+}
+
+impl SysTick {
+    pub fn new() -> SysTick {
+        return SysTick { base: 3758153744 } // 0xE000E010
+    }
+
+    pub fn start(&self, reload: i64) {
+        __mmio_write_u32(self.base + 4, reload) // SYST_RVR
+        __mmio_write_u32(self.base + 8, 0)      // SYST_CVR
+        __mmio_write_u32(self.base + 0, 5)      // SYST_CSR: ENABLE | CLKSOURCE
+    }
+
+    pub fn value(&self) -> i64 {
+        return __mmio_read_u32(self.base + 8)
+    }
+
+    pub fn stop(&self) {
+        __mmio_write_u32(self.base + 0, 0)
+    }
+}
