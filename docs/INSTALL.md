@@ -12,6 +12,7 @@
 2. Verify checksum against `SHA256SUMS.txt` on the release page:
    ```powershell
    Get-FileHash -Algorithm SHA256 .\avon-v2.2.0-windows-x86_64-setup.exe
+   # Expected: 2917D48E9C27E4836373FD081549E1CE99781269D9599C6E3AE7AC7B711CF711
    ```
 3. Double-click to launch the setup wizard (no administrator privileges required by default):
    - Choose install directory (default: `%LOCALAPPDATA%\Programs\AVON`)
@@ -36,6 +37,7 @@ av target list
 2. Verify checksum against `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash -Algorithm SHA256 .\avon-v2.2.0-windows-x86_64.zip
+   # Expected: F8D7F519E11F41816A9FA9564C6C68B93F7925730C24053BFAC167E911B5FDFE
    ```
 3. Extract and either run `powershell -ExecutionPolicy Bypass -File .\install.ps1` or add `<extract>\bin` to your `PATH`.
 
@@ -46,6 +48,7 @@ av target list
 ```bash
 curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v2.2.0/avon-v2.2.0-linux-x86_64.tar.gz
 sha256sum avon-v2.2.0-linux-x86_64.tar.gz
+# Expected: 35948169976AF67ABD4A2130DD018ADA3DCCF2DB56BD791FFD68936BCACA3A5D
 mkdir -p ~/.local/avon
 tar -xzf avon-v2.2.0-linux-x86_64.tar.gz -C ~/.local/avon
 export PATH="$HOME/.local/avon/bin:$PATH"
@@ -60,6 +63,7 @@ av --version
 ```bash
 curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v2.2.0/avon-v2.2.0-linux-arm64.tar.gz
 sha256sum avon-v2.2.0-linux-arm64.tar.gz
+# Expected: 864065284BCFD371855C855FB5642D2E3C84AD423908CE1898870A1157D88619
 mkdir -p ~/.local/avon
 tar -xzf avon-v2.2.0-linux-arm64.tar.gz -C ~/.local/avon
 export PATH="$HOME/.local/avon/bin:$PATH"

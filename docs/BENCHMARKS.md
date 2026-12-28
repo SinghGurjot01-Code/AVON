@@ -32,6 +32,26 @@ python tools/scripts/run_benchmarks.py --runs 9 --hello-runs 15
 - **What `v2.2.0` improved directly (back-to-back vs `v2.1.0` binaries on same host):** `sieve1m` **+13.1%** (`33.62 → 29.72 ms`), `qsort50k` **+7.5%** (`23.00 → 21.39 ms`), `arith50m` **+1.2%** (`75.61 → 74.70 ms`, zero `[rbp - 0xa0]` spill, `n` kept in `rdi`, `t1` in `r15`, frame `0x120 → 0xd0`), `fib40` **+1.2%** (`1,193.63 → 1,179.88 ms`), `mandel400` flat (`70.68 → 70.74 ms`; all 6 float constants + `2.0 / size` + `2.5 / size` hoisted above both loops, zero `divsd` in loops).
 - **6 of 9 workloads are now within `0.97×–1.31×` of `Zig ReleaseSafe`.** Remaining 3 (`fib35`, `fib40`, `arith50m`) are the primary `v2.3.0` targets (bounded 1-level recursive self-inlining, TCO, `op == 26` `skip_st`, multi-block liveness + linear-scan regalloc).
 
+### Live Linux x86-64 CI Results (`v2.2.0`, run [`52239988626`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/52239988626))
+
+**Environment:** Linux `x86_64` (`Linux-7.0.0-1024-azure-x86_64-with-glibc2.43`, job `161547397017`, `--runs 5 --hello-runs 15`, **`xmm6–xmm13` enabled on SysV Linux x64**)
+
+| Workload | **`v2.2.0` `av_rel`** | `av_dbg` | `c_o2` | `java` | `node` | `py` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib35` | **76.97** | 85.73 | 29.10 | 73.51 | 133.68 | 1,139.53 |
+| `fib40` | **848.35** | 945.63 | 312.38 | 412.27 | 1,178.23 | — |
+| `sieve100k` | **1.60** | 1.78 | 1.30 | 36.06 | 35.22 | 16.48 |
+| `sieve1m` | **13.59** | 16.07 | 6.63 | 57.20 | 41.87 | 53.05 |
+| `arith50m` | **47.61** | 57.98 | 16.40 | 72.40 | 68.83 | 4,327.11 |
+| `collatz500k` | **115.47** | 145.25 | 62.21 | 131.19 | 963.44 | 7,076.65 |
+| `mandel400` | **45.02** | 119.14 | 33.96 | 74.84 | 66.87 | 1,124.25 |
+| `qsort50k` | **7.81** | 8.52 | 4.19 | 46.59 | 47.69 | 85.26 |
+| `hello` | **0.28** | 0.27 | 0.70 | 32.12 | 28.72 | 12.04 |
+
+- **`mandel400` speedup from `av_dbg` (`119.14`) → `av_rel` (`45.02`):** **2.65× faster** (`1.33×` of Clang `-O2`, `1.66×` faster than Java 21, `1.49×` faster than Node v24, `25×` faster than Python)!
+- **`hello` binary sizes:** `av_rel` **8,752 B**, `c_o2` **16,000 B**; self-compile `1,930.9 ms` (`1,461,264 B`).
+- *Note:* Different cloud runner CPU vs `v2.1.0` (`azure` vs `aws`), so compare same-run columns (`av_rel` vs `av_dbg`/`c_o2`/`java`/`node`/`py`) rather than raw cross-runner ms.
+
 ---
 
 # Historical: AVON `v2.1.0` Benchmarks
