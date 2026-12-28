@@ -875,8 +875,10 @@ pub fn analyze_fn_regs(s: i64, fid: i64, ir_start: i64, reg_map: i64, imm_mode: 
     // Only assign callee-saved home regs to genuinely reused locals/temps (weight >= 3 avoids spilling 6 regs in recursive funcs like fib)
     mut max_regs: i64 = 4
     if gget(s, 1240) != 0 {
-        if gget(s, 1536) == 0 { max_regs = 7 }
-        else if gget(s, 1536) == 1 { max_regs = 5 }
+        let tos_r = gget(s, 1536)
+        if tos_r == 0 { max_regs = 7 }
+        else if tos_r == 1 { max_regs = 5 }
+        else if tos_r >= 2 && tos_r <= 4 { max_regs = 8 }
     }
     mut assigned: i64 = 0
     while assigned < max_regs {
@@ -944,7 +946,8 @@ pub fn analyze_fn_xmm_regs(s: i64, fid: i64, ir_start: i64, fn_end: i64, xmm_map
     if total <= 0 || total >= 65536 { return 0 }
     mem_zero(xmm_map, total)
     mem_zero(xmm_f64, total)
-    if gget(s, 1240) == 0 || gget(s, 1536) != 0 { return 0 }
+    let tos_x = gget(s, 1536)
+    if gget(s, 1240) == 0 || (tos_x != 0 && (tos_x < 2 || tos_x > 4)) { return 0 }
 
     let ir = gget(s, 232)
     let ir_args = gget(s, 248)
@@ -1863,9 +1866,12 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
 
     mut cur: i64 = 48
     if gget(s, 1240) != 0 {
-        cur = 72
-        if gget(s, 1536) == 0 && fn_has_fop != 0 {
-            cur = 200
+        let tos_f = gget(s, 1536)
+        if tos_f >= 2 && tos_f <= 4 {
+            if fn_has_fop != 0 { cur = 144 } else { cur = 80 }
+        } else {
+            cur = 72
+            if tos_f == 0 && fn_has_fop != 0 { cur = 200 }
         }
     }
     i = 0

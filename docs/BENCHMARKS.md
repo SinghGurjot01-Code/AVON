@@ -80,7 +80,7 @@ Workloads:
 ### Remaining Gaps vs `Zig ReleaseSafe` / `Clang -O2` (and Why)
 - **`arith50m` (`78.53 ms` vs `41.27 ms` `zig_safe` / `38.33 ms` `c_o2`, `1.90×–2.05×`):** One intermediate temp (`t1 = i * 3`) still spills to `[rbp - 0xa0]` inside the 50M loop; full linear-scan or SSA temp allocation will remove it.
 - **`fib35` / `fib40` (`114.53 ms / 1,150.13 ms` vs `74.08 / 676.50 ms` `zig_safe`, `1.55×–1.70×`):** Still uses a full `0xe0`-byte stack frame and lacks base-case specialization/unrolling that LLVM performs.
-- **ARM64 & Linux x86-64:** Stage C XMM/range/fusion upgrades are x86-64 Win64/Linux first (SysV Linux gets `5` GPR home regs + fusion + range proofs, **without** Win64-only `xmm6–xmm13` yet). Porting to ARM64 (`x19–x26`, `d8–d15`, fused `cbz`/`cmp+b.cc`) is the next backend milestone.
+- **ARM64 & Linux x86-64:** ARM64 (`linux-arm64`, `macos-arm64`, `android-arm64`) now includes the full Stage C port (`x19–x26`, `d8–d15`, `NO_TRAP`, `add lsl #1`/`lsl` strength reduction, direct 3-op ALU/FP, copy-coalescing, fused `cmp`/`fcmp`+`b.cc`), shrinking `av_linux_arm64 --release` to `1,751,888 B` (`-12.1%`) with `420,658` instructions cleanly decoded by Capstone AArch64. Runtime ARM64 numbers will be captured on `ubuntu-24.04-arm` CI once pushed. (SysV Linux x86-64 gets `5` GPR home regs + fusion + range proofs, without Win64-only `xmm6–xmm13` yet.)
 
 ---
 
