@@ -313,6 +313,28 @@ pub fn emit_alu_hr_hr(s: i64, dst_r: i64, src_r: i64, opc: i64) {
     eb(s, __bit_or(__bit_or(192, __bit_shl(hr_hw(src_r), 3)), hr_hw(dst_r)))
 }
 
+pub fn emit_mov_hr_hr(s: i64, dst_r: i64, src_r: i64) {
+    emit_alu_hr_hr(s, dst_r, src_r, 137)
+}
+
+pub fn emit_lea_hr_x3(s: i64, dst_r: i64, src_r: i64) {
+    // Caller must ensure hr_hw(src_r) != 4 (rsp/r12 cannot be SIB index)
+    let de = hr_ext(dst_r)
+    let se = hr_ext(src_r)
+    let dh = hr_hw(dst_r)
+    let sh = hr_hw(src_r)
+    eb(s, __bit_or(__bit_or(72, __bit_shl(de, 2)), __bit_or(__bit_shl(se, 1), se)))
+    eb(s, 141)
+    if sh == 5 {
+        eb(s, __bit_or(__bit_or(64, __bit_shl(dh, 3)), 4))
+        eb(s, __bit_or(__bit_or(64, __bit_shl(sh, 3)), sh))
+        eb(s, 0)
+    } else {
+        eb(s, __bit_or(__bit_shl(dh, 3), 4))
+        eb(s, __bit_or(__bit_or(64, __bit_shl(sh, 3)), sh))
+    }
+}
+
 pub fn emit_alu_rax_hr(s: i64, src_r: i64, opc: i64) {
     // opc: 1=add, 41=sub, 33=and, 9=or, 49=xor, 57=cmp (op rax, src_r)
     eb(s, __bit_or(72, __bit_shl(hr_ext(src_r), 2)))
@@ -2677,8 +2699,34 @@ pub fn codegen_x64(s: i64) -> bool {
                         emit_store_loc_rax(s, reg_map, dst)
                     }
                 } else {
-                    emit_store_loc_rax(s, reg_map, dst)
-                    if ty_is_pair(s, rty) { store_rdx(s, doff - 8) }
+                    mut skip_st26 = false
+                    if gget(s, 1240) != 0 && dst >= cur_lcnt && dst < 65536 && !ty_is_pair(s, rty) && !ty_is_agg(s, rty) && reg_of_loc(reg_map, dst) == 0 && i64_get(fn_ucnt, __bit_shl(dst, 3)) == 1 {
+                        mut nj26 = i + 1
+                        while nj26 < icnt && i64_get(ir + __bit_shl(nj26, 6), 0) == 6 { nj26 = nj26 + 1 }
+                        if nj26 < icnt {
+                            let njp = ir + __bit_shl(nj26, 6)
+                            if i64_get(njp, 0) == 17 {
+                                let nm = i64_get(njp, 16)
+                                let nbop = __bit_shr(nm, 32)
+                                let nty = __bit_and(nm, 65535)
+                                let ns_is64 = nty == 5 || nty == 6 || nty == 10 || nty == 11
+                                if !ty_is_float(nty) && ns_is64 {
+                                    let nops = i64_get(njp, 24)
+                                    let nlt = __bit_shr(nops, 32)
+                                    let nrt = __bit_and(nops, 4294967295)
+                                    if (nlt == dst && nrt != dst) || (nrt == dst && nlt != dst && (nbop == 1 || nbop == 3 || nbop == 14 || nbop == 15 || nbop == 16)) {
+                                        skip_st26 = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if skip_st26 {
+                        gset(s, 1816, doff)
+                    } else {
+                        emit_store_loc_rax(s, reg_map, dst)
+                        if ty_is_pair(s, rty) { store_rdx(s, doff - 8) }
+                    }
                 }
             }
         } else if op == 53 {
@@ -3483,6 +3531,69 @@ pub fn codegen_x64(s: i64) -> bool {
                     continue
                 }
             }
+            // Direct home-reg = other_home_reg OP imm / reg fast paths (eliminates rax bottleneck in tight loops)
+            let hr_l = reg_of_loc(reg_map, lt_id)
+            if gget(s, 1240) != 0 && is64 && eff_dst != lt_id && hr_d >= 1 && hr_d <= 7 && hr_l >= 1 && hr_l <= 7 {
+                if rt_imm && (bop == 1 || bop == 2 || bop == 14 || bop == 15 || bop == 16 || bop == 17 || bop == 18 || (bop == 3 && nt && !uns)) {
+                    let rv = i64_get(imm_val, __bit_shl(rt_id, 3))
+                    if bop == 3 {
+                        if rv == 3 {
+                            if hr_hw(hr_l) != 4 { emit_lea_hr_x3(s, hr_d, hr_l) }
+                            else if hr_hw(hr_d) != 4 { emit_mov_hr_hr(s, hr_d, hr_l); emit_lea_hr_x3(s, hr_d, hr_d) }
+                            else { emit_mov_hr_hr(s, hr_d, hr_l); emit_alu_hr_hr(s, hr_d, hr_l, 1); emit_alu_hr_hr(s, hr_d, hr_l, 1) }
+                            if skip_j >= 0 { i = skip_j + 1 } else { i = i + 1 }
+                            continue
+                        } else if nt_pow2_shift(rv) > 0 {
+                            emit_mov_hr_hr(s, hr_d, hr_l)
+                            emit_shift_hr_imm(s, hr_d, 4, nt_pow2_shift(rv))
+                            if skip_j >= 0 { i = skip_j + 1 } else { i = i + 1 }
+                            continue
+                        }
+                    } else {
+                        emit_mov_hr_hr(s, hr_d, hr_l)
+                        if bop == 1 {
+                            emit_alu_hr_imm(s, hr_d, 0, rv)
+                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        } else if bop == 2 {
+                            emit_alu_hr_imm(s, hr_d, 5, rv)
+                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        } else if bop == 14 { emit_alu_hr_imm(s, hr_d, 4, rv) }
+                        else if bop == 15 { emit_alu_hr_imm(s, hr_d, 1, rv) }
+                        else if bop == 16 { emit_alu_hr_imm(s, hr_d, 6, rv) }
+                        else if bop == 17 { emit_shift_hr_imm(s, hr_d, 4, rv) }
+                        else if bop == 18 {
+                            if uns { emit_shift_hr_imm(s, hr_d, 5, rv) }
+                            else { emit_shift_hr_imm(s, hr_d, 7, rv) }
+                        }
+                        if skip_j >= 0 { i = skip_j + 1 } else { i = i + 1 }
+                        continue
+                    }
+                } else if !rt_imm && hr_r >= 1 && hr_r <= 7 && (bop == 1 || bop == 2 || bop == 14 || bop == 15 || bop == 16) {
+                    if hr_d == hr_r && bop != 2 {
+                        if bop == 1 {
+                            emit_alu_hr_hr(s, hr_d, hr_l, 1)
+                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        } else if bop == 14 { emit_alu_hr_hr(s, hr_d, hr_l, 33) }
+                        else if bop == 15 { emit_alu_hr_hr(s, hr_d, hr_l, 9) }
+                        else if bop == 16 { emit_alu_hr_hr(s, hr_d, hr_l, 49) }
+                        if skip_j >= 0 { i = skip_j + 1 } else { i = i + 1 }
+                        continue
+                    } else if hr_d != hr_r {
+                        emit_mov_hr_hr(s, hr_d, hr_l)
+                        if bop == 1 {
+                            emit_alu_hr_hr(s, hr_d, hr_r, 1)
+                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        } else if bop == 2 {
+                            emit_alu_hr_hr(s, hr_d, hr_r, 41)
+                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        } else if bop == 14 { emit_alu_hr_hr(s, hr_d, hr_r, 33) }
+                        else if bop == 15 { emit_alu_hr_hr(s, hr_d, hr_r, 9) }
+                        else if bop == 16 { emit_alu_hr_hr(s, hr_d, hr_r, 49) }
+                        if skip_j >= 0 { i = skip_j + 1 } else { i = i + 1 }
+                        continue
+                    }
+                }
+            }
 
             mut eff_lt = lt_id
             mut eff_rt = rt_id
@@ -3582,7 +3693,16 @@ pub fn codegen_x64(s: i64) -> bool {
                     mut skip_st_hr = false
                     if skip_j < 0 && eff_dst >= cur_lcnt && eff_dst < 65536 && i64_get(fn_ucnt, __bit_shl(eff_dst, 3)) == 1 && reg_of_loc(reg_map, eff_dst) == 0 {
                         mut nsj = i + 1
-                        while nsj < icnt && i64_get(ir + __bit_shl(nsj, 6), 0) == 6 { nsj = nsj + 1 }
+                        while nsj < icnt {
+                            let nskp = ir + __bit_shl(nsj, 6)
+                            let nskop = i64_get(nskp, 0)
+                            if nskop == 6 { nsj = nsj + 1; continue }
+                            if nskop == 13 && i64_get(nskp, 8) >= 0 && i64_get(nskp, 8) < 65536 && u8_get(imm_mode, i64_get(nskp, 8)) != 0 {
+                                nsj = nsj + 1
+                                continue
+                            }
+                            break
+                        }
                         if nsj < icnt {
                             let nsp = ir + __bit_shl(nsj, 6)
                             if i64_get(nsp, 0) == 17 {

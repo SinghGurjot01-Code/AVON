@@ -1001,11 +1001,420 @@ pub fn opt_licm(s: i64) {
     }
 }
 
+pub fn opt_tco(s: i64) {
+    if gget(s, 1240) == 0 || gget(s, 1936) != 0 { return }
+    gset(s, 1936, 1)
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    if icnt <= 0 || icnt >= 131072 { return }
+    let ir_args = gget(s, 248)
+    let fns = gget(s, 104)
+    let params = gget(s, 120)
+    let main_fid = gget(s, 504)
+    let fn_uns = gget(s, 1720)
+
+    mut cap2 = icnt * 2 + 1024
+    if cap2 > 524288 { cap2 = 524288 }
+    let ir2 = __mem_alloc(__bit_shl(cap2, 6))
+    let out_cnt_p = __mem_alloc(8)
+    i64_set(out_cnt_p, 0, 0)
+    let plids = __mem_alloc(64)
+    let pptys = __mem_alloc(64)
+    let is_tail = __mem_alloc(icnt + 16)
+    let tail_nj = __mem_alloc(__bit_shl(icnt + 16, 3))
+    mut did_any = false
+
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        if i64_get(p, 0) != 1 {
+            opt_emit_ir2(ir2, out_cnt_p, i64_get(p, 0), i64_get(p, 8), i64_get(p, 16), i64_get(p, 24), i64_get(p, 32))
+            i = i + 1
+            continue
+        }
+        let fid = i64_get(p, 8)
+        mut fe = i + 1
+        while fe < icnt && i64_get(ir + __bit_shl(fe, 6), 0) != 5 { fe = fe + 1 }
+        if fe >= icnt || fid < 0 || fid >= 2048 || fid == main_fid || i64_get(fn_uns, __bit_shl(fid, 3)) != 0 {
+            mut c = i
+            while c <= fe && c < icnt {
+                let cp = ir + __bit_shl(c, 6)
+                opt_emit_ir2(ir2, out_cnt_p, i64_get(cp, 0), i64_get(cp, 8), i64_get(cp, 16), i64_get(cp, 24), i64_get(cp, 32))
+                c = c + 1
+            }
+            i = fe + 1
+            continue
+        }
+        let fp = fns + __bit_shl(fid, 7)
+        let pstart = i64_get(fp, 16)
+        let pcnt = i64_get(fp, 24)
+        let rty = i64_get(fp, 32)
+        let lcnt = i64_get(fp, 72)
+        let tcnt = i64_get(fp, 80)
+        mut ok = pcnt >= 1 && pcnt <= 6 && (rty == 1 || opt_is_scalar_ty(rty)) && (lcnt + tcnt + pcnt < 4096)
+        if ok {
+            mut pi: i64 = 0
+            while pi < pcnt {
+                let pty = i64_get(params + __bit_shl(pstart + pi, 6), 16)
+                if !opt_is_scalar_ty(pty) { ok = false; break }
+                pi = pi + 1
+            }
+        }
+        mut pfound: i64 = 0
+        mut after_params = i
+        mut tail_cnt: i64 = 0
+        if ok {
+            mem_zero(is_tail + i, fe - i + 1)
+            mut k = i + 1
+            while k < fe {
+                let kp = ir + __bit_shl(k, 6)
+                let kop = i64_get(kp, 0)
+                if kop == 28 || kop == 37 || kop == 40 || kop == 33 || kop == 45 || kop == 46 || kop == 47 || kop == 51 {
+                    ok = false; break
+                }
+                if kop == 7 && !opt_is_scalar_ty(i64_get(kp, 16)) {
+                    ok = false; break
+                }
+                if kop == 25 {
+                    let pidx = i64_get(kp, 16)
+                    if pidx >= 0 && pidx < pcnt {
+                        i64_set(plids, __bit_shl(pidx, 3), i64_get(kp, 8))
+                        i64_set(pptys, __bit_shl(pidx, 3), i64_get(kp, 24))
+                        pfound = pfound + 1
+                        if k > after_params { after_params = k }
+                    } else {
+                        ok = false; break
+                    }
+                } else if kop == 26 {
+                    let call_dst = i64_get(kp, 8)
+                    let meta = i64_get(kp, 16)
+                    let tag = __bit_shr(meta, 32)
+                    let is_intr = __bit_and(tag, 32768) != 0
+                    let cfid = __bit_and(tag, 32767)
+                    if !is_intr && cfid == fid {
+                        mut nj = k + 1
+                        while nj < fe && i64_get(ir + __bit_shl(nj, 6), 0) == 6 { nj = nj + 1 }
+                        if nj < fe {
+                            let njp = ir + __bit_shl(nj, 6)
+                            let njop = i64_get(njp, 0)
+                            if (njop == 27 && call_dst >= 0 && i64_get(njp, 16) == call_dst) || (njop == 4 && call_dst < 0) {
+                                u8_set(is_tail, k, 1)
+                                i64_set(tail_nj, __bit_shl(k, 3), nj)
+                                tail_cnt = tail_cnt + 1
+                            }
+                        }
+                    }
+                }
+                k = k + 1
+            }
+        }
+        let cur_out = i64_get(out_cnt_p, 0)
+        if ok && pfound == pcnt && tail_cnt > 0 && after_params > i && (cur_out + (fe - i) + tail_cnt * (pcnt * 2 + 2) + pcnt + 16 < cap2) {
+            let tmp_base = lcnt + tcnt
+            let tco_lbl = alloc_label(s)
+            mut k = i
+            while k <= fe {
+                let kp = ir + __bit_shl(k, 6)
+                let kop = i64_get(kp, 0)
+                if k == after_params {
+                    opt_emit_ir2(ir2, out_cnt_p, kop, i64_get(kp, 8), i64_get(kp, 16), i64_get(kp, 24), i64_get(kp, 32))
+                    mut pi: i64 = 0
+                    while pi < pcnt {
+                        opt_emit_ir2(ir2, out_cnt_p, 7, tmp_base + pi, i64_get(pptys, __bit_shl(pi, 3)), 0, 0)
+                        pi = pi + 1
+                    }
+                    opt_emit_ir2(ir2, out_cnt_p, 20, tco_lbl, 0, 0, 0)
+                    k = k + 1
+                    continue
+                }
+                if u8_get(is_tail, k) != 0 {
+                    let ir_as = __bit_and(i64_get(kp, 24), 4294967295)
+                    mut pi: i64 = 0
+                    while pi < pcnt {
+                        let aid = i64_get(ir_args, __bit_shl(ir_as + pi, 3))
+                        opt_emit_ir2(ir2, out_cnt_p, 24, tmp_base + pi, aid, 0, 0)
+                        pi = pi + 1
+                    }
+                    pi = 0
+                    while pi < pcnt {
+                        opt_emit_ir2(ir2, out_cnt_p, 24, i64_get(plids, __bit_shl(pi, 3)), tmp_base + pi, 0, 0)
+                        pi = pi + 1
+                    }
+                    opt_emit_ir2(ir2, out_cnt_p, 21, tco_lbl, 0, 0, 0)
+                    k = i64_get(tail_nj, __bit_shl(k, 3)) + 1
+                    continue
+                }
+                opt_emit_ir2(ir2, out_cnt_p, kop, i64_get(kp, 8), i64_get(kp, 16), i64_get(kp, 24), i64_get(kp, 32))
+                k = k + 1
+            }
+            i64_set(fp, 80, tcnt + pcnt)
+            did_any = true
+            gset(s, 1864, gget(s, 1864) + 1)
+        } else {
+            mut c = i
+            while c <= fe {
+                let cp = ir + __bit_shl(c, 6)
+                opt_emit_ir2(ir2, out_cnt_p, i64_get(cp, 0), i64_get(cp, 8), i64_get(cp, 16), i64_get(cp, 24), i64_get(cp, 32))
+                c = c + 1
+            }
+        }
+        i = fe + 1
+    }
+
+    if did_any {
+        let new_cnt = i64_get(out_cnt_p, 0)
+        __mem_copy(ir, ir2, __bit_shl(new_cnt, 6))
+        gset(s, 240, new_cnt)
+    }
+}
+
+pub fn opt_self_inline_once(s: i64) {
+    if gget(s, 1240) == 0 || gget(s, 1944) != 0 { return }
+    gset(s, 1944, 1)
+    let ir = gget(s, 232)
+    let icnt = gget(s, 240)
+    if icnt <= 0 || icnt >= 131072 { return }
+    let ir_args = gget(s, 248)
+    let fns = gget(s, 104)
+    let params = gget(s, 120)
+    let main_fid = gget(s, 504)
+    let fn_uns = gget(s, 1720)
+
+    mut cap2 = icnt * 2 + 4096
+    if cap2 > 524288 { cap2 = 524288 }
+    let ir2 = __mem_alloc(__bit_shl(cap2, 6))
+    let out_cnt_p = __mem_alloc(8)
+    i64_set(out_cnt_p, 0, 0)
+    let lold = __mem_alloc(256)
+    let lnew = __mem_alloc(256)
+    let seen_l = __mem_alloc(256)
+    mut did_any = false
+
+    mut i: i64 = 0
+    while i < icnt {
+        let p = ir + __bit_shl(i, 6)
+        if i64_get(p, 0) != 1 {
+            opt_emit_ir2(ir2, out_cnt_p, i64_get(p, 0), i64_get(p, 8), i64_get(p, 16), i64_get(p, 24), i64_get(p, 32))
+            i = i + 1
+            continue
+        }
+        let fid = i64_get(p, 8)
+        mut fe = i + 1
+        while fe < icnt && i64_get(ir + __bit_shl(fe, 6), 0) != 5 { fe = fe + 1 }
+        if fe >= icnt || fid < 0 || fid >= 2048 || fid == main_fid || i64_get(fn_uns, __bit_shl(fid, 3)) != 0 {
+            mut c = i
+            while c <= fe && c < icnt {
+                let cp = ir + __bit_shl(c, 6)
+                opt_emit_ir2(ir2, out_cnt_p, i64_get(cp, 0), i64_get(cp, 8), i64_get(cp, 16), i64_get(cp, 24), i64_get(cp, 32))
+                c = c + 1
+            }
+            i = fe + 1
+            continue
+        }
+        let fp = fns + __bit_shl(fid, 7)
+        let pstart = i64_get(fp, 16)
+        let pcnt = i64_get(fp, 24)
+        let rty = i64_get(fp, 32)
+        let lcnt = i64_get(fp, 72)
+        let orig_tcnt = i64_get(fp, 80)
+        let tot = lcnt + orig_tcnt
+        mut ok = pcnt <= 3 && tot > 0 && tot <= 24 && (rty == 1 || opt_is_scalar_ty(rty))
+        if ok {
+            mut pi: i64 = 0
+            while pi < pcnt {
+                let pty = i64_get(params + __bit_shl(pstart + pi, 6), 16)
+                if !opt_is_scalar_ty(pty) { ok = false; break }
+                pi = pi + 1
+            }
+        }
+        mut nops: i64 = 0
+        mut nlbls: i64 = 0
+        mut self_calls: i64 = 0
+        mut seen_cnt: i64 = 0
+        if ok {
+            mut k = i + 1
+            while k < fe {
+                let kp = ir + __bit_shl(k, 6)
+                let kop = i64_get(kp, 0)
+                if kop == 6 { k = k + 1; continue }
+                nops = nops + 1
+                if nops > 28 { ok = false; break }
+                if kop == 4 || kop == 24 {
+                    // ok
+                } else if kop == 27 {
+                    let rt = i64_get(kp, 8)
+                    if rt != 1 && !opt_is_scalar_ty(rt) { ok = false; break }
+                } else if kop == 7 {
+                    if !opt_is_scalar_ty(i64_get(kp, 16)) { ok = false; break }
+                } else if kop == 8 || kop == 15 {
+                    if !opt_is_scalar_ty(i64_get(kp, 8)) { ok = false; break }
+                } else if kop == 13 {
+                    if !opt_is_scalar_ty(i64_get(kp, 16)) { ok = false; break }
+                } else if kop == 14 || kop == 25 {
+                    if !opt_is_scalar_ty(i64_get(kp, 24)) { ok = false; break }
+                } else if kop == 17 || kop == 18 {
+                    let oty = __bit_and(i64_get(kp, 16), 65535)
+                    if !opt_is_scalar_ty(oty) { ok = false; break }
+                } else if kop == 19 {
+                    let meta = i64_get(kp, 16)
+                    if !opt_is_scalar_ty(__bit_shr(meta, 32)) || !opt_is_scalar_ty(__bit_and(meta, 65535)) { ok = false; break }
+                } else if kop == 20 {
+                    nlbls = nlbls + 1
+                    if nlbls > 8 { ok = false; break }
+                    i64_set(seen_l, __bit_shl(seen_cnt, 3), i64_get(kp, 8))
+                    seen_cnt = seen_cnt + 1
+                } else if kop == 21 || kop == 22 || kop == 23 {
+                    let tl = i64_get(kp, 8)
+                    mut si: i64 = 0
+                    while si < seen_cnt {
+                        if i64_get(seen_l, __bit_shl(si, 3)) == tl { ok = false; break }
+                        si = si + 1
+                    }
+                    if !ok { break }
+                } else if kop == 26 {
+                    let meta = i64_get(kp, 16)
+                    let tag = __bit_shr(meta, 32)
+                    let is_intr = __bit_and(tag, 32768) != 0
+                    let cfid = __bit_and(tag, 32767)
+                    if is_intr || cfid != fid { ok = false; break }
+                    self_calls = self_calls + 1
+                    if self_calls > 3 { ok = false; break }
+                } else {
+                    ok = false
+                    break
+                }
+                k = k + 1
+            }
+        }
+        let cur_out = i64_get(out_cnt_p, 0)
+        if ok && self_calls >= 1 && (lcnt + orig_tcnt + self_calls * tot < 4096) && (cur_out + (fe - i) + self_calls * (nops + 16) + 16 < cap2) && (gget(s, 256) + self_calls * pcnt * 4 < 130000) {
+            mut cur_tcnt = orig_tcnt
+            opt_emit_ir2(ir2, out_cnt_p, i64_get(p, 0), i64_get(p, 8), i64_get(p, 16), i64_get(p, 24), i64_get(p, 32))
+            mut j = i + 1
+            while j < fe {
+                let jp = ir + __bit_shl(j, 6)
+                let jop = i64_get(jp, 0)
+                if jop == 26 {
+                    let call_dst = i64_get(jp, 8)
+                    let ir_as = __bit_and(i64_get(jp, 24), 4294967295)
+                    let slot_base = lcnt + cur_tcnt
+                    let ret_lbl = alloc_label(s)
+                    mut lc: i64 = 0
+                    mut k = i + 1
+                    while k < fe {
+                        let kp = ir + __bit_shl(k, 6)
+                        if i64_get(kp, 0) == 20 && lc < 32 {
+                            i64_set(lold, __bit_shl(lc, 3), i64_get(kp, 8))
+                            i64_set(lnew, __bit_shl(lc, 3), alloc_label(s))
+                            lc = lc + 1
+                        }
+                        k = k + 1
+                    }
+                    // Bind arguments into remapped parameter slots
+                    k = i + 1
+                    while k < fe {
+                        let kp = ir + __bit_shl(k, 6)
+                        if i64_get(kp, 0) == 25 {
+                            let plid = i64_get(kp, 8)
+                            let pidx = i64_get(kp, 16)
+                            let aid = i64_get(ir_args, __bit_shl(ir_as + pidx, 3))
+                            opt_emit_ir2(ir2, out_cnt_p, 24, slot_base + plid, aid, 0, 0)
+                        }
+                        k = k + 1
+                    }
+                    // Emit 1-level clone of original body (inner op 26 calls stay recursive with remapped ir_args)
+                    k = i + 1
+                    while k < fe {
+                        let kp = ir + __bit_shl(k, 6)
+                        let kop = i64_get(kp, 0)
+                        if kop == 6 || kop == 25 { k = k + 1; continue }
+                        if kop == 7 {
+                            opt_emit_ir2(ir2, out_cnt_p, 7, slot_base + i64_get(kp, 8), i64_get(kp, 16), i64_get(kp, 24), 0)
+                        } else if kop == 8 {
+                            opt_emit_ir2(ir2, out_cnt_p, 8, i64_get(kp, 8), slot_base + i64_get(kp, 16), i64_get(kp, 24), 0)
+                        } else if kop == 13 {
+                            opt_emit_ir2(ir2, out_cnt_p, 13, slot_base + i64_get(kp, 8), i64_get(kp, 16), i64_get(kp, 24), 0)
+                        } else if kop == 14 {
+                            opt_emit_ir2(ir2, out_cnt_p, 14, slot_base + i64_get(kp, 8), slot_base + i64_get(kp, 16), i64_get(kp, 24), 0)
+                        } else if kop == 15 {
+                            opt_emit_ir2(ir2, out_cnt_p, 15, i64_get(kp, 8), slot_base + i64_get(kp, 16), slot_base + i64_get(kp, 24), 0)
+                        } else if kop == 17 {
+                            let ops = i64_get(kp, 24)
+                            let nlt = slot_base + __bit_shr(ops, 32)
+                            let nrt = slot_base + __bit_and(ops, 4294967295)
+                            opt_emit_ir2(ir2, out_cnt_p, 17, slot_base + i64_get(kp, 8), i64_get(kp, 16), __bit_or(__bit_shl(nlt, 32), nrt), 0)
+                        } else if kop == 18 || kop == 19 {
+                            opt_emit_ir2(ir2, out_cnt_p, kop, slot_base + i64_get(kp, 8), i64_get(kp, 16), slot_base + i64_get(kp, 24), 0)
+                        } else if kop == 24 {
+                            opt_emit_ir2(ir2, out_cnt_p, 24, slot_base + i64_get(kp, 8), slot_base + i64_get(kp, 16), 0, 0)
+                        } else if kop == 20 || kop == 21 {
+                            opt_emit_ir2(ir2, out_cnt_p, kop, opt_remap_lbl(lold, lnew, lc, i64_get(kp, 8)), 0, 0, 0)
+                        } else if kop == 22 || kop == 23 {
+                            opt_emit_ir2(ir2, out_cnt_p, kop, opt_remap_lbl(lold, lnew, lc, i64_get(kp, 8)), slot_base + i64_get(kp, 16), 0, 0)
+                        } else if kop == 26 {
+                            let cmeta = i64_get(kp, 16)
+                            let cargc = __bit_and(cmeta, 65535)
+                            let cmeta2 = i64_get(kp, 24)
+                            let old_as = __bit_and(cmeta2, 4294967295)
+                            let new_as = gget(s, 256)
+                            mut ai: i64 = 0
+                            while ai < cargc {
+                                i64_set(ir_args, __bit_shl(new_as + ai, 3), slot_base + i64_get(ir_args, __bit_shl(old_as + ai, 3)))
+                                ai = ai + 1
+                            }
+                            gset(s, 256, new_as + cargc)
+                            mut ndst = i64_get(kp, 8)
+                            if ndst >= 0 { ndst = slot_base + ndst }
+                            opt_emit_ir2(ir2, out_cnt_p, 26, ndst, cmeta, __bit_or(__bit_shl(__bit_shr(cmeta2, 32), 32), new_as), 0)
+                        } else if kop == 27 {
+                            if call_dst >= 0 {
+                                opt_emit_ir2(ir2, out_cnt_p, 24, call_dst, slot_base + i64_get(kp, 16), 0, 0)
+                            }
+                            opt_emit_ir2(ir2, out_cnt_p, 21, ret_lbl, 0, 0, 0)
+                        } else if kop == 4 {
+                            opt_emit_ir2(ir2, out_cnt_p, 21, ret_lbl, 0, 0, 0)
+                        }
+                        k = k + 1
+                    }
+                    opt_emit_ir2(ir2, out_cnt_p, 20, ret_lbl, 0, 0, 0)
+                    cur_tcnt = cur_tcnt + tot
+                    did_any = true
+                    gset(s, 1864, gget(s, 1864) + 1)
+                } else {
+                    opt_emit_ir2(ir2, out_cnt_p, jop, i64_get(jp, 8), i64_get(jp, 16), i64_get(jp, 24), i64_get(jp, 32))
+                }
+                j = j + 1
+            }
+            let ep = ir + __bit_shl(fe, 6)
+            opt_emit_ir2(ir2, out_cnt_p, i64_get(ep, 0), i64_get(ep, 8), i64_get(ep, 16), i64_get(ep, 24), i64_get(ep, 32))
+            i64_set(fp, 80, cur_tcnt)
+        } else {
+            mut c = i
+            while c <= fe {
+                let cp = ir + __bit_shl(c, 6)
+                opt_emit_ir2(ir2, out_cnt_p, i64_get(cp, 0), i64_get(cp, 8), i64_get(cp, 16), i64_get(cp, 24), i64_get(cp, 32))
+                c = c + 1
+            }
+        }
+        i = fe + 1
+    }
+
+    if did_any {
+        let new_cnt = i64_get(out_cnt_p, 0)
+        __mem_copy(ir, ir2, __bit_shl(new_cnt, 6))
+        gset(s, 240, new_cnt)
+    }
+}
+
 pub fn opt_run(s: i64) -> bool {
     gset(s, 320, 0)
     gset(s, 1856, 0)
     gset(s, 1864, 0)
-    // Pass 0: Small scalar leaf-function inlining (--release only, once per compile)
+    // Pass 0a: Self tail-call optimization (O(1) stack loop, --release only)
+    opt_tco(s)
+    // Pass 0b: Bounded 1-level recursive self-inlining (acyclic scalar recursion, --release only)
+    opt_self_inline_once(s)
+    // Pass 0c: Small scalar leaf-function inlining (--release only, once per compile)
     opt_inline_leaf_fns(s)
     let ir = gget(s, 232)
     let icnt = gget(s, 240)

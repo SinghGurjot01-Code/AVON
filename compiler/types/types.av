@@ -297,6 +297,8 @@ pub fn state_init() -> i64 {
     gset(s, 1912, 0)                      // flag_has_extern (extern "C" "<lib>" imports present)
     gset(s, 1920, 0)                      // flag_freestanding (0=hosted, 1=--freestanding zero-OS mode)
     gset(s, 1928, 0)                      // opt_licm_done (loop-invariant code motion idempotency flag)
+    gset(s, 1936, 0)                      // opt_tco_done (self tail-call optimization idempotency flag)
+    gset(s, 1944, 0)                      // opt_self_inl_done (bounded 1-level recursive self-inlining flag)
     return s
 }
 
