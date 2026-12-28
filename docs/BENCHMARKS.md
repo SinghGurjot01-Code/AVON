@@ -84,16 +84,22 @@ Workloads:
 
 ---
 
-## 4. Historical Linux x86-64 CI Baseline (`v1.1.0`, run [`51912105675`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/51912105675))
+## 4. Live Linux x86-64 CI Results (`v2.1.0`, run [`52223967619`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/52223967619))
 
-*Captured earlier on `ubuntu-latest` (`7.0.0-1024-azure-x86_64`) before `v2.1.0` — to be refreshed on Linux CI once `v2.1.0` is pushed.*
+**Environment:** Linux `x86_64` (`Linux-7.0.0-1021-aws-x86_64-with-glibc2.43`, job `161496550201`, `--runs 5 --hello-runs 15`)
 
-| Language | `fib(35)` (ms) | `sieve(100k)` (ms) | `arith(50M)` (ms) | Cold Start `hello` (ms) | `hello` Binary Size | `hello` Compile (ms) |
+| Workload | **`av_rel`** | `av_dbg` | `c_o2` | `java` | `node` | `py` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| AVON `1.1.0` (`--release`) | 52.9 | 1.2 | 62.3 | 0.1 | 8,752 B | 0.8 |
-| C (`gcc -O2`) | 9.3 | 0.8 | 22.7 | 0.4 | 15,952 B | 36.2 |
-| Rust (`rustc -O`) | 18.5 | 0.9 | 11.8 | 0.6 | 4,492,320 B | 47.2 |
-| Go (`go build`) | 32.5 | 1.6 | 23.6 | 1.0 | 2,401,790 B | 91.4 |
-| Java (HotSpot JIT) | 49.5 | 26.6 | 48.1 | 24.2 | N/A (VM/JIT) | 288.4 |
-| Node.js (V8 JIT) | 73.1 | 21.4 | 211.1 | 17.9 | N/A (VM/JIT) | N/A |
-| Python (CPython) | 527.1 | 13.6 | 3,803.1 | 7.9 | N/A (VM/JIT) | N/A |
+| `fib35` | **38.90** | 44.31 | 21.48 | 53.96 | 95.78 | 663.40 |
+| `fib40` | **428.09** | 480.83 | 231.58 | 342.28 | 804.63 | — |
+| `sieve100k` | **1.01** | 1.09 | 0.80 | 24.57 | 27.96 | 11.55 |
+| `sieve1m` | **13.30** | 12.75 | 7.38 | 42.67 | 32.73 | 38.33 |
+| `arith50m` | **39.70** | 49.55 | 13.71 | 57.44 | 251.92 | 2,913.00 |
+| `collatz500k` | **131.37** | 158.20 | 64.73 | 116.25 | 546.66 | 4,630.15 |
+| `mandel400` | **75.48** | 72.65 | 24.90 | 52.74 | 51.95 | 665.69 |
+| `qsort50k` | **5.56** | 6.00 | 3.42 | 39.94 | 37.36 | 58.13 |
+| `hello` | **0.12** | 0.12 | 0.39 | 23.27 | 20.97 | 8.66 |
+
+- **Self-compile (`av build compiler/main.av --release`):** **`972.6 ms`**, `1,457,168 B`
+- **`hello` binary sizes:** `av_rel=8,752 B`, `av_dbg=8,752 B`, `c_o2=16,000 B`
+- **Honest note:** Linux x86-64 beats Java, Node.js, and Python on `fib35`, `sieve100k`, `sieve1m`, `arith50m`, `qsort50k`, and `hello` (`0.12 ms` cold start, **3.25× faster** than `c_o2`). `mandel400` stays at `75.48 ms` on SysV Linux because `xmm6–xmm13` float home registers are currently Win64-only (`c_o2` is `24.90 ms`).
