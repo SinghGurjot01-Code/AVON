@@ -1,4 +1,40 @@
-# AVON `v2.1.0` Benchmarks — Honest, Reproducible Results
+# AVON `v2.2.0` Benchmarks — Honest, Reproducible Results
+
+Every benchmark runs **identical algorithms**, asserts **exact numerical/string output equality** across all languages before recording any timing, and uses strict IEEE-754 floating-point semantics (`-ffp-contract=off` for Clang `-O2` so FMA contraction does not diverge on `mandel400`).
+
+Reproduce the full 9-workload suite from [examples/benchmarks/suite/](../examples/benchmarks/suite/) (now with **IQR `Q1–Q3`** reporting):
+
+```bash
+python tools/scripts/run_benchmarks.py --runs 9 --hello-runs 15
+```
+
+---
+
+## 0. Windows 11 x86-64 — `v2.2.0` Same-Session IQR Results (9 runs, 15 for `hello`)
+
+**Host:** Windows 11 (`Windows-11-10.0.26300-SP0`, AMD64, AMD Ryzen 5 7235HS 4C/8T, 16 GB RAM)
+**Toolchains:** AVON `v2.2.0` (zero LLVM, zero CRT/libc, checked overflow & bounds ON by default), Zig `0.16.0`, Clang `21.1.0`, OpenJDK `21.0.12.1`, Node.js `v24.13.1`, Python `3.14.4`.
+
+| Workload | **`v2.2.0` `av_rel` med [Q1–Q3]** | IQR | `av_dbg` | `zig_safe` [Q1–Q3] | vs `zig_safe` | `zig_fast` | `c_o2` | `java` | `node` | `py` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `hello` | **15.12** [14.62–15.43] | 0.81 | 15.28 | 15.63 [14.69–16.09] | **0.97×** | 19.06 | 19.29 | 106.30 | 76.27 | 58.03 |
+| `collatz500k` | **179.67** [176.36–181.78] | 5.42 | 223.57 | 167.06 [163.83–172.13] | **1.08×** | 100.89 | 101.86 | 246.98 | 1,328.81 | 16,128.40 |
+| `sieve100k` | **19.66** [18.70–20.34] | 1.64 | 18.75 | 16.76 [16.22–17.16] | **1.17×** | 15.14 | 17.55 | 122.46 | 80.32 | 63.45 |
+| `sieve1m` | **32.70** [32.15–33.27] | 1.12 | 35.48 | 27.42 [26.91–28.30] | **1.19×** | 23.42 | 26.60 | 127.62 | 87.65 | 145.53 |
+| `qsort50k` | **26.00** [25.57–29.75] | 4.18 | 27.71 | 20.11 [19.64–20.50] | **1.29×** | 22.05 | 22.39 | 141.92 | 102.81 | 199.34 |
+| `mandel400` | **77.47** [76.31–77.75] | 1.45 | 182.39 | 59.09 [58.45–60.43] | **1.31×** | 59.50 | 62.02 | 156.36 | 123.74 | 2,392.33 |
+| `fib35` | **117.73** [115.90–121.04] | 5.14 | 136.80 | 75.43 [74.18–77.70] | 1.56× | 54.87 | 59.10 | 153.05 | 232.33 | 2,225.24 |
+| `fib40` | **1,159.43** [1,147.78–1,168.85] | 21.08 | 1,313.43 | 722.81 [706.46–729.21] | 1.60× | 431.66 | 473.11 | 648.73 | 1,760.09 | — |
+| `arith50m` | **80.34** [79.72–81.22] | 1.50 | 94.11 | 42.52 [40.52–45.08] | 1.89× | 45.42 | 41.00 | 158.36 | 131.20 | 9,923.36 |
+
+- **`hello` binary sizes:** `av_rel` **2,560 B** | `av_dbg` **2,560 B** | `c_o2` **189,952 B** | `zig_fast` **805,888 B** | `zig_safe` **879,104 B** (**343× smaller** than `zig_safe`).
+- **Self-compile (`av build compiler/main.av --release`):** `2,785.6 ms`, `1,468,928 B`.
+- **What `v2.2.0` improved directly (back-to-back vs `v2.1.0` binaries on same host):** `sieve1m` **+13.1%** (`33.62 → 29.72 ms`), `qsort50k` **+7.5%** (`23.00 → 21.39 ms`), `arith50m` **+1.2%** (`75.61 → 74.70 ms`, zero `[rbp - 0xa0]` spill, `n` kept in `rdi`, `t1` in `r15`, frame `0x120 → 0xd0`), `fib40` **+1.2%** (`1,193.63 → 1,179.88 ms`), `mandel400` flat (`70.68 → 70.74 ms`; all 6 float constants + `2.0 / size` + `2.5 / size` hoisted above both loops, zero `divsd` in loops).
+- **6 of 9 workloads are now within `0.97×–1.31×` of `Zig ReleaseSafe`.** Remaining 3 (`fib35`, `fib40`, `arith50m`) are the primary `v2.3.0` targets (bounded 1-level recursive self-inlining, TCO, `op == 26` `skip_st`, multi-block liveness + linear-scan regalloc).
+
+---
+
+# Historical: AVON `v2.1.0` Benchmarks
 
 Every benchmark runs **identical algorithms**, asserts **exact numerical/string output equality** across all languages before recording any timing, and uses strict IEEE-754 floating-point semantics (`-ffp-contract=off` for Clang `-O2` so FMA contraction does not diverge on `mandel400`).
 

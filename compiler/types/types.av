@@ -296,6 +296,7 @@ pub fn state_init() -> i64 {
     gset(s, 1904, ext_lib)                // ptr_extern_lib (2048 * 16B: [0]=raw_off, [8]=len)
     gset(s, 1912, 0)                      // flag_has_extern (extern "C" "<lib>" imports present)
     gset(s, 1920, 0)                      // flag_freestanding (0=hosted, 1=--freestanding zero-OS mode)
+    gset(s, 1928, 0)                      // opt_licm_done (loop-invariant code motion idempotency flag)
     return s
 }
 

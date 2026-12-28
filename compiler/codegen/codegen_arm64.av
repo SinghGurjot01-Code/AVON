@@ -1928,11 +1928,14 @@ pub fn codegen_arm64(s: i64) -> bool {
     mut cur_nregs: i64 = 0
     mut cur_nfps: i64 = 0
     mut cur_lcnt: i64 = 0
+    mut prev_d0_id: i64 = -1
     i = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
         let op = i64_get(p, 0)
-        if op == 6 { i = i + 1; continue }
+        let p_d0 = prev_d0_id
+        prev_d0_id = -1
+        if op == 6 { prev_d0_id = p_d0; i = i + 1; continue }
         if op == 1 {
             let fid = i64_get(p, 8)
             i64_set(gget(s, 368), __bit_shl(fid, 3), gget(s, 400))
@@ -1950,10 +1953,11 @@ pub fn codegen_arm64(s: i64) -> bool {
                 uc_i = uc_i + 1
             }
             cur_nfps = analyze_fn_xmm_regs(s, fid, i, fn_end_i, xmm_map, xmm_f64, ra_ws)
+            let fsz_t = tighten_fn_frame(s, fid, cur_nregs, cur_nfps, reg_map, imm_mode, xmm_map, fsz)
             build_no_trap_flags(s, i, fn_end_i, cur_lcnt, cur_total, no_trap, ra_ws)
             a64_w(s, 2847898621) // stp x29, x30, [sp, #-16]!
             a64_w(s, 2432697341) // mov x29, sp
-            a64_sub_sp(s, fsz)
+            a64_sub_sp(s, fsz_t)
             a64_save_regs(s, cur_nregs)
             if cur_nfps > 0 { a64_save_fp_regs(s, cur_nfps) }
         } else if op == 41 {
@@ -2586,13 +2590,30 @@ pub fn codegen_arm64(s: i64) -> bool {
                 let dx = xmm_of_loc(xmm_map, eff_dst)
                 mut da: i64 = 0
                 mut db: i64 = 1
-                if lx > 0 { da = 7 + lx } else { a64_load_f_fp(s, xmm_map, 0, lt_id, is_f64) }
+                if lx > 0 { da = 7 + lx } else if lt_id == p_d0 && p_d0 >= 0 { da = 0 } else { a64_load_f_fp(s, xmm_map, 0, lt_id, is_f64) }
                 if rx > 0 { db = 7 + rx } else { a64_load_f_fp(s, xmm_map, 1, rt_id, is_f64) }
                 if bop <= 4 {
                     mut dd: i64 = 0
                     if dx > 0 { dd = 7 + dx }
                     a64_fp_bin(s, is_f64, bop, dd, da, db)
-                    if dx == 0 { a64_store_f_fp(s, xmm_map, 0, eff_dst, is_f64) }
+                    if dx == 0 {
+                        mut skip_fstore = false
+                        if skip_j < 0 && eff_dst >= cur_lcnt && eff_dst < 65536 && i64_get(fn_ucnt, __bit_shl(eff_dst, 3)) == 1 {
+                            mut nfj = i + 1
+                            while nfj < icnt && i64_get(ir + __bit_shl(nfj, 6), 0) == 6 { nfj = nfj + 1 }
+                            if nfj < icnt {
+                                let nfp = ir + __bit_shl(nfj, 6)
+                                if i64_get(nfp, 0) == 17 && ty_is_float(__bit_and(i64_get(nfp, 16), 65535)) {
+                                    let nops = i64_get(nfp, 24)
+                                    let nlt = __bit_shr(nops, 32)
+                                    let nrt = __bit_and(nops, 4294967295)
+                                    if nlt == eff_dst && nrt != eff_dst { skip_fstore = true }
+                                }
+                            }
+                        }
+                        if !skip_fstore { a64_store_f_fp(s, xmm_map, 0, eff_dst, is_f64) }
+                        prev_d0_id = eff_dst
+                    }
                     if skip_j >= 0 { i = skip_j + 1 } else { i = i + 1 }
                     continue
                 }

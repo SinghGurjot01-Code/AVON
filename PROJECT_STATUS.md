@@ -1,28 +1,43 @@
-# Project AVON — Status Report (`v2.0.0` — AVON Platform)
+# Project AVON — Status Report (`v2.2.0` — LICM, SysV Linux x64 XMM, Tighter Frames & IQR Benchmarks)
 
-**Date:** 2026-12-27
-**Current Version:** **`v2.0.0` (canonical 21-module Stage 3 self-hosted compiler: 7 native targets, 24 stdlib modules, 3 flagship apps)**
+**Date:** 2026-12-28
+**Current Version:** **`v2.2.0` (canonical 21-module Stage 3 self-hosted compiler: 7 native targets, 24 stdlib modules, 3 flagship apps)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** Local & remote (`https://github.com/SinghGurjot01-Code/AVON`, **public**, branch `main`, release [`v2.0.0`](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.0.0))
+**Git Status:** `v2.2.0` on `main` (`v2.1.0` tag frozen at `d6f0d5e`, `v2.2.0` release tag pending CI build)
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
 
 ---
 
-## 1. Compiler Build Status & Self-Hosting Fixpoint (`v2.0.0`)
+## 1. Compiler Build Status & Self-Hosting Fixpoint (`v2.2.0`)
 
 | Artifact | Built By | Size | SHA-256 | Notes |
 | --- | --- | --- | --- | --- |
 | `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`, untouched) |
 | `build\compiler\av2.exe` | `av1` | **984,576 B** | `7C9AAF7BA5FCF2FD9C61FE763A7E2170CF0099CCF49508118F55ABE9F85C2149` | Stage 2 single-file seed (`524,288` tokens, `262,144` AST nodes) |
-| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,279,936 B** | `67597E8D9B04D550AD2BB2BE9C19F2B91BB9C364158C78D7A008611318D2D6A3` | Stage 3 modular compiler (unoptimized `av2` build, 21 modules) |
-| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,418,240 B** | `7436198E1F56FACB00D13927C3DC7B9A1F446A9F1ADFE5854FCAEF7B6B6FB577` | **-37.8% smaller vs `gen1` (`gen2 == gen3`)** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,418,240 B** | `7436198E1F56FACB00D13927C3DC7B9A1F446A9F1ADFE5854FCAEF7B6B6FB577` | **Canonical `v2.0.0` Windows self-hosted compiler** |
-| `build\compiler\av_linux_x64` | `av.exe --target linux-x64` | **1,424,432 B** | `5D120CFF7ACF170F6E1B5040DBD8804C628ADB4003FE895863D83543CFE210B2` | **Native Linux x86-64 host compiler** |
-| `build\compiler\av_linux_arm64` | `av.exe --target linux-arm64` | **1,850,224 B** | `F262F5F1B1C3661F4C169074839079D82F0A27CCA5ED9E982122D83D8F9EA014` | **Native Linux ARM64 host compiler** |
+| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,533,888 B** | `1DAE32CA4A7711A3E5E11147EB20E8D08FA01372685D26E34C0FC1BDC4608EEF` | Stage 3 modular compiler (unoptimized `av2` build, 21 modules) |
+| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,529,856 B** | `2A5F5817DC6B6D7B86CE312ED11F27750AEC830222A71CC21F54CE5786CAD03C` | **`gen2 == gen3` exact SHA-256 fixpoint** |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,529,856 B** | `2A5F5817DC6B6D7B86CE312ED11F27750AEC830222A71CC21F54CE5786CAD03C` | **Canonical `v2.2.0` Windows self-hosted compiler** |
+| `av_linux_arm64 --release` | `av.exe --target linux-arm64` | **1,755,984 B** | *(CI refresh on tag)* | **`421,148` valid insns Capstone-verified** |
 
 ---
 
-## 2. Completed in `v2.0.0` — AVON Platform
+## 2. Completed in `v2.2.0` — Loop-Invariant Code Motion, SysV Linux x64 XMM, Tighter Frames & IQR Benchmarks
+
+- **`opt_licm` (`optimizer.av`, slot `1928`):** Hoists pure loop-invariant float constants, scalar copies, casts, and IEEE-754 float ops (`+ - * /`) out of clean single-entry loops (`mandel400`: all 6 constants + `2.0/size` + `2.5/size` hoisted above both loops). Caught and fixed `1904` (`ptr_extern_lib`) collision and `fn_at` stride bug (`fid * 96` → `__bit_shl(fid, 7)`).
+- **SysV Linux x64 `xmm6–xmm13` (`codegen.av`)** & **ARM64 `prev_d0_id` skip-store (`codegen_arm64.av`)**.
+- **`adj_tmp` `imm_mode` skip + `4×` local priority (`codegen.av`)** — killed `arith50m`'s `[rbp - 0xa0]` spill while keeping `n` in `rdi`, `t1` in `r15`, `t2` in `rbx`, `t3` in `rsi`.
+- **`tighten_fn_frame`** — shrank `fib35` (`0xe0 → 0x90`) and `arith50m` (`0x120 → 0xd0`).
+- **IQR Benchmark Reporting (`run_benchmarks.py`)** & **Node 24 GH Actions (`ci.yml`, `release.yml`)**; `ROADMAP.md` synced to `v2.3.0` → `v3.0.0`.
+
+## 2a. Completed in `v2.1.0` — x86-64 & ARM64 Release Perf, `&mut` Reborrow & Android 16 KB `.so`
+
+- **`&mut` Parameter Reborrowing (`semantic.av`):** Sequential/recursive reborrows work cleanly (`qsort50k.av`) while double-`&mut` aliasing in the same call stays rejected with `error[E092]`.
+- **Android ARM64 `.so` 16 KB Alignment & `DT_SONAME` (`elf_arm64_writer.av`):** Raised `PT_LOAD` alignment and rounding to `16384` bytes and added `DT_SONAME = "libavon.so"`.
+- **x86-64 Stage C (`codegen.av`, `optimizer.av`, `main.av`):** Fixed `lm+8 != 0` local-banning bug, expanded to `7` GPR (`r12–r15, rbx, rsi, rdi` on Win64; `5` on SysV Linux) + `xmm6–xmm13` float regs (Win64 `--release`), loop-depth weighting (`16^depth`), conservative `build_no_trap_flags`, `lea`/`shl` strength reduction, copy-coalescing, fused `cmp`/`ucomisd`+`jcc`. Up to **2.35×** faster (`mandel400`: `177.57` → `75.49 ms`).
+- **ARM64 Stage C (`codegen_arm64.av`):** Ported `x19–x26` + `d8–d15`, reused `build_no_trap_flags`, `add rd, rn, rn, lsl #1`/`lsl`, direct 3-op ALU/FP, copy-coalescing, fused `cmp`/`fcmp`+`b.cc`; Capstone AArch64-verified (`420,658` insns).
+- **9-Workload Benchmark Suite & `v210/*` Tests:** Committed under `examples/benchmarks/suite/` + `tools/scripts/run_benchmarks.py` + `docs/BENCHMARKS.md` + 3 new regression tests.
+
+## 2a. Completed in `v2.0.0` — AVON Platform
 
 - **3 Flagship Applications (`apps/`):** `avon_store` (`57,344 B`, WAL KV store), `avon_server` (`89,600 B`, HTTP/1.1 + JSON service), and `avon_desk` (`51,712 B`, file-integrity & workspace utility), all built & tested end-to-end.
 - **Stable `v2.0.0` Spec & Stdlib Docs:** Refreshed `docs/LANGUAGE_SPEC.md` and `docs/STANDARD_LIBRARY.md` (all 24 modules & 7 targets) and synced version metadata to `2.0.0` across all 7 compiler/packaging files.
@@ -69,14 +84,14 @@
 
 ## 3. Test Totals & Verification
 
-- **Canonical modular Stage 3 `v2.0.0` (`build\compiler\av.exe`):** **`312/312 passed, 0 failed`**
+- **Canonical modular Stage 3 `v2.2.0` (`build\compiler\av.exe`):** **`315/315 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Combined Automated Suite:** **`425/425 passed, 0 failed`**
+- **Combined Automated Suite:** **`428/428 passed, 0 failed`**
 - **Strict Warning Self-Compile (`av.exe check --deny-warnings compiler/main.av`):** Passed with `0` warnings.
 - **Live WebAssembly (`wasm32`) Execution (`node examples/web/run_wasm.mjs`):** Passed locally on Node.js `v24.13.1` and wired into `ubuntu-latest` CI.
 
 ---
 
-## 4. Next Milestone (Post-`v2.0.0`)
+## 4. Next Milestone (`v2.3.0`)
 
-Independent validation (physical Raspberry Pi / Cortex-M silicon testing, external repos & long-running fuzzing), `wasm32` WASI/indirect-calls/block-freeing, and website/docs/npm `2.0.0` rollout.
+Optimizer II, Recursion & Differential Safety: tail-call optimization (TCO), bounded 1-level recursive self-inlining (`fib35`/`fib40`), multi-block CFG liveness + linear-scan regalloc (`arith50m`), sound loop bounds-check hoisting, multi-block constant propagation & DCE, and grammar-aware valid-program differential fuzzing (`Debug == Release == Linux x64 == ARM64 == Wasm32`).

@@ -1,4 +1,4 @@
-# AVON Toolchain & Ecosystem Guide (`v2.0.0`)
+# AVON Toolchain & Ecosystem Guide (`v2.2.0`)
 
 AVON ships as a single self-hosted compiler executable (`av`) with all **7 native backends** built in — no external assembler, linker, LLVM, or downloadable target SDK required.
 

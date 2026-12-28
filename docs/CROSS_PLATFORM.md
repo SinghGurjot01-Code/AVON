@@ -4,7 +4,7 @@ AVON targets a single source language and common standard-library API across ope
 
 ## Target Matrix
 
-| Target | CPU Arch | Binary Format | Freestanding | Status (`v2.1.0`) |
+| Target | CPU Arch | Binary Format | Freestanding | Status (`v2.2.0`) |
 | --- | --- | --- | --- | --- |
 | `windows-x64` | x86-64 | PE32+ (`.exe`) | Yes (0 imports) | **Supported** (native host + `windows-latest` CI) |
 | `linux-x64` | x86-64 | Static ELF64 | Yes (0 syscalls) | **Supported** (native host + `ubuntu-latest` CI) |

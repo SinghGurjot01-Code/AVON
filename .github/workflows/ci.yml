@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   windows-x64:
     name: Windows x86-64 (Bootstrap, Stage 3 Fixpoint & Cross-Compile)

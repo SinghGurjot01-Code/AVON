@@ -1,15 +1,16 @@
 # avon-lang
 
-Global npm distribution wrapper for the **AVON `v1.1.0`** native compiled programming language toolchain (`av` / `av.exe`) by LaRoft.
+Global npm distribution wrapper for the **AVON `v2.2.0`** native compiled programming language toolchain (`av` / `av.exe`) by LaRoft.
 
 **Official Website:** https://avon.laroft.site/
 
 ## Supported Host Platforms
 
-- **Windows x86-64 (`win32-x64`)** — prebuilt self-hosted native compiler (`av.exe`, zero LLVM, zero CRT) + 16-module pure-AVON standard library (`std/`).
+- **Windows x86-64 (`win32-x64`)** — prebuilt self-hosted native compiler (`av.exe`, zero LLVM, zero CRT) + 24-module pure-AVON standard library (`std/`).
 - **Linux x86-64 (`linux-x64`)** — prebuilt static zero-libc self-hosted native compiler (`av`) + `std/`.
+- **Linux ARM64 (`linux-arm64`)** — prebuilt static zero-libc AArch64 native compiler (`av`) + `std/`.
 
-Both host compilers cross-compile natively to **5 targets** (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`).
+All host compilers cross-compile natively to **7 targets** (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64`, `thumbv7m-none-eabi`, `wasm32`).
 
 ## Installation
 

@@ -3,6 +3,24 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [2.2.0] — 2026-12-28 (Loop-Invariant Code Motion, SysV Linux x64 XMM Regs, Tighter Frames & IQR Benchmarks)
+
+### Added
+- **Loop-Invariant Code Motion (`opt_licm`, [compiler/optimizer/optimizer.av](compiler/optimizer/optimizer.av)):** `--release` pass (idempotency flag in free state slot `1928`) hoisting pure loop-invariant float constants (`op == 13`), scalar copies (`op == 14`), casts (`op == 35`), and IEEE-754 float ops (`op == 17`, `+ - * /`) out of clean single-entry loops, guarded by `ltag` label-tagging and `ataken` address-taken checks. Hoists all 6 float constants plus `2.0 / (size as f64)` and `2.5 / (size as f64)` completely out of `mandel400`'s nested loops (zero `divsd` inside either loop).
+- **Frame Tightening (`tighten_fn_frame`, [compiler/codegen/codegen.av](compiler/codegen/codegen.av), [compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Re-packs only stack-resident locals/temps in `--release`, shrinking `fib35` stack frames (`0xe0` → `0x90` on both x86-64 and ARM64) and `arith50m` (`0x120` → `0xd0`).
+- **IQR Benchmark Reporting ([tools/scripts/run_benchmarks.py](tools/scripts/run_benchmarks.py)):** Emits `q1_ms`, `q3_ms`, and `iqr_ms` alongside `median_ms`/`min_ms`/`max_ms` for honest, noise-aware comparisons.
+- **Node 24 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml), [.github/workflows/release.yml](.github/workflows/release.yml)):** Enabled `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`.
+
+### Changed
+- **SysV Linux x86-64 `xmm6–xmm13` Float Home Registers ([compiler/codegen/codegen.av](compiler/codegen/codegen.av)):** Enabled `xmm6–xmm13` on static Linux x86-64 ELF64 (`tos_x == 1`, zero libc, verified no runtime trampoline/stub clobbers `xmm6–xmm13`).
+- **ARM64 `prev_d0_id` Skip-Store ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Skips redundant `fmov`/`str`/`ldr` spills for single-use float temps immediately consumed as `lt` of the next float `op == 17` (`mandel400` `248 → 243` insns, `arith50m` `154 → 152`, `collatz500k` `140 → 138`; `av_linux_arm64 --release` `421,148` valid insns via Capstone).
+- **Register-Allocation Priority & `adj_tmp` Fix ([compiler/codegen/codegen.av](compiler/codegen/codegen.av)):** `adj_tmp` now skips only `op == 6` nops and zero-emission `imm_mode` constants (`op == 13`), while real locals/params (`id < lcnt`) receive `4×` priority weight — keeping loop bound `n` in `rdi`, `t1` (`i * 3`) in `r15` (zero `[rbp - 0xa0]` spill), `t2` in `rbx`, and `t3` in `rsi`.
+- **Roadmap Sync ([ROADMAP.md](ROADMAP.md)):** Recorded `v2.1.0`/`v2.2.0` and adopted the full `v2.3.0` → `v3.0.0` strategic roadmap.
+- **Synchronized Version Metadata to `2.2.0`:** Updated all 7 release metadata files (`compiler/main.av`, `compiler/lsp/lsp.av`, `dist/npm/package.json`, `editors/vscode/package.json`, `installer/avon_setup.iss`, `tools/scripts/install.ps1`, `tools/build/package_release.ps1`).
+
+### Fixed
+- Caught and fixed `opt_licm` state-slot collision (`1904` was `ptr_extern_lib`, moved to `1928`) and `fn_at` stride bug (`fid * 96` → `__bit_shl(fid, 7)`).
+
 ## [2.1.0] — 2026-12-28 (x86-64 `--release` Performance, `&mut` Reborrowing & Android 16 KB ELF64 Alignment)
 
 ### Fixed

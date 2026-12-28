@@ -75,10 +75,19 @@ def bench_cmd(cmd, expected_out, runs=5, cwd=None, use_stderr=False):
         if got != expected_out:
             raise AssertionError(f"Output mismatch for {cmd}: got {got!r}, expected {expected_out!r}")
         times.append(dt_ms)
+    times_sorted = sorted(times)
+    if len(times_sorted) >= 4:
+        qs = statistics.quantiles(times_sorted, n=4, method="inclusive")
+        q1_ms, q3_ms = qs[0], qs[2]
+    else:
+        q1_ms, q3_ms = times_sorted[0], times_sorted[-1]
     return {
-        "median_ms": round(statistics.median(times), 2),
-        "min_ms": round(min(times), 2),
-        "max_ms": round(max(times), 2),
+        "median_ms": round(statistics.median(times_sorted), 2),
+        "q1_ms": round(q1_ms, 2),
+        "q3_ms": round(q3_ms, 2),
+        "iqr_ms": round(q3_ms - q1_ms, 2),
+        "min_ms": round(times_sorted[0], 2),
+        "max_ms": round(times_sorted[-1], 2),
     }
 
 

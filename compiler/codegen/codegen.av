@@ -810,7 +810,7 @@ pub fn analyze_fn_regs(s: i64, fid: i64, ir_start: i64, reg_map: i64, imm_mode: 
         }
         k = k + 1
     }
-    // Mark pure temps defined at k and used strictly before any call within 4 instructions
+    // Mark pure temps defined at dpos and consumed by the immediately following real instruction (ignoring nops)
     k = ir_start + 1
     while k < fn_end {
         let kp = ir + __bit_shl(k, 6)
@@ -822,16 +822,27 @@ pub fn analyze_fn_regs(s: i64, fid: i64, ir_start: i64, reg_map: i64, imm_mode: 
             else if kop == 15 { uid = i64_get(kp, 24) }
             if uid >= lcnt && uid < total && i64_get(dcnt, __bit_shl(uid, 3)) == 1 && i64_get(ucnt, __bit_shl(uid, 3)) == 1 {
                 let dpos = i64_get(last_def, __bit_shl(uid, 3))
-                if dpos > 0 && k > dpos && (k - dpos) <= 4 {
-                    // Check no call between dpos and k
-                    mut has_c = false
+                if dpos > 0 && k > dpos {
+                    mut only_nop = true
                     mut ck = dpos + 1
                     while ck < k {
-                        let cop = i64_get(ir + __bit_shl(ck, 6), 0)
-                        if cop == 26 || cop == 54 { has_c = true; break }
-                        ck = ck + 1
+                        let cptr = ir + __bit_shl(ck, 6)
+                        let cop = i64_get(cptr, 0)
+                        if cop == 6 {
+                            ck = ck + 1
+                            continue
+                        }
+                        if cop == 13 {
+                            let cd = i64_get(cptr, 8)
+                            if cd >= 0 && cd < total && u8_get(imm_mode, cd) != 0 {
+                                ck = ck + 1
+                                continue
+                            }
+                        }
+                        only_nop = false
+                        break
                     }
-                    if !has_c { u8_set(adj_tmp, uid, 1) }
+                    if only_nop { u8_set(adj_tmp, uid, 1) }
                 }
             }
         }
@@ -863,7 +874,7 @@ pub fn analyze_fn_regs(s: i64, fid: i64, ir_start: i64, reg_map: i64, imm_mode: 
     while id < total {
         let o = __bit_shl(id, 3)
         if id < lcnt {
-            i64_set(wt, o, i64_get(wt, o) * 2)
+            i64_set(wt, o, i64_get(wt, o) * 4)
         } else if u8_get(xcall_tmp, id) != 0 {
             i64_set(wt, o, i64_get(wt, o) + 4)
         } else if u8_get(adj_tmp, id) != 0 {
@@ -947,7 +958,8 @@ pub fn analyze_fn_xmm_regs(s: i64, fid: i64, ir_start: i64, fn_end: i64, xmm_map
     mem_zero(xmm_map, total)
     mem_zero(xmm_f64, total)
     let tos_x = gget(s, 1536)
-    if gget(s, 1240) == 0 || (tos_x != 0 && (tos_x < 2 || tos_x > 4)) { return 0 }
+    // Static Linux x86-64 has zero libc (all calls are AVON-internal), so xmm6-xmm13 are safe there too
+    if gget(s, 1240) == 0 || tos_x > 4 { return 0 }
 
     let ir = gget(s, 232)
     let ir_args = gget(s, 248)
@@ -1871,7 +1883,7 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
             if fn_has_fop != 0 { cur = 144 } else { cur = 80 }
         } else {
             cur = 72
-            if tos_f == 0 && fn_has_fop != 0 { cur = 200 }
+            if (tos_f == 0 || tos_f == 1) && fn_has_fop != 0 { cur = 200 }
         }
     }
     i = 0
@@ -1884,6 +1896,50 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
         i = i + 1
     }
 
+    let loc_bytes = cur - 8
+    mut out_bytes: i64 = 40
+    let maxa = i64_get(fp, 88)
+    if maxa > 4 {
+        let need = 32 + (maxa - 4) * 8
+        if need > out_bytes { out_bytes = need }
+    }
+    mut fsz = align_up(loc_bytes + out_bytes, 16)
+    if fsz < 48 { fsz = 48 }
+    return fsz
+}
+
+pub fn tighten_fn_frame(s: i64, fid: i64, nregs: i64, nfps: i64, reg_map: i64, imm_mode: i64, xmm_map: i64, fsz_old: i64) -> i64 {
+    if gget(s, 1240) == 0 { return fsz_old }
+    let fp = fn_at(s, fid)
+    let total = i64_get(fp, 72) + i64_get(fp, 80)
+    if total <= 0 || total >= 65536 { return fsz_old }
+    let lm = gget(s, 344)
+    let tos_t = gget(s, 1536)
+    mut cur: i64 = 16 + nregs * 8
+    if cur < 16 { cur = 16 }
+    if nfps > 0 {
+        if tos_t >= 2 && tos_t <= 4 {
+            cur = 80 + nfps * 8
+        } else {
+            cur = 80 + __bit_shl(nfps, 4)
+        }
+    }
+    mut id: i64 = 0
+    while id < total {
+        let mp = lm + __bit_shl(id, 4)
+        let ltty = i64_get(mp, 8)
+        let is_reg = reg_of_loc(reg_map, id) >= 1
+        let is_imm = u8_get(imm_mode, id) != 0
+        let is_fp = xmm_of_loc(xmm_map, id) >= 1
+        if (is_reg || is_imm || is_fp) && ltty != 14 && !ty_is_pair(s, ltty) && !ty_is_agg(s, ltty) {
+            i64_set(mp, 0, 0)
+        } else {
+            let sz = ty_size(s, ltty)
+            i64_set(mp, 0, cur + sz - 8)
+            cur = cur + sz
+        }
+        id = id + 1
+    }
     let loc_bytes = cur - 8
     mut out_bytes: i64 = 40
     let maxa = i64_get(fp, 88)
@@ -2465,13 +2521,14 @@ pub fn codegen_x64(s: i64) -> bool {
                 uc_i = uc_i + 1
             }
             cur_nxmm = analyze_fn_xmm_regs(s, fid, i, fn_end_i, xmm_map, xmm_f64, ra_ws)
+            let fsz_t = tighten_fn_frame(s, fid, cur_nregs, cur_nxmm, reg_map, imm_mode, xmm_map, fsz)
             build_no_trap_flags(s, i, fn_end_i, cur_lcnt, cur_total, no_trap, ra_ws)
             ehex(s, "554889E5")
-            if fsz <= 127 {
-                eb(s, 72); eb(s, 131); eb(s, 236); eb(s, fsz)
+            if fsz_t <= 127 {
+                eb(s, 72); eb(s, 131); eb(s, 236); eb(s, fsz_t)
             } else {
-                eb(s, 72); eb(s, 129); eb(s, 236); ed(s, fsz)
-                if fsz >= 4096 {
+                eb(s, 72); eb(s, 129); eb(s, 236); ed(s, fsz_t)
+                if fsz_t >= 4096 {
                     ehex(s, "4889E8482D001000004839E07205488500EBF048850424")
                 }
             }

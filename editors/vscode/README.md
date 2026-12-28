@@ -1,6 +1,6 @@
-# AVON Language Support for Visual Studio Code (`v2.0.0`)
+# AVON Language Support for Visual Studio Code (`v2.2.0`)
 
-Official extension for the **AVON** programming language (`.av`) by **LaRoft** — one-click native Run & Build, Explorer file icons, live `av lsp` intelligence, full `v2.0.0` syntax highlighting, and snippets.
+Official extension for the **AVON** programming language (`.av`) by **LaRoft** — one-click native Run & Build, Explorer file icons, live `av lsp` intelligence, full `v2.x` syntax highlighting, and snippets.
 
 ## Features
 
@@ -22,13 +22,13 @@ Powered directly by AVON's pure-AVON compiler (zero external npm dependencies):
 - Go-to-definition (`F12`), Find References, Rename Symbol, and Document Formatting
 - Context-aware completion (fields, methods, all 24 `std.*` modules incl. `std.hal` & `std.json`, locals, types, keywords)
 
-### Full `v2.0.0` Syntax Highlighting & Snippets
-- Complete AVON `v2.0.0` TextMate grammar: `fn`, `let`, `mut`, `struct`, `enum`, `trait`, `impl`, `match`, `const`, `type`, `unsafe`, `extern`, `import`, `pub`, `f"..."` interpolated strings, raw strings `r"..."`, multi-line strings `"""..."""`, `\xHH` / `\u{...}` escapes, nested block comments `/* /* */ */`, compound assignments (`+=`–`>>=`), numeric suffixes & scientific notation, `TARGET_*` compile-time constants, and core/stdlib types (`Option`, `Result`, `Box`, `Vec`, `Map`, `Set`, `Arena`, `Rc`, `BumpBuffer`, `FixedPool`, `JsonValue`, `JsonDoc`).
+### Full `v2.x` Syntax Highlighting & Snippets
+- Complete AVON `v2.2.0` TextMate grammar: `fn`, `let`, `mut`, `struct`, `enum`, `trait`, `impl`, `match`, `const`, `type`, `unsafe`, `extern`, `import`, `pub`, `f"..."` interpolated strings, raw strings `r"..."`, multi-line strings `"""..."""`, `\xHH` / `\u{...}` escapes, nested block comments `/* /* */ */`, compound assignments (`+=`–`>>=`), numeric suffixes & scientific notation, `TARGET_*` compile-time constants, and core/stdlib types (`Option`, `Result`, `Box`, `Vec`, `Map`, `Set`, `Arena`, `Rc`, `BumpBuffer`, `FixedPool`, `JsonValue`, `JsonDoc`).
 - Snippets: `main`, `fn`, `struct`, `enum`, `impl`, `implg`, `match`, `for`, `trait`, `extern`, `json`.
 
 ## Requirements
 
-Install the **AVON compiler (`av.exe` / `av`)** v2.0.0 from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/latest) (Windows GUI Setup Wizard, portable ZIP, Linux x64/ARM64 tarballs, WinGet `LaRoft.AVON`, or `npm install -g avon-lang`). Verify with `av doctor` and `av target list`.
+Install the **AVON compiler (`av.exe` / `av`)** v2.2.0 from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/latest) (Windows GUI Setup Wizard, portable ZIP, Linux x64/ARM64 tarballs, WinGet `LaRoft.AVON`, or `npm install -g avon-lang`). Verify with `av doctor` and `av target list`.
 
 AVON ships with **7 built-in native targets**: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `android-arm64` (`.so`), `thumbv7m-none-eabi` (ARM Cortex-M3 ELF32/raw `.bin`), and `wasm32` (WebAssembly 1.0 MVP).
 

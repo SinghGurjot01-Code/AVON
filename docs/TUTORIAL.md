@@ -1,4 +1,4 @@
-# AVON Tutorial — Getting Started (`v2.0.0`)
+# AVON Tutorial — Getting Started (`v2.2.0`)
 
 **Simple to write. Fast to run. Powerful when needed.**
 
