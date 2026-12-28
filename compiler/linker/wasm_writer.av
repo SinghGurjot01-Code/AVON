@@ -858,11 +858,25 @@ pub fn wasm_build(s: i64) -> bool {
                     let dty = __bit_shr(meta, 32)
                     let sty = __bit_and(meta, 65535)
                     w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
-                    if ty_is_signed(sty) && dty == 16 { wb(body, bp, 185); wb(body, bp, 189) }
-                    else if ty_is_unsigned(sty) && dty == 16 { wb(body, bp, 186); wb(body, bp, 189) }
-                    else if sty == 16 && ty_is_int(dty) {
+                    if sty == 16 && dty == 15 {
+                        wb(body, bp, 191); wb(body, bp, 182); wb(body, bp, 188); w_ext_i64u(body, bp)
+                    } else if sty == 15 && dty == 16 {
+                        w_wrap_i32(body, bp); wb(body, bp, 190); wb(body, bp, 187); wb(body, bp, 189)
+                    } else if ty_is_signed(sty) && dty == 16 {
+                        wb(body, bp, 185); wb(body, bp, 189)
+                    } else if ty_is_unsigned(sty) && dty == 16 {
+                        wb(body, bp, 186); wb(body, bp, 189)
+                    } else if ty_is_signed(sty) && dty == 15 {
+                        wb(body, bp, 180); wb(body, bp, 188); w_ext_i64u(body, bp)
+                    } else if ty_is_unsigned(sty) && dty == 15 {
+                        wb(body, bp, 181); wb(body, bp, 188); w_ext_i64u(body, bp)
+                    } else if sty == 16 && ty_is_int(dty) {
                         wb(body, bp, 191)
                         if ty_is_unsigned(dty) { wb(body, bp, 177) } else { wb(body, bp, 176) }
+                        w_ext_top(body, bp, dty)
+                    } else if sty == 15 && ty_is_int(dty) {
+                        w_wrap_i32(body, bp); wb(body, bp, 190)
+                        if ty_is_unsigned(dty) { wb(body, bp, 171) } else { wb(body, bp, 170) }
                         w_ext_top(body, bp, dty)
                     }
                     w_store_slot_pop(body, bp, idx_fp, idx_t0, loc_off(s, i64_get(p, 8)))
@@ -962,7 +976,21 @@ pub fn wasm_build(s: i64) -> bool {
                     let ops = i64_get(p, 24)
                     let uns = ty_is_unsigned(ty)
                     w_load_slot(body, bp, idx_fp, loc_off(s, __bit_shr(ops, 32)))
-                    if ty_is_float(ty) {
+                    if ty == 15 {
+                        w_wrap_i32(body, bp); wb(body, bp, 190) // f32.reinterpret_i32
+                        w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); w_wrap_i32(body, bp); wb(body, bp, 190)
+                        if bop == 1 { wb(body, bp, 146); wb(body, bp, 188); w_ext_i64u(body, bp) }
+                        else if bop == 2 { wb(body, bp, 147); wb(body, bp, 188); w_ext_i64u(body, bp) }
+                        else if bop == 3 { wb(body, bp, 148); wb(body, bp, 188); w_ext_i64u(body, bp) }
+                        else if bop == 4 { wb(body, bp, 149); wb(body, bp, 188); w_ext_i64u(body, bp) }
+                        else if bop == 6 { wb(body, bp, 91); w_ext_i64u(body, bp) }
+                        else if bop == 7 { wb(body, bp, 92); w_ext_i64u(body, bp) }
+                        else if bop == 8 { wb(body, bp, 93); w_ext_i64u(body, bp) }
+                        else if bop == 9 { wb(body, bp, 95); w_ext_i64u(body, bp) }
+                        else if bop == 10 { wb(body, bp, 94); w_ext_i64u(body, bp) }
+                        else if bop == 11 { wb(body, bp, 96); w_ext_i64u(body, bp) }
+                        else { wb(body, bp, 146); wb(body, bp, 188); w_ext_i64u(body, bp) }
+                    } else if ty_is_float(ty) {
                         wb(body, bp, 191) // f64.reinterpret_i64
                         w_load_slot(body, bp, idx_fp, loc_off(s, __bit_and(ops, 4294967295))); wb(body, bp, 191)
                         if bop == 1 { wb(body, bp, 160); wb(body, bp, 189) }
@@ -1006,7 +1034,10 @@ pub fn wasm_build(s: i64) -> bool {
                     let uop = __bit_shr(i64_get(p, 16), 32)
                     let ty = __bit_and(i64_get(p, 16), 65535)
                     if uop == 1 {
-                        if ty == 16 {
+                        if ty == 15 {
+                            w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
+                            w_wrap_i32(body, bp); wb(body, bp, 190); wb(body, bp, 140); wb(body, bp, 188); w_ext_i64u(body, bp)
+                        } else if ty == 16 {
                             w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 24)))
                             wb(body, bp, 191); wb(body, bp, 154); wb(body, bp, 189)
                         } else {

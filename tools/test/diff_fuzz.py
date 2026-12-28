@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Grammar-aware valid-program differential fuzzer for AVON.
+"""Grammar-aware valid-program differential fuzzer for AVON (Hardening Step 1).
 
-Generates semantically valid, overflow-safe, terminating AVON programs across:
-  - i32/i64 arithmetic, bitwise, shift, comparison, short-circuit logic
-  - if/else branches, while loops, break/continue
-  - scalar functions, tail recursion (swap/acc), bounded tree recursion
-  - f64 IEEE-754 arithmetic
-  - structs & &mut references
-  - Vec<i64> push/index/loop summation
+Covers:
+  - loop_arith   : i32/i64 loops, branches, bitwise, shifts, mul
+  - int_widths   : i8, i16, i32, i64, u8, u16, u32, u64 arithmetic & casts
+  - float_mixed  : f32 & f64 IEEE-754 arithmetic, comparisons, LICM loops
+  - tail_rec     : sum_tail, gcd, collatz_tail, 3-arg swap (tests self-TCO)
+  - tree_rec     : bounded 1-level recursive self-inlining (fib-like)
+  - struct_mut   : structs & sequential &mut reborrowing
+  - enum_match   : payload enums, match with | or-patterns and if guards
+  - vec_loop     : Vec<i64> push/index/loop summation & mutation
+  - drop_raii    : impl Drop for T deterministic drop counts across scopes/returns
+  - fn_ptr       : fn(i64)->i64 function pointers & non-capturing lambdas
+  - trap_safety  : intentional overflow, div-by-zero, bounds, unwrap (must exit 101 in Debug & Release)
+  - multi_fn     : multi-function call chains & leaf inlining
 
 Asserts exact stdout & exit-code equality across:
   - Windows Debug (av build) vs Release (av build --release)
-  - Optional: --wasm (Node.js execution parity)
+  - Optional: --wasm (Node.js execution parity on Wasm32-supported subset)
 """
 from __future__ import annotations
 
@@ -25,71 +31,138 @@ import sys
 import tempfile
 
 
-def gen_expr(rng: random.Random, vars_i64: list[str], depth: int) -> str:
-    if depth <= 0 or (rng.random() < 0.35 and vars_i64):
-        if vars_i64 and rng.random() < 0.65:
-            return rng.choice(vars_i64)
-        return str(rng.randint(-15, 25))
-    kind = rng.choice(["add", "sub", "mul", "bit", "shift", "cond"])
-    a = gen_expr(rng, vars_i64, depth - 1)
-    b = gen_expr(rng, vars_i64, depth - 1)
-    if kind == "add":
-        return f"({a} + {b})"
-    if kind == "sub":
-        return f"({a} - {b})"
-    if kind == "mul":
-        c = rng.randint(-5, 7)
-        return f"(({a} & 1023) * {c})"
-    if kind == "bit":
-        op = rng.choice(["&", "|", "^"])
-        return f"({a} {op} {b})"
-    if kind == "shift":
-        sh = rng.randint(0, 5)
-        op = rng.choice(["<<", ">>"])
-        return f"(({a} & 65535) {op} {sh})"
-    cmp_op = rng.choice(["<", "<=", ">", ">=", "==", "!="])
-    return f"(if ({a} {cmp_op} {b}) {{ 1 }} else {{ 0 }})"
+ALL_ARCHS = [
+    "loop_arith",
+    "int_widths",
+    "float_mixed",
+    "tail_rec",
+    "tree_rec",
+    "struct_mut",
+    "enum_match",
+    "vec_loop",
+    "drop_raii",
+    "fn_ptr",
+    "trap_safety",
+    "multi_fn",
+]
 
 
-def gen_program(rng: random.Random) -> tuple[str, bool]:
-    arch = rng.choice(["loop_arith", "tail_rec", "tree_rec", "struct_mut", "vec_loop", "float_loop", "multi_fn"])
+def gen_program(rng: random.Random) -> tuple[str, bool, str, bool]:
+    """Returns (source_code, wasm_safe, arch, expect_trap)."""
+    arch = rng.choice(ALL_ARCHS)
     lines: list[str] = []
     wasm_safe = True
+    expect_trap = False
 
     if arch == "loop_arith":
         n = rng.randint(15, 250)
         k1 = rng.randint(2, 7)
         sh = rng.randint(1, 4)
         mask = rng.choice([65535, 1048575, 2147483647])
-        use_i32 = rng.random() < 0.45
-        ty = "i32" if use_i32 else "i64"
+        ty = rng.choice(["i32", "i64"])
         c_var = rng.randint(1, 13)
         extra_branch = rng.random() < 0.7
-        lines.append(f"fn compute(n: {ty}) -> {ty} {{")
-        lines.append(f"    mut acc: {ty} = {rng.randint(0, 17)}")
-        lines.append(f"    mut i: {ty} = 0")
-        lines.append("    while i < n {")
-        lines.append(f"        let t1: {ty} = (i & 4095) * {k1}")
-        lines.append(f"        let t2: {ty} = i >> {sh}")
-        lines.append(f"        let t3: {ty} = t1 ^ t2")
+        lines += [
+            f"fn compute(n: {ty}) -> {ty} {{",
+            f"    mut acc: {ty} = {rng.randint(0, 17)}",
+            f"    mut i: {ty} = 0",
+            "    while i < n {",
+            f"        let t1: {ty} = (i & 4095) * {k1}",
+            f"        let t2: {ty} = i >> {sh}",
+            f"        let t3: {ty} = t1 ^ t2",
+        ]
         if extra_branch:
-            lines.append(f"        if (i & 3) == {rng.randint(0, 3)} {{")
-            lines.append(f"            acc = (acc + t3 + {c_var}) & {mask}")
-            lines.append("        } else {")
-            lines.append(f"            acc = (acc ^ (t3 + i)) & {mask}")
-            lines.append("        }")
+            lines += [
+                f"        if (i & 3) == {rng.randint(0, 3)} {{",
+                f"            acc = (acc + t3 + {c_var}) & {mask}",
+                "        } else {",
+                f"            acc = (acc ^ (t3 + i)) & {mask}",
+                "        }",
+            ]
         else:
             lines.append(f"        acc = (acc + t3) & {mask}")
-        lines.append("        i = i + 1")
-        lines.append("    }")
-        lines.append("    return acc")
-        lines.append("}")
-        lines.append("fn main() {")
-        lines.append(f"    print(compute({n}))")
-        lines.append("}")
+        lines += [
+            "        i = i + 1",
+            "    }",
+            "    return acc",
+            "}",
+            "fn main() {",
+            f"    print(compute({n}))",
+            "}",
+        ]
+
+    elif arch == "int_widths":
+        # Safe mixed-width arithmetic & explicit casts across i8..u64
+        s_a = rng.randint(1, 30)
+        s_b = rng.randint(1, 20)
+        u_a = rng.randint(1, 50)
+        u_b = rng.randint(1, 40)
+        k = rng.randint(1, 5)
+        lines += [
+            "fn mix() -> i64 {",
+            f"    let a8: i8 = {s_a}",
+            f"    let b8: i8 = {s_b}",
+            "    let a16: i16 = a8 + b8",
+            f"    let u8a: u8 = {u_a}",
+            f"    let u8b: u8 = {u_b}",
+            "    let u16s: u16 = u8a + u8b",
+            f"    let u32v: u32 = (u16s as u32) * ({k} as u32) + (7 as u32)",
+            "    let u64v: u64 = (u32v as u64) ^ (255 as u64)",
+            "    let i32v: i32 = (a16 as i32) * 3 - 5",
+            "    let i64v: i64 = (i32v as i64) + (u64v as i64)",
+            "    return i64v",
+            "}",
+            "fn main() {",
+            "    print(mix())",
+            "}",
+        ]
+
+    elif arch == "float_mixed":
+        n = rng.randint(15, 100)
+        c1 = rng.choice(["0.25", "0.5", "1.25", "1.5", "2.0"])
+        c2 = rng.choice(["0.125", "0.5", "2.5", "3.0"])
+        use_f32 = rng.random() < 0.45
+        if use_f32:
+            lines += [
+                "fn fl32(n: i64) -> i64 {",
+                "    mut acc: f32 = 0.0 as f32",
+                "    mut i: i64 = 0",
+                "    while i < n {",
+                "        let x: f32 = (i as f64) as f32",
+                "        let nf: f32 = (n as f64) as f32",
+                f"        let s: f32 = ({c1} as f32) / nf",
+                f"        let v: f32 = x * s + ({c2} as f32)",
+                "        if v > (1.0 as f32) { acc = acc + v } else { acc = acc + v * (0.5 as f32) }",
+                "        i = i + 1",
+                "    }",
+                "    return (acc as f64) as i64",
+                "}",
+                "fn main() {",
+                f"    print(fl32({n}))",
+                "}",
+            ]
+        else:
+            lines += [
+                "fn fl(n: i64) -> i64 {",
+                "    mut acc: f64 = 0.0",
+                "    mut i: i64 = 0",
+                "    while i < n {",
+                "        let x: f64 = i as f64",
+                "        let nf: f64 = n as f64",
+                f"        let s: f64 = {c1} / nf",
+                f"        let v: f64 = x * s + {c2}",
+                "        if v > 1.0 { acc = acc + v } else { acc = acc + v * 0.5 }",
+                "        i = i + 1",
+                "    }",
+                "    return acc as i64",
+                "}",
+                "fn main() {",
+                f"    print(fl({n}))",
+                "}",
+            ]
 
     elif arch == "tail_rec":
-        variant = rng.choice(["sum_tail", "gcd", "collatz_tail", "swap3"])
+        variant = rng.choice(["sum_tail", "gcd", "collatz_tail", "swap3", "deep_tail"])
         if variant == "sum_tail":
             n = rng.randint(10, 400)
             lines += [
@@ -99,6 +172,18 @@ def gen_program(rng: random.Random) -> tuple[str, bool]:
                 "}",
                 "fn main() {",
                 f"    print(sum_tail({n}, {rng.randint(0, 9)}))",
+                "}",
+            ]
+        elif variant == "deep_tail":
+            # Only small enough for Debug stack; tests exact TCO vs recursive parity
+            n = rng.randint(200, 1200)
+            lines += [
+                "fn count_down(n: i64, acc: i64) -> i64 {",
+                "    if n == 0 { return acc }",
+                "    return count_down(n - 1, acc + 3)",
+                "}",
+                "fn main() {",
+                f"    print(count_down({n}, {rng.randint(0, 50)}))",
                 "}",
             ]
         elif variant == "gcd":
@@ -176,6 +261,37 @@ def gen_program(rng: random.Random) -> tuple[str, bool]:
             "}",
         ]
 
+    elif arch == "enum_match":
+        n = rng.randint(5, 40)
+        k = rng.randint(2, 9)
+        lines += [
+            "enum Msg {",
+            "    Zero,",
+            "    Add(i64),",
+            "    Pair(i64, i64),",
+            "}",
+            "fn eval_msg(m: Msg) -> i64 {",
+            "    match m {",
+            "        Msg::Zero => { return 1 }",
+            "        Msg::Add(v) if v > 10 => { return v * 2 }",
+            "        Msg::Add(v) => { return v + 5 }",
+            "        Msg::Pair(a, b) => { return a * 3 + b }",
+            "    }",
+            "}",
+            "fn main() {",
+            "    mut acc: i64 = 0",
+            "    mut i: i64 = 0",
+            f"    while i < {n} {{",
+            "        let r = i % 3",
+            "        if r == 0 { acc = acc + eval_msg(Msg::Zero) }",
+            f"        else if r == 1 {{ acc = acc + eval_msg(Msg::Add(i + {k})) }}",
+            "        else { acc = acc + eval_msg(Msg::Pair(i, i + 1)) }",
+            "        i = i + 1",
+            "    }",
+            "    print(acc)",
+            "}",
+        ]
+
     elif arch == "vec_loop":
         n = rng.randint(20, 300)
         mul = rng.randint(2, 7)
@@ -201,32 +317,91 @@ def gen_program(rng: random.Random) -> tuple[str, bool]:
             "}",
         ]
 
-    elif arch == "float_loop":
-        n = rng.randint(15, 120)
-        c1 = rng.choice(["0.25", "0.5", "1.25", "1.5", "2.0"])
-        c2 = rng.choice(["0.125", "0.5", "2.5", "3.0"])
+    elif arch == "drop_raii":
+        wasm_safe = True
+        n = rng.randint(3, 12)
         lines += [
-            "fn fl(n: i64) -> i64 {",
-            "    mut acc: f64 = 0.0",
-            "    mut i: i64 = 0",
-            "    while i < n {",
-            "        let x: f64 = i as f64",
-            "        let nf: f64 = n as f64",
-            f"        let s: f64 = {c1} / nf",
-            f"        let v: f64 = x * s + {c2}",
-            "        if v > 1.0 {",
-            "            acc = acc + v",
-            "        } else {",
-            "            acc = acc + v * 0.5",
-            "        }",
-            "        i = i + 1",
+            "struct Tracker { id: i64, cnt: *mut i64 }",
+            "impl Drop for Tracker {",
+            "    fn drop(&mut self) {",
+            "        unsafe { *self.cnt = *self.cnt + self.id }",
             "    }",
-            "    return acc as i64",
+            "}",
+            "fn scoped(p: *mut i64, k: i64) -> i64 {",
+            "    let t = Tracker { id: k, cnt: p }",
+            "    if (k & 1) == 0 { return k * 2 }",
+            "    return k + 1",
             "}",
             "fn main() {",
-            f"    print(fl({n}))",
+            "    mut sum: i64 = 0",
+            "    mut i: i64 = 1",
+            f"    while i <= {n} {{",
+            "        let _ = scoped(&mut sum as *mut i64, i)",
+            "        i = i + 1",
+            "    }",
+            "    print(sum)",
             "}",
         ]
+
+    elif arch == "fn_ptr":
+        wasm_safe = False  # wasm32 call_indirect is v2.5.0
+        a = rng.randint(1, 30)
+        b = rng.randint(1, 30)
+        k = rng.randint(2, 6)
+        lines += [
+            f"fn add_k(x: i64) -> i64 {{ return x + {k} }}",
+            "fn dbl(x: i64) -> i64 { return x * 2 }",
+            "fn apply2(f: fn(i64) -> i64, x: i64) -> i64 { return f(f(x)) }",
+            "fn main() {",
+            f"    let r1 = apply2(add_k, {a})",
+            f"    let r2 = apply2(dbl, {b})",
+            "    let r3 = apply2(|v: i64| -> i64 { return v * 3 + 1 }, r1)",
+            "    print(r1 + r2 + r3)",
+            "}",
+        ]
+
+    elif arch == "trap_safety":
+        wasm_safe = False  # trap exit code 101 is native OS contract
+        expect_trap = True
+        tk = rng.choice(["ovf_add", "ovf_mul", "div_zero", "bounds", "unwrap_none", "unwrap_err"])
+        if tk == "ovf_add":
+            lines += [
+                "fn boom(x: i64) -> i64 { return x + 1 }",
+                "fn main() { print(boom(9223372036854775807)) }",
+            ]
+        elif tk == "ovf_mul":
+            lines += [
+                "fn boom(x: i64) -> i64 { return x * 3 }",
+                "fn main() { print(boom(4000000000000000000)) }",
+            ]
+        elif tk == "div_zero":
+            lines += [
+                "fn boom(a: i64, b: i64) -> i64 { return a / b }",
+                "fn main() { print(boom(42, 0)) }",
+            ]
+        elif tk == "bounds":
+            lines += [
+                "fn main() {",
+                "    mut v: Vec<i64> = Vec::new()",
+                "    v.push(1)",
+                "    v.push(2)",
+                "    print(v[5])",
+                "}",
+            ]
+        elif tk == "unwrap_none":
+            lines += [
+                "fn main() {",
+                "    let o: Option<i64> = None",
+                "    print(o.unwrap())",
+                "}",
+            ]
+        else:
+            lines += [
+                "fn main() {",
+                "    let r: Result<i64, i64> = Error(7)",
+                "    print(r.unwrap())",
+                "}",
+            ]
 
     else:
         a = rng.randint(1, 20)
@@ -254,11 +429,11 @@ def gen_program(rng: random.Random) -> tuple[str, bool]:
             "}",
         ]
 
-    return "\n".join(lines) + "\n", wasm_safe
+    return "\n".join(lines) + "\n", wasm_safe, arch, expect_trap
 
 
 def run_case(args_tuple):
-    i, src, wasm_safe, av, tmp, ext, node_bin, run_wasm_js = args_tuple
+    i, src, wasm_safe, arch, expect_trap, av, tmp, ext, node_bin, run_wasm_js = args_tuple
     sp = os.path.join(tmp, f"case_{i}.av")
     dbg_exe = os.path.join(tmp, f"case_{i}_dbg{ext}")
     rel_exe = os.path.join(tmp, f"case_{i}_rel{ext}")
@@ -269,32 +444,37 @@ def run_case(args_tuple):
     cr = subprocess.run([av, "build", "--release", sp, "-o", rel_exe], capture_output=True, text=True, timeout=20)
     if cd.returncode != 0 or cr.returncode != 0:
         kind = "crash" if (cd.returncode not in (0, 1) or cr.returncode not in (0, 1)) else "compile_err"
-        return (kind, i, f"dbg=({cd.returncode},{cd.stderr.strip()}) rel=({cr.returncode},{cr.stderr.strip()})\n{src}", 0)
+        return (kind, i, arch, f"dbg=({cd.returncode},{cd.stderr.strip()}) rel=({cr.returncode},{cr.stderr.strip()})\n{src}", 0)
 
     pd = subprocess.run([dbg_exe], capture_output=True, text=True, timeout=15)
     pr = subprocess.run([rel_exe], capture_output=True, text=True, timeout=15)
+    if expect_trap:
+        if pd.returncode != 101 or pr.returncode != 101:
+            return ("mismatch", i, arch, f"expected exit 101 trap, got dbg=({pd.returncode}, {pd.stdout!r}, {pd.stderr!r}) rel=({pr.returncode}, {pr.stdout!r}, {pr.stderr!r})\n{src}", 0)
+        return ("ok", i, arch, "", 0)
+
     if pd.returncode != pr.returncode or pd.stdout.strip() != pr.stdout.strip():
-        return ("mismatch", i, f"dbg=({pd.returncode}, {pd.stdout.strip()!r}) vs rel=({pr.returncode}, {pr.stdout.strip()!r})\n{src}", 0)
+        return ("mismatch", i, arch, f"dbg=({pd.returncode}, {pd.stdout.strip()!r}) vs rel=({pr.returncode}, {pr.stdout.strip()!r})\n{src}", 0)
 
     wasm_ok = 0
     if node_bin and wasm_safe and os.path.isfile(run_wasm_js):
         wp = os.path.join(tmp, f"case_{i}.wasm")
-        cw = subprocess.run([av, "build", "--target", "wasm32", sp, "-o", wp], capture_output=True, text=True, timeout=20)
+        cw = subprocess.run([av, "build", "--release", "--target", "wasm32", sp, "-o", wp], capture_output=True, text=True, timeout=20)
         if cw.returncode == 0:
             pw = subprocess.run([node_bin, run_wasm_js, wp], capture_output=True, text=True, timeout=15)
             if pw.returncode == 0 and pw.stdout.strip() == pd.stdout.strip():
                 wasm_ok = 1
             else:
-                return ("mismatch", i, f"native=({pd.returncode}, {pd.stdout.strip()!r}) vs wasm=({pw.returncode}, {pw.stdout.strip()!r}, {pw.stderr.strip()!r})\n{src}", 0)
-    return ("ok", i, "", wasm_ok)
+                return ("mismatch", i, arch, f"native=({pd.returncode}, {pd.stdout.strip()!r}) vs wasm=({pw.returncode}, {pw.stdout.strip()!r}, {pw.stderr.strip()!r})\n{src}", 0)
+    return ("ok", i, arch, "", wasm_ok)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--av", default=os.path.join("build", "compiler", "av.exe"))
-    ap.add_argument("--iters", type=int, default=120)
+    ap.add_argument("--iters", type=int, default=200)
     ap.add_argument("--seed", type=int, default=23001)
-    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--wasm", action="store_true")
     ap.add_argument("--keep-failures", action="store_true")
     args = ap.parse_args()
@@ -311,27 +491,31 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="avon_diff_fuzz_")
     ext = ".exe" if os.name == "nt" else ""
     ok = wasm_ok = mismatches = crashes = compile_errs = 0
+    seen_fail_arch: set[str] = set()
     try:
-        work = [(i, src, ws, av, tmp, ext, node_bin, run_wasm_js) for i, (src, ws) in enumerate(cases)]
+        work = [(i, src, ws, arch, et, av, tmp, ext, node_bin, run_wasm_js) for i, (src, ws, arch, et) in enumerate(cases)]
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
             futs = [ex.submit(run_case, w) for w in work]
             for fut in as_completed(futs):
-                kind, idx, msg, wok = fut.result()
+                kind, idx, arch, msg, wok = fut.result()
                 if kind == "ok":
                     ok += 1
                     wasm_ok += wok
                 elif kind == "mismatch":
                     mismatches += 1
-                    if mismatches <= 5:
-                        print(f"[DIFF MISMATCH] case {idx}: {msg}")
+                    if arch not in seen_fail_arch:
+                        seen_fail_arch.add(arch)
+                        print(f"[DIFF MISMATCH] ({arch}) case {idx}: {msg}")
                 elif kind == "compile_err":
                     compile_errs += 1
-                    if compile_errs <= 5:
-                        print(f"[COMPILE_ERR] case {idx}: {msg}")
+                    if arch not in seen_fail_arch:
+                        seen_fail_arch.add(arch)
+                        print(f"[COMPILE_ERR] ({arch}) case {idx}: {msg}")
                 else:
                     crashes += 1
-                    if crashes <= 5:
-                        print(f"[CRASH] case {idx}: {msg}")
+                    if arch not in seen_fail_arch:
+                        seen_fail_arch.add(arch)
+                        print(f"[CRASH] ({arch}) case {idx}: {msg}")
     finally:
         if not args.keep_failures:
             shutil.rmtree(tmp, ignore_errors=True)

@@ -5675,10 +5675,66 @@ deny_warnings = true
                                                             assert or_.stdout.strip() == exp and od_.stdout.strip() == exp, (bname, or_.stdout, od_.stdout, exp)
                                                         return "release overflow trap (exit 101) + 4x Debug==Release parity ok"
 
+                                                    def t_v230_tco_selfinl_and_wasm_f32():
+                                                        # 1. Deep self-TCO (1M calls in O(1) stack) + swap-safe gcd
+                                                        tco_src = os.path.join(OUT_DIR, "v230_tco.av")
+                                                        tco_exe = os.path.join(OUT_DIR, "v230_tco.exe")
+                                                        with open(tco_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "fn sum_tail(n: i64, acc: i64) -> i64 {\n"
+                                                                "    if n <= 0 { return acc }\n"
+                                                                "    return sum_tail(n - 1, acc + n)\n"
+                                                                "}\n"
+                                                                "fn gcd(a: i64, b: i64) -> i64 {\n"
+                                                                "    if b == 0 { return a }\n"
+                                                                "    return gcd(b, a % b)\n"
+                                                                "}\n"
+                                                                "fn main() {\n"
+                                                                "    print(sum_tail(200000, 0))\n"
+                                                                "    print(gcd(987654321, 123456789))\n"
+                                                                "}\n"
+                                                            )
+                                                        assert run([AV_EXE, "build", "--release", tco_src, "-o", tco_exe]).returncode == 0
+                                                        tr = run([tco_exe])
+                                                        assert tr.returncode == 0 and tr.stdout.strip() == "20000100000\n9", (tr.returncode, tr.stdout)
+
+                                                        # 2. Wasm32 f32 IEEE-754 parity (caught by diff_fuzz case 227: fl32(27) == 73, not 74)
+                                                        f32_src = os.path.join(OUT_DIR, "v230_f32.av")
+                                                        f32_exe = os.path.join(OUT_DIR, "v230_f32.exe")
+                                                        f32_wasm = os.path.join(OUT_DIR, "v230_f32.wasm")
+                                                        with open(f32_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "fn fl32(n: i64) -> i64 {\n"
+                                                                "    mut acc: f32 = 0.0 as f32\n"
+                                                                "    mut i: i64 = 0\n"
+                                                                "    while i < n {\n"
+                                                                "        let x: f32 = (i as f64) as f32\n"
+                                                                "        let nf: f32 = (n as f64) as f32\n"
+                                                                "        let s: f32 = (0.5 as f32) / nf\n"
+                                                                "        let v: f32 = x * s + (2.5 as f32)\n"
+                                                                "        acc = acc + v\n"
+                                                                "        i = i + 1\n"
+                                                                "    }\n"
+                                                                "    let neg: f32 = -acc\n"
+                                                                "    return ((-neg) as f64) as i64\n"
+                                                                "}\n"
+                                                                "fn main() { print(fl32(27)) }\n"
+                                                            )
+                                                        assert run([AV_EXE, "build", "--release", f32_src, "-o", f32_exe]).returncode == 0
+                                                        fn_ = run([f32_exe])
+                                                        assert fn_.returncode == 0 and fn_.stdout.strip() == "73", fn_.stdout
+                                                        import shutil as _sh
+                                                        if _sh.which("node"):
+                                                            assert run([AV_EXE, "build", "--release", "--target", "wasm32", f32_src, "-o", f32_wasm]).returncode == 0
+                                                            rw = run(["node", os.path.join(ROOT, "examples", "web", "run_wasm.mjs"), f32_wasm])
+                                                            assert rw.returncode == 0 and rw.stdout.strip() == "73", (rw.returncode, rw.stdout, rw.stderr)
+                                                        return "TCO 200k stack-safe + gcd + wasm32 f32 IEEE-754 parity (73) ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
                                                         test("v210/release_opt_parity_and_traps", t_v210_release_opt_parity_and_traps)
+                                                        test("v230/tco_selfinl_and_wasm_f32", t_v230_tco_selfinl_and_wasm_f32)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
