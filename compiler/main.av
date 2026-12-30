@@ -1,6 +1,7 @@
 // AVON Stage 3 Modular Self-Hosted Compiler — CLI Driver, Formatter & Scaffolder
 
 import types.types
+import types.constants
 import lexer.lexer
 import ast.ast
 import parser.parser

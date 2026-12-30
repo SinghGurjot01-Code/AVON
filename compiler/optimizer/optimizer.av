@@ -7,6 +7,7 @@
 //   4. Dead pure-temporary elimination (2 sweeps per function)
 
 import types.types
+import types.constants
 import ast.ast
 import ir.ir
 
@@ -178,11 +179,11 @@ pub fn opt_remap_lbl(lold: i64, lnew: i64, lcnt: i64, old: i64) -> i64 {
 }
 
 pub fn opt_inline_leaf_fns(s: i64) {
-    if gget(s, 1240) == 0 || gget(s, 1896) != 0 { return }
-    gset(s, 1896, 1)
-    let ir = gget(s, 232)
-    let icnt = gget(s, 240)
-    let ir_args = gget(s, 248)
+    if gget(s, ST_RELEASE()) == 0 || gget(s, ST_OPT_INLINED()) != 0 { return }
+    gset(s, ST_OPT_INLINED(), 1)
+    let ir = gget(s, ST_IR())
+    let icnt = gget(s, ST_IR_CNT())
+    let ir_args = gget(s, ST_IR_ARGS())
     let fns = gget(s, 104)
     let params = gget(s, 120)
     let main_fid = gget(s, 504)
@@ -824,10 +825,10 @@ pub fn opt_licm_copy_ins(dst: i64, src: i64) {
 }
 
 pub fn opt_licm(s: i64) {
-    if gget(s, 1240) == 0 || gget(s, 1928) != 0 { return }
-    gset(s, 1928, 1)
-    let ir = gget(s, 232)
-    let icnt = gget(s, 240)
+    if gget(s, ST_RELEASE()) == 0 || gget(s, ST_OPT_LICM()) != 0 { return }
+    gset(s, ST_OPT_LICM(), 1)
+    let ir = gget(s, ST_IR())
+    let icnt = gget(s, ST_IR_CNT())
     if icnt <= 0 || icnt >= 131072 { return }
     let fns = gget(s, 104)
     let lpos = __mem_alloc(524288)
@@ -1031,10 +1032,10 @@ pub fn opt_licm(s: i64) {
 }
 
 pub fn opt_tco(s: i64) {
-    if gget(s, 1240) == 0 || gget(s, 1936) != 0 { return }
-    gset(s, 1936, 1)
-    let ir = gget(s, 232)
-    let icnt = gget(s, 240)
+    if gget(s, ST_RELEASE()) == 0 || gget(s, ST_OPT_TCO()) != 0 { return }
+    gset(s, ST_OPT_TCO(), 1)
+    let ir = gget(s, ST_IR())
+    let icnt = gget(s, ST_IR_CNT())
     if icnt <= 0 || icnt >= 131072 { return }
     let ir_args = gget(s, 248)
     let fns = gget(s, 104)
@@ -1198,10 +1199,10 @@ pub fn opt_tco(s: i64) {
 }
 
 pub fn opt_self_inline_once(s: i64) {
-    if gget(s, 1240) == 0 || gget(s, 1944) != 0 { return }
-    gset(s, 1944, 1)
-    let ir = gget(s, 232)
-    let icnt = gget(s, 240)
+    if gget(s, ST_RELEASE()) == 0 || gget(s, ST_OPT_SELF_INL()) != 0 { return }
+    gset(s, ST_OPT_SELF_INL(), 1)
+    let ir = gget(s, ST_IR())
+    let icnt = gget(s, ST_IR_CNT())
     if icnt <= 0 || icnt >= 131072 { return }
     let ir_args = gget(s, 248)
     let fns = gget(s, 104)
@@ -1476,6 +1477,7 @@ pub fn opt_run(s: i64) -> bool {
                     }
                     j = j + 1
                 }
+                if !arena_check(s, slot + 1, CAP_STR_SLOTS(), "string slot table exceeded") { return false }
                 if found >= 0 {
                     i64_set(s2p, __bit_shl(slot, 3), found)
                     i64_set(p, 0, 6)

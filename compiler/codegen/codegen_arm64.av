@@ -5,6 +5,7 @@
 //   target_os == 4: android-arm64 (PIC ELF64 shared library .so)
 
 import types.types
+import types.constants
 import ast.ast
 import semantic.semantic
 import ir.ir
@@ -463,7 +464,7 @@ pub fn a64_emit_trap_stub(s: i64, msg_fix_kind: i64, msg_len: i64) {
 pub fn a64_bcond_trap(s: i64, cond: i64, trap_kind: i64, ir_p: i64) {
     let ps = add_panic_site(s, trap_kind, ir_p)
     if ps >= 0 {
-        a64_bcond(s, cond, 70, ps)
+        a64_bcond(s, cond, FIX_PANIC_SITE(), ps)
     } else {
         a64_bcond(s, cond, trap_kind, 0)
     }
@@ -3093,8 +3094,8 @@ pub fn a64_apply_fixups(s: i64, text_va: i64, rdata_va: i64, bss_va: i64) {
         else if kind == 49 { tgt = text_va + gget(s, 1320) }
         else if kind == 50 { tgt = rdata_va + gget(s, 1328) }
         else if kind == 51 { tgt = text_va + gget(s, 1344) }
-        else if kind == 70 { tgt = text_va + i64_get(gget(s, 1992), __bit_shl(idx, 3)) }
-        else if kind == 63 { tgt = rdata_va + idx }
+        else if kind == FIX_PANIC_SITE() { tgt = text_va + i64_get(gget(s, ST_PSITE_OFFS()), __bit_shl(idx, 3)) }
+        else if kind == FIX_POOL_OFF() { tgt = rdata_va + idx }
 
         let pc = text_va + off
         if mode == 1 {

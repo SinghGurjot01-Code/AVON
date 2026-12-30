@@ -1,0 +1,130 @@
+// AVON Stage 3 Compiler — Canonical Named Constants & Arena Capacity Guards
+// Single source of truth for IR opcodes, fixup kinds, state slots, and arena caps.
+// Kept 100% Stage 2 (av2.exe) compatible so source-only bootstrap stays intact.
+
+import types.types
+
+// ---- Arena Capacities ----
+pub fn CAP_SRC_BYTES() -> i64 { return 4194304 }
+pub fn CAP_TOKENS() -> i64 { return 524288 }
+pub fn CAP_AST_NODES() -> i64 { return 262144 }
+pub fn CAP_IR() -> i64 { return 524288 }
+pub fn CAP_IR_ARGS() -> i64 { return 131072 }
+pub fn CAP_LOCALS() -> i64 { return 65536 }
+pub fn CAP_LABELS() -> i64 { return 65536 }
+pub fn CAP_STR_SLOTS() -> i64 { return 65536 }
+pub fn CAP_POOL_BYTES() -> i64 { return 2097152 }
+pub fn CAP_POOL_META() -> i64 { return 16384 }
+pub fn CAP_CODE_BYTES() -> i64 { return 4194304 }
+pub fn CAP_FIXUPS() -> i64 { return 262144 }
+pub fn CAP_FNS() -> i64 { return 2048 }
+pub fn CAP_PSITES() -> i64 { return 512 }
+
+// ---- Key State Offsets (Compiler State Struct `s`) ----
+pub fn ST_IR() -> i64 { return 232 }
+pub fn ST_IR_CNT() -> i64 { return 240 }
+pub fn ST_IR_ARGS() -> i64 { return 248 }
+pub fn ST_IR_ARG_CNT() -> i64 { return 256 }
+pub fn ST_SLOT_TO_POOL() -> i64 { return 264 }
+pub fn ST_STR_SLOT_CNT() -> i64 { return 272 }
+pub fn ST_POOL() -> i64 { return 280 }
+pub fn ST_POOL_LEN() -> i64 { return 288 }
+pub fn ST_POOL_META() -> i64 { return 296 }
+pub fn ST_POOL_CNT() -> i64 { return 304 }
+pub fn ST_LABEL_OFFS() -> i64 { return 352 }
+pub fn ST_LABEL_CNT() -> i64 { return 360 }
+pub fn ST_FN_OFFS() -> i64 { return 368 }
+pub fn ST_FIXUPS() -> i64 { return 376 }
+pub fn ST_FIXUP_CNT() -> i64 { return 384 }
+pub fn ST_CODE() -> i64 { return 392 }
+pub fn ST_CODE_LEN() -> i64 { return 400 }
+pub fn ST_RELEASE() -> i64 { return 1240 }
+pub fn ST_TARGET_OS() -> i64 { return 1536 }
+pub fn ST_OPT_INLINED() -> i64 { return 1896 }
+pub fn ST_EXTERN_LIB() -> i64 { return 1904 }
+pub fn ST_HAS_EXTERN() -> i64 { return 1912 }
+pub fn ST_FREESTANDING() -> i64 { return 1920 }
+pub fn ST_OPT_LICM() -> i64 { return 1928 }
+pub fn ST_OPT_TCO() -> i64 { return 1936 }
+pub fn ST_OPT_SELF_INL() -> i64 { return 1944 }
+pub fn ST_SRC_LINE() -> i64 { return 1952 }
+pub fn ST_SRC_COL() -> i64 { return 1960 }
+pub fn ST_SRC_MOD() -> i64 { return 1968 }
+pub fn ST_PSITES() -> i64 { return 1976 }
+pub fn ST_PSITE_CNT() -> i64 { return 1984 }
+pub fn ST_PSITE_OFFS() -> i64 { return 1992 }
+
+// ---- A-IR Opcodes (1..54) ----
+pub fn IR_FN_BEGIN() -> i64 { return 1 }
+pub fn IR_STR_DEF() -> i64 { return 2 }
+pub fn IR_PRINT_STR() -> i64 { return 3 }
+pub fn IR_RET_VOID() -> i64 { return 4 }
+pub fn IR_FN_END() -> i64 { return 5 }
+pub fn IR_NOP() -> i64 { return 6 }
+pub fn IR_LOCAL_DECL() -> i64 { return 7 }
+pub fn IR_STORE_CONST() -> i64 { return 8 }
+pub fn IR_STORE_STR() -> i64 { return 9 }
+pub fn IR_STORE_LOCAL() -> i64 { return 10 }
+pub fn IR_PRINT_LOCAL() -> i64 { return 11 }
+pub fn IR_PRINT_LIT() -> i64 { return 12 }
+pub fn IR_LOAD_CONST() -> i64 { return 13 }
+pub fn IR_LOAD_LOCAL() -> i64 { return 14 }
+pub fn IR_STORE_TMP() -> i64 { return 15 }
+pub fn IR_PRINT_TMP() -> i64 { return 16 }
+pub fn IR_BINOP() -> i64 { return 17 }
+pub fn IR_UNOP() -> i64 { return 18 }
+pub fn IR_CAST_INT() -> i64 { return 19 }
+pub fn IR_LABEL() -> i64 { return 20 }
+pub fn IR_JMP() -> i64 { return 21 }
+pub fn IR_BR_FALSE() -> i64 { return 22 }
+pub fn IR_BR_TRUE() -> i64 { return 23 }
+pub fn IR_COPY() -> i64 { return 24 }
+pub fn IR_PARAM() -> i64 { return 25 }
+pub fn IR_CALL() -> i64 { return 26 }
+pub fn IR_RET_VAL() -> i64 { return 27 }
+pub fn IR_ADDR_OF() -> i64 { return 28 }
+pub fn IR_SLICE_HDR() -> i64 { return 29 }
+pub fn IR_IDX_LOAD() -> i64 { return 30 }
+pub fn IR_IDX_STORE() -> i64 { return 31 }
+pub fn IR_SLICE_LEN() -> i64 { return 32 }
+pub fn IR_SLICE_SUB() -> i64 { return 33 }
+pub fn IR_STR_OP() -> i64 { return 34 }
+pub fn IR_CAST_FLOAT() -> i64 { return 35 }
+pub fn IR_MEM_LOAD() -> i64 { return 38 }
+pub fn IR_FIELD_ADDR() -> i64 { return 37 }
+pub fn IR_MEM_STORE() -> i64 { return 39 }
+pub fn IR_REF_FIELD() -> i64 { return 40 }
+pub fn IR_SRET_INIT() -> i64 { return 41 }
+pub fn IR_IDX_ADDR() -> i64 { return 43 }
+pub fn IR_ALLOC() -> i64 { return 44 }
+pub fn IR_FREE() -> i64 { return 45 }
+pub fn IR_UNWRAP_CHK() -> i64 { return 46 }
+pub fn IR_PANIC() -> i64 { return 47 }
+pub fn IR_TO_STR() -> i64 { return 52 }
+pub fn IR_FN_ADDR() -> i64 { return 53 }
+pub fn IR_CALL_INDIRECT() -> i64 { return 54 }
+
+// ---- Fixup Kinds (Trap & Relocation Targets) ----
+pub fn FIX_TRAP_OVF() -> i64 { return 9 }
+pub fn FIX_TRAP_DIV0() -> i64 { return 10 }
+pub fn FIX_LABEL() -> i64 { return 11 }
+pub fn FIX_MSG_OVF() -> i64 { return 12 }
+pub fn FIX_MSG_DIV0() -> i64 { return 13 }
+pub fn FIX_FN() -> i64 { return 14 }
+pub fn FIX_TRAP_OOB() -> i64 { return 29 }
+pub fn FIX_MSG_OOB() -> i64 { return 30 }
+pub fn FIX_TRAP_UNWRAP() -> i64 { return 39 }
+pub fn FIX_MSG_UNWRAP() -> i64 { return 40 }
+pub fn FIX_TRAP_OOM() -> i64 { return 49 }
+pub fn FIX_MSG_OOM() -> i64 { return 50 }
+pub fn FIX_POOL_OFF() -> i64 { return 63 }
+pub fn FIX_PANIC_SITE() -> i64 { return 70 }
+
+// ---- Checked Arena Guard ----
+pub fn arena_check(s: i64, needed: i64, cap: i64, msg: str) -> bool {
+    if needed > cap {
+        diag_err(s, "E013", msg)
+        return false
+    }
+    return true
+}

@@ -1,6 +1,7 @@
 // AVON Stage 3 Modular Compiler — A-IR generator & RAII lowering
 
 import types.types
+import types.constants
 import ast.ast
 import semantic.semantic
 
@@ -25,13 +26,16 @@ pub fn ir_emit(s: i64, op: i64, dst: i64, op0: i64, op1: i64) -> bool {
 
 pub fn alloc_temp(s: i64) -> i64 {
     let t = gget(s, 528)
+    let id = gget(s, 520) + t
+    if !arena_check(s, id + 1, CAP_LOCALS(), "local/temp slot capacity exceeded") { return 0 }
     gset(s, 528, t + 1)
-    return gget(s, 520) + t
+    return id
 }
 
 pub fn alloc_label(s: i64) -> i64 {
-    let l = gget(s, 360)
-    gset(s, 360, l + 1)
+    let l = gget(s, ST_LABEL_CNT())
+    if !arena_check(s, l + 1, CAP_LABELS(), "label table capacity exceeded") { return 0 }
+    gset(s, ST_LABEL_CNT(), l + 1)
     return l
 }
 

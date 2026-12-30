@@ -1,6 +1,7 @@
 // AVON Stage 3 Modular Compiler — native x86-64 machine-code generator
 
 import types.types
+import types.constants
 import lexer.lexer
 import ast.ast
 import semantic.semantic
@@ -1819,11 +1820,12 @@ pub fn call_rt_ty(s: i64, ty: i64) {
 }
 
 pub fn append_pool_raw(s: i64, msg: str) -> i64 {
-    let plen = gget(s, 288)
+    let plen = gget(s, ST_POOL_LEN())
     let len = __str_len(msg)
-    __mem_copy(gget(s, 280) + plen, __str_ptr(msg), len)
-    u8_set(gget(s, 280), plen + len, 10)
-    gset(s, 288, plen + len + 1)
+    if !arena_check(s, plen + len + 1, CAP_POOL_BYTES(), "string pool capacity exceeded") { return 0 }
+    __mem_copy(gget(s, ST_POOL()) + plen, __str_ptr(msg), len)
+    u8_set(gget(s, ST_POOL()), plen + len, 10)
+    gset(s, ST_POOL_LEN(), plen + len + 1)
     return plen
 }
 
@@ -2000,7 +2002,7 @@ pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
 pub fn ejcc_trap(s: i64, cc: i64, trap_kind: i64, ir_p: i64) {
     let ps = add_panic_site(s, trap_kind, ir_p)
     if ps >= 0 {
-        ejcc(s, cc, 70, ps)
+        ejcc(s, cc, FIX_PANIC_SITE(), ps)
     } else {
         ejcc(s, cc, trap_kind, 0)
     }
@@ -4163,8 +4165,8 @@ pub fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 57 { tgt = 4096 + gget(s, 1672) }
         else if kind == 58 { tgt = 4096 + gget(s, 1688) }
         else if kind == 59 { tgt = 4096 + gget(s, 1704) }
-        else if kind == 70 { tgt = 4096 + i64_get(gget(s, 1992), __bit_shl(idx, 3)) }
-        else if kind == 63 { tgt = rdata_rva + idx }
+        else if kind == FIX_PANIC_SITE() { tgt = 4096 + i64_get(gget(s, ST_PSITE_OFFS()), __bit_shl(idx, 3)) }
+        else if kind == FIX_POOL_OFF() { tgt = rdata_rva + idx }
         u32_set(code, off, w64_sub(tgt, 4096 + nxt))
         i = i + 1
     }
