@@ -1,4 +1,11 @@
 // AVON Standard Library — std.ffi (C ABI & Foreign Function Interface helpers)
+//
+// C ABI Struct Layout Note (verified by tools/test/c_abi_parity.py):
+//   AVON currently lays out scalar struct fields at uniform 8-byte slot strides.
+//   64-bit structs (i64/u64/f64/pointers & nested 64-bit structs) match Clang
+//   byte-for-byte. Structs containing sub-64-bit fields (i8/i16/i32/u8/u16/u32/f32)
+//   do NOT match C natural-alignment offsets until #[repr(C)] is implemented;
+//   use 64-bit fields or explicit byte buffers across C FFI boundaries.
 
 /// Returns the byte length of a NUL-terminated C string pointer.
 pub unsafe fn cstr_len(ptr: *const u8) -> usize {

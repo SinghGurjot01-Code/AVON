@@ -134,7 +134,7 @@ Every `av` compiler binary cross-compiles natively to all 7 targets with zero ex
 | `--target macos-arm64` | Apple Silicon Mach-O + built-in SHA-256 `LC_CODE_SIGNATURE` | `/usr/lib/libSystem.B.dylib` (`dyld`, zero external `codesign`) | Live on `macos-15` Apple Silicon (`8/8` parity binaries; ARM64 Stage C + `prev_d0_id` included) |
 | `--target android-arm64` | PIC AArch64 ELF64 `.so` (`ET_DYN`, **16 KB `PT_LOAD`**, `DT_SONAME="libavon.so"`) | **Zero** (`dlopen`/`dlsym`/JNI ready) | ELF verified (`16 KB` + `DT_SONAME`) & `ctypes.CDLL` on `ubuntu-24.04-arm` (Bionic emulator pending) |
 | `--target thumbv7m-none-eabi` | Bare-metal Cortex-M3 ELF32 / raw Flash `.bin` (`--freestanding`) | **Zero** (built-in 16-entry vector table + MMIO) | Live in `qemu-system-arm -M lm3s6965evb` (silicon pending) |
-| `--target wasm32` | WebAssembly 1.0 MVP `.wasm` (hosted or zero-import `--freestanding`) | **Zero** under `--freestanding` (6 `"avon.print_*"` imports when hosted) | Live in Node.js `v24` on `ubuntu-latest` |
+| `--target wasm32` | WebAssembly 1.0 MVP `.wasm` (hosted or zero-import `--freestanding`) | **Zero** under `--freestanding` (6 `"avon.print_*"` imports when hosted) | Live in Node.js `v24` on `ubuntu-latest` (MVP: no WASI, no `call_indirect`, bump heap without `free`) |
 
 ---
 
@@ -170,10 +170,10 @@ Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact ou
 - **Abstractions:** `impl` methods & associated functions, monomorphized generics (`struct`/`enum`/`fn`/`impl<T>`), `trait` with default methods & multi-trait bounds `<T: A + B>`, `const`, `type` aliases, `f"..."` string interpolation, non-capturing lambdas `|x: T| ...`.
 - **Safety & Memory:** Lexical borrow checker & lifetime validation (`E090`–`E095`), move tracking (`E080`), deterministic RAII `Drop` with move-safe runtime drop flags, explicit `unsafe { ... }` & `unsafe fn` (`E110`), checked overflow & bounds traps (`101`).
 
-### 3 Flagship Applications (`apps/`)
-- **`apps/avon_store`** — persistent append-only WAL key-value store (`set`/`get`/`del`/`keys`/`compact`/`stats`, SHA-256)
-- **`apps/avon_server`** — HTTP/1.1 + JSON backend service (`/health`, `/info`, `/echo`, `--self-test`)
-- **`apps/avon_desk`** — native file-integrity & workspace utility (`hash`, `scan`, `env`, `--self-test`)
+### Reference Applications (`apps/`)
+- **`apps/avon_store`** — hardened persistent WAL key-value store (per-record truncated SHA-256 checksums, `\t`/`\n`/`\r`/`\\` escaping, `set`/`get`/`del`/`keys`/`prefix`/`verify`/`recover`/staged `compact`/`stats`/`--self-test`)
+- **`apps/avon_server`** — lightweight HTTP/1.1 + JSON reference server (`/health`, `/info`, `/echo`, `--self-test`)
+- **`apps/avon_desk`** — lightweight file-integrity & workspace reference utility (`hash`, `scan`, `env`, `--self-test`)
 
 ### 24 Pure-AVON Standard Library Modules (`std/`)
 `std.io` · `std.math` · `std.string` · `std.array` · `std.collections` (`Map<K,V>`, `Set<T>`, `Stack<T>`) · `std.fs` · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc<T>`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex<T>`, `Channel<T>`) · `std.crypto` (OS-backed CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG) · `std.ffi` · `std.alloc` (`BumpBuffer`, `FixedPool`) · `std.gpio` · `std.i2c` · `std.spi` · `std.uart` · `std.hal` (`Lm3sUart0`, `SysTick`, MMIO) · `std.json` (`JsonValue`, `JsonDoc`).

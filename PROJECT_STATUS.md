@@ -1,9 +1,9 @@
 # Project AVON — Status Report (`v2.2.0` — LICM, SysV Linux x64 XMM, Tighter Frames & IQR Benchmarks)
 
 **Date:** 2026-12-28
-**Current Version:** **`v2.2.0` (canonical 21-module Stage 3 self-hosted compiler: 7 native targets, 24 stdlib modules, 3 flagship apps)**
+**Current Version:** **`v2.2.0` (canonical 21-module Stage 3 self-hosted compiler: 7 native targets, 24 stdlib modules, 3 reference apps)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** `v2.2.0` on `main` (`v2.1.0` tag frozen at `d6f0d5e`, `v2.2.0` release tag pending CI build)
+**Git Status:** `v2.2.0` tagged on `main` (`v2.1.0` tag frozen at `d6f0d5e`, `v2.2.0` tag frozen at `c9713a8`)
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
 
 ---
@@ -39,7 +39,7 @@
 
 ## 2a. Completed in `v2.0.0` — AVON Platform
 
-- **3 Flagship Applications (`apps/`):** `avon_store` (`57,344 B`, WAL KV store), `avon_server` (`89,600 B`, HTTP/1.1 + JSON service), and `avon_desk` (`51,712 B`, file-integrity & workspace utility), all built & tested end-to-end.
+- **3 Reference Applications (`apps/`):** `avon_store` (WAL KV store), `avon_server` (lightweight HTTP/1.1 + JSON demo server), and `avon_desk` (lightweight file-integrity & workspace demo utility), all built & tested end-to-end.
 - **Stable `v2.0.0` Spec & Stdlib Docs:** Refreshed `docs/LANGUAGE_SPEC.md` and `docs/STANDARD_LIBRARY.md` (all 24 modules & 7 targets) and synced version metadata to `2.0.0` across all 7 compiler/packaging files.
 - **Release Gate & Fuzz Pass:** `v200/*` tests pass including `fuzz_compiler.py --iters 150 --seed 20001` (`0` crashes).
 
