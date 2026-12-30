@@ -5730,11 +5730,44 @@ deny_warnings = true
                                                             assert rw.returncode == 0 and rw.stdout.strip() == "73", (rw.returncode, rw.stdout, rw.stderr)
                                                         return "TCO 200k stack-safe + gcd + wasm32 f32 IEEE-754 parity (73) ok"
 
+                                                    def t_v230_source_mapped_panics():
+                                                        cases = [
+                                                            ("sm_ovf.av", "fn boom(x: i64) -> i64 {\n    return x + 1\n}\nfn main() {\n    print(boom(9223372036854775807))\n}\n", "runtime panic: integer overflow at sm_ovf.av:2:"),
+                                                            ("sm_div.av", "fn boom(a: i64, b: i64) -> i64 {\n    return a / b\n}\nfn main() {\n    print(boom(42, 0))\n}\n", "runtime panic: division by zero at sm_div.av:2:"),
+                                                            ("sm_oob.av", "fn main() {\n    mut v: Vec<i64> = Vec::new()\n    v.push(1)\n    print(v[5])\n}\n", "runtime panic: index out of bounds at sm_oob.av:4:"),
+                                                            ("sm_unw.av", "fn main() {\n    let o: Option<i64> = None\n    print(o.unwrap())\n}\n", "runtime panic: called unwrap on None/Error at sm_unw.av:3:"),
+                                                        ]
+                                                        for fn, src, exp_pfx in cases:
+                                                            sp = os.path.join(OUT_DIR, fn)
+                                                            with open(sp, "w", encoding="utf-8") as f:
+                                                                f.write(src)
+                                                            for tag, flags in [("d", []), ("r", ["--release"])]:
+                                                                exe = os.path.join(OUT_DIR, f"{fn}_{tag}.exe")
+                                                                assert run([AV_EXE, "build", *flags, sp, "-o", exe]).returncode == 0
+                                                                rr = run([exe])
+                                                                msg = (rr.stderr or rr.stdout).strip()
+                                                                assert rr.returncode == 101 and msg.startswith(exp_pfx), (fn, tag, rr.returncode, msg, exp_pfx)
+                                                        # Cross-target check (linux-x64 & linux-arm64 embed source-mapped panic; --freestanding omits)
+                                                        ovf_sp = os.path.join(OUT_DIR, "sm_ovf.av")
+                                                        for tgt in ("linux-x64", "linux-arm64"):
+                                                            out_p = os.path.join(OUT_DIR, f"sm_ovf_{tgt}")
+                                                            assert run([AV_EXE, "build", "--release", "--target", tgt, ovf_sp, "-o", out_p]).returncode == 0
+                                                            raw = open(out_p, "rb").read()
+                                                            assert b"runtime panic: integer overflow at sm_ovf.av:2:" in raw, tgt
+                                                        fs_sp = os.path.join(OUT_DIR, "sm_fs.av")
+                                                        with open(fs_sp, "w", encoding="utf-8") as f:
+                                                            f.write("fn boom(x: i64) -> i64 { return x + 1 }\nfn main() { let _ = boom(1) }\n")
+                                                        fs_out = os.path.join(OUT_DIR, "sm_fs_bare")
+                                                        assert run([AV_EXE, "build", "--freestanding", "--target", "linux-x64", fs_sp, "-o", fs_out]).returncode == 0
+                                                        assert b"runtime panic:" not in open(fs_out, "rb").read()
+                                                        return "4x Debug+Release source-mapped panics + linux-x64/arm64 + freestanding zero-msg ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
                                                         test("v210/release_opt_parity_and_traps", t_v210_release_opt_parity_and_traps)
                                                         test("v230/tco_selfinl_and_wasm_f32", t_v230_tco_selfinl_and_wasm_f32)
+                                                        test("v230/source_mapped_panics", t_v230_source_mapped_panics)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

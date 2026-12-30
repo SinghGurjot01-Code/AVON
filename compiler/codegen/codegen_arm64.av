@@ -441,7 +441,7 @@ pub fn a64_emit_syscall_exit(s: i64) {
     }
 }
 
-pub fn a64_emit_trap_stub(s: i64, msg_fix_kind: i64, msg_len: i64) {
+pub fn a64_emit_trap_stub_at(s: i64, msg_fix_kind: i64, msg_fix_idx: i64, msg_len: i64) {
     if gget(s, 1920) != 0 {
         // Freestanding ARM64 trap: brk #1; b . (zero svc #0 syscalls)
         a64_w(s, 3558866976)
@@ -449,11 +449,24 @@ pub fn a64_emit_trap_stub(s: i64, msg_fix_kind: i64, msg_len: i64) {
         return
     }
     a64_movz(s, 0, 2, 0) // stderr fd = 2
-    a64_adrp_add(s, 1, msg_fix_kind, 0)
+    a64_adrp_add(s, 1, msg_fix_kind, msg_fix_idx)
     a64_mov_imm(s, 2, msg_len)
     a64_emit_syscall_write(s)
     a64_movz(s, 0, 101, 0)
     a64_emit_syscall_exit(s)
+}
+
+pub fn a64_emit_trap_stub(s: i64, msg_fix_kind: i64, msg_len: i64) {
+    a64_emit_trap_stub_at(s, msg_fix_kind, 0, msg_len)
+}
+
+pub fn a64_bcond_trap(s: i64, cond: i64, trap_kind: i64, ir_p: i64) {
+    let ps = add_panic_site(s, trap_kind, ir_p)
+    if ps >= 0 {
+        a64_bcond(s, cond, 70, ps)
+    } else {
+        a64_bcond(s, cond, trap_kind, 0)
+    }
 }
 
 // ---- ARM64 Runtime Helpers ----
@@ -1929,6 +1942,7 @@ pub fn codegen_arm64(s: i64) -> bool {
     mut cur_nfps: i64 = 0
     mut cur_lcnt: i64 = 0
     mut prev_d0_id: i64 = -1
+    gset(s, 1984, 0)
     i = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
@@ -2264,7 +2278,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 11, poff - 8) // len
             a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295)) // idx
             a64_w(s, 3943367007)        // cmp x10, x11 = 0xEB0B015F
-            a64_bcond(s, 2, 29, 0)      // b.hs oob
+            a64_bcond_trap(s, 2, 29, p)      // b.hs oob
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
             if stride == 1 {
@@ -2295,7 +2309,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 11, poff - 8)
             a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295))
             a64_w(s, 3943367007)
-            a64_bcond(s, 2, 29, 0)
+            a64_bcond_trap(s, 2, 29, p)
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
             if ty_is_agg(s, ety) {
@@ -2374,7 +2388,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_x(s, 11, poff - 8)
             a64_load_loc(s, reg_map, 10, __bit_and(ops, 4294967295))
             a64_w(s, 3943367007)
-            a64_bcond(s, 2, 29, 0)
+            a64_bcond_trap(s, 2, 29, p)
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
             a64_store_loc(s, reg_map, 9, did)
@@ -2383,7 +2397,7 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_bl(s, 37, 0)
             if i64_get(p, 24) == 0 {
                 a64_w(s, 4043309087) // cmp x0, #0
-                a64_bcond(s, 0, 49, 0)
+                a64_bcond_trap(s, 0, 49, p)
             }
             a64_store_loc(s, reg_map, 0, i64_get(p, 8))
         } else if op == 45 {
@@ -2407,7 +2421,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_w(s, 2601155872) // mul x0, x9, x10 = 0x9B0A7D20
                 a64_bl(s, 37, 0)
                 a64_w(s, 4043309087)
-                a64_bcond(s, 0, 49, 0)
+                a64_bcond_trap(s, 0, 49, p)
                 a64_store_x(s, 0, doff)
                 let sk_t = gget(s, 400)
                 u32_set(gget(s, 392), j_le, __bit_or(1409286157, __bit_shl(__bit_and(__bit_shr(sk_t - j_le, 2), 524287), 5)))
@@ -2428,7 +2442,7 @@ pub fn codegen_arm64(s: i64) -> bool {
         } else if op == 46 {
             a64_load_loc(s, reg_map, 9, i64_get(p, 16))
             a64_w(s, 4043309375)
-            a64_bcond(s, 0, 39, 0)
+            a64_bcond_trap(s, 0, 39, p)
         } else if op == 47 {
             a64_lea_x(s, 0, loc_off(s, i64_get(p, 16)))
             a64_bl(s, 41, 0)
@@ -2446,9 +2460,9 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_load_loc(s, reg_map, 10, __bit_shr(ops, 32))       // start
             a64_load_loc(s, reg_map, 12, __bit_and(ops, 4294967295)) // end
             a64_w(s, 3943432543)        // cmp x10, x12 = 0xEB0C015F
-            a64_bcond(s, 8, 29, 0)      // b.hi oob
+            a64_bcond_trap(s, 8, 29, p)      // b.hi oob
             a64_w(s, 3943367071)        // cmp x12, x11 = 0xEB0B019F
-            a64_bcond(s, 8, 29, 0)      // b.hi oob
+            a64_bcond_trap(s, 8, 29, p)      // b.hi oob
             a64_sub_reg(s, 12, 12, 10)  // new_len = end - start
             a64_scale_x10(s, stride)
             a64_add_reg(s, 9, 9, 10)
@@ -2709,14 +2723,14 @@ pub fn codegen_arm64(s: i64) -> bool {
                         if nt { a64_add_imm(s, rd_id, rn_id, rv) }
                         else {
                             a64_adds_imm(s, rd_id, rn_id, rv)
-                            if uns { a64_bcond(s, 2, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                            if uns { a64_bcond_trap(s, 2, 9, p) } else { a64_bcond_trap(s, 6, 9, p) }
                         }
                         handled_fast = true
                     } else if bop == 2 && rv >= 0 && rv <= 4095 {
                         if nt { a64_sub_imm(s, rd_id, rn_id, rv) }
                         else {
                             a64_subs_imm(s, rd_id, rn_id, rv)
-                            if uns { a64_bcond(s, 3, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                            if uns { a64_bcond_trap(s, 3, 9, p) } else { a64_bcond_trap(s, 6, 9, p) }
                         }
                         handled_fast = true
                     } else if bop == 3 && nt && !uns && rv == 3 {
@@ -2741,7 +2755,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                         if nt { a64_add_reg(s, rd_id, rn_id, rm_id) }
                         else {
                             a64_adds_reg(s, rd_id, rn_id, rm_id)
-                            if uns { a64_bcond(s, 2, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                            if uns { a64_bcond_trap(s, 2, 9, p) } else { a64_bcond_trap(s, 6, 9, p) }
                         }
                         handled_fast = true
                     } else if bop == 2 {
@@ -2749,7 +2763,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                         if nt { a64_sub_reg(s, rd_id, rn_id, rm_id) }
                         else {
                             a64_subs_reg(s, rd_id, rn_id, rm_id)
-                            if uns { a64_bcond(s, 3, 9, 0) } else { a64_bcond(s, 6, 9, 0) }
+                            if uns { a64_bcond_trap(s, 3, 9, p) } else { a64_bcond_trap(s, 6, 9, p) }
                         }
                         handled_fast = true
                     } else if bop == 3 && nt && !uns {
@@ -2795,32 +2809,32 @@ pub fn codegen_arm64(s: i64) -> bool {
             if bop == 1 {
                 if ty == 4 || ty == 9 {
                     a64_w(s, 722075945) // adds w9, w9, w10 = 0x2B0A0129
-                    if !nt { if uns { a64_bcond(s, 2, 9, 0) } else { a64_bcond(s, 6, 9, 0) } }
+                    if !nt { if uns { a64_bcond_trap(s, 2, 9, p) } else { a64_bcond_trap(s, 6, 9, p) } }
                     a64_ext_x9(s, ty)
                 } else if is64 {
                     a64_w(s, 2869559593) // adds x9, x9, x10 = 0xAB0A0129
-                    if !nt { if uns { a64_bcond(s, 2, 9, 0) } else { a64_bcond(s, 6, 9, 0) } }
+                    if !nt { if uns { a64_bcond_trap(s, 2, 9, p) } else { a64_bcond_trap(s, 6, 9, p) } }
                 } else {
                     a64_add_reg(s, 9, 9, 10)
                     a64_mov_reg(s, 11, 9)
                     a64_ext_x9(s, ty)
                     a64_w(s, 3943366975)
-                    a64_bcond(s, 1, 9, 0)
+                    a64_bcond_trap(s, 1, 9, p)
                 }
             } else if bop == 2 {
                 if ty == 4 || ty == 9 {
                     a64_w(s, 1795817769) // subs w9, w9, w10 = 0x6B0A0129
-                    if !nt { if uns { a64_bcond(s, 3, 9, 0) } else { a64_bcond(s, 6, 9, 0) } }
+                    if !nt { if uns { a64_bcond_trap(s, 3, 9, p) } else { a64_bcond_trap(s, 6, 9, p) } }
                     a64_ext_x9(s, ty)
                 } else if is64 {
                     a64_w(s, 3943301417) // subs x9, x9, x10 = 0xEB0A0129
-                    if !nt { if uns { a64_bcond(s, 3, 9, 0) } else { a64_bcond(s, 6, 9, 0) } }
+                    if !nt { if uns { a64_bcond_trap(s, 3, 9, p) } else { a64_bcond_trap(s, 6, 9, p) } }
                 } else {
                     a64_sub_reg(s, 9, 9, 10)
                     a64_mov_reg(s, 11, 9)
                     a64_ext_x9(s, ty)
                     a64_w(s, 3943366975)
-                    a64_bcond(s, 1, 9, 0)
+                    a64_bcond_trap(s, 1, 9, p)
                 }
             } else if bop == 3 {
                 if ty == 5 || ty == 6 {
@@ -2831,25 +2845,25 @@ pub fn codegen_arm64(s: i64) -> bool {
                         a64_w(s, 2605350188) // smulh x12, x9, x10 = 0x9B4A7D2C
                         a64_w(s, 2474638701) // asr x13, x11, #63 = 0x937FFD6D
                         a64_w(s, 3943498143) // cmp x12, x13 = 0xEB0D019F
-                        a64_bcond(s, 1, 9, 0)
+                        a64_bcond_trap(s, 1, 9, p)
                         a64_mov_reg(s, 9, 11)
                     }
                 } else if ty == 10 || ty == 11 {
                     a64_w(s, 2601155883)
                     a64_w(s, 2613738796)
                     a64_w(s, 4043309471)
-                    a64_bcond(s, 1, 9, 0)
+                    a64_bcond_trap(s, 1, 9, p)
                     a64_mov_reg(s, 9, 11)
                 } else {
                     a64_w(s, 2601155881)
                     a64_mov_reg(s, 11, 9)
                     a64_ext_x9(s, ty)
                     a64_w(s, 3943366975)
-                    a64_bcond(s, 1, 9, 0)
+                    a64_bcond_trap(s, 1, 9, p)
                 }
             } else if bop == 4 || bop == 5 {
                 a64_w(s, 4043309407) // cmp x10, #0 = 0xF100015F
-                a64_bcond(s, 0, 10, 0)
+                a64_bcond_trap(s, 0, 10, p)
                 if uns {
                     a64_w(s, 2596931883) // udiv x11, x9, x10 = 0x9ACA092B
                 } else {
@@ -2861,7 +2875,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                     else if ty == 4 { a64_mov_imm(s, 12, -2147483648) }
                     else { a64_mov_imm(s, 12, -9223372036854775808) }
                     a64_w(s, 3943432511) // cmp x9, x12 = 0xEB0C013F
-                    a64_bcond(s, 0, 9, 0)
+                    a64_bcond_trap(s, 0, 9, p)
                     let ok_t = gget(s, 400)
                     u32_set(gget(s, 392), j_notm1, __bit_or(1409286145, __bit_shl(__bit_and(__bit_shr(ok_t - j_notm1, 2), 524287), 5)))
                     a64_w(s, 2596932907) // sdiv x11, x9, x10 = 0x9ACA0D2B
@@ -2926,7 +2940,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                     else if ty == 4 { a64_mov_imm(s, 12, -2147483648) }
                     else { a64_mov_imm(s, 12, -9223372036854775808) }
                     a64_w(s, 3943432511) // cmp x9, x12
-                    a64_bcond(s, 0, 9, 0)
+                    a64_bcond_trap(s, 0, 9, p)
                     a64_w(s, 3406365673) // neg x9, x9 = 0xCB0903E9
                     a64_ext_x9(s, ty)
                 }
@@ -3004,6 +3018,25 @@ pub fn codegen_arm64(s: i64) -> bool {
         gset(s, 1160, gget(s, 400))
         a64_emit_rt_panic(s)
     }
+    if gget(s, 1984) > 0 && !is_fs_a64 {
+        let pcnt_s = gget(s, 1984)
+        let psites_s = gget(s, 1976)
+        let poffs_s = gget(s, 1992)
+        let pbuf = __mem_alloc(512)
+        mut psi: i64 = 0
+        while psi < pcnt_s {
+            let ep = psites_s + __bit_shl(psi, 5)
+            let plen_m = build_panic_site_msg(s, i64_get(ep, 0), i64_get(ep, 8), i64_get(ep, 16), i64_get(ep, 24), pbuf)
+            let poff_m = gget(s, 288)
+            if poff_m + plen_m + 2 <= 2097152 {
+                __mem_copy(gget(s, 280) + poff_m, pbuf, plen_m)
+                gset(s, 288, poff_m + plen_m)
+            }
+            i64_set(poffs_s, __bit_shl(psi, 3), gget(s, 400))
+            a64_emit_trap_stub_at(s, 63, poff_m, plen_m)
+            psi = psi + 1
+        }
+    }
     a64_emit_intr_stubs(s)
     return gget(s, 464) == 0
 }
@@ -3060,6 +3093,8 @@ pub fn a64_apply_fixups(s: i64, text_va: i64, rdata_va: i64, bss_va: i64) {
         else if kind == 49 { tgt = text_va + gget(s, 1320) }
         else if kind == 50 { tgt = rdata_va + gget(s, 1328) }
         else if kind == 51 { tgt = text_va + gget(s, 1344) }
+        else if kind == 70 { tgt = text_va + i64_get(gget(s, 1992), __bit_shl(idx, 3)) }
+        else if kind == 63 { tgt = rdata_va + idx }
 
         let pc = text_va + off
         if mode == 1 {

@@ -16,6 +16,9 @@ pub fn ir_emit(s: i64, op: i64, dst: i64, op0: i64, op1: i64) -> bool {
     i64_set(p, 16, op0)
     i64_set(p, 24, op1)
     i64_set(p, 32, 0)
+    i64_set(p, 40, gget(s, 1952))
+    i64_set(p, 48, gget(s, 1960))
+    i64_set(p, 56, gget(s, 1968))
     gset(s, 240, cnt + 1)
     return true
 }
@@ -220,6 +223,7 @@ pub fn push_drop_local(s: i64, lid: i64, ty: i64) {
 
 pub fn lower_lval_addr(s: i64, idx: i64) -> i64 {
     let p = ast_at(s, idx)
+    if i64_get(p, 8) > 0 { gset(s, 1952, i64_get(p, 8)); gset(s, 1960, i64_get(p, 16)) }
     let k = i64_get(p, 0)
     if k == 46 {
         return lower_expr(s, i64_get(p, 24))
@@ -492,6 +496,7 @@ pub fn lower_fill_array(s: i64, target_slot: i64, arr_ty: i64, arr_node: i64) ->
 
 pub fn lower_expr(s: i64, idx: i64) -> i64 {
     let p = ast_at(s, idx)
+    if i64_get(p, 8) > 0 { gset(s, 1952, i64_get(p, 8)); gset(s, 1960, i64_get(p, 16)) }
     let k = i64_get(p, 0)
     if k == 6 {
         mut val = i64_get(p, 32)
@@ -1800,6 +1805,7 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
 
 pub fn lower_store_expr(s: i64, lid: i64, ty: i64, ex: i64) -> bool {
     let p = ast_at(s, ex)
+    if i64_get(p, 8) > 0 { gset(s, 1952, i64_get(p, 8)); gset(s, 1960, i64_get(p, 16)) }
     let k = i64_get(p, 0)
     if k == 25 {
         return lower_fill_array(s, lid, ty, ex)
@@ -1897,6 +1903,7 @@ pub fn lower_block(s: i64, blk: i64) -> bool {
     while i < cnt {
         let idx = i64_get(sl, __bit_shl(st + i, 3))
         let p = ast_at(s, idx)
+        if i64_get(p, 8) > 0 { gset(s, 1952, i64_get(p, 8)); gset(s, 1960, i64_get(p, 16)) }
         let k = i64_get(p, 0)
         if k == 3 {
             let sp = sym_at(s, i64_get(p, 40))
@@ -2226,6 +2233,9 @@ pub fn ir_lower(s: i64) -> bool {
         gset(s, 528, 0)
         gset(s, 208, 0)
         gset(s, 1368, 0)
+        gset(s, 1968, i64_get(fp, 96))
+        gset(s, 1952, i64_get(fp, 56))
+        gset(s, 1960, i64_get(fp, 64))
         if !ir_emit(s, 1, i, i64_get(fp, 24), i64_get(fp, 32)) { return false }
         if ty_is_agg(s, i64_get(fp, 32)) {
             let sr = alloc_temp(s)

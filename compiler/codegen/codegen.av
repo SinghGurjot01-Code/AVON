@@ -1974,7 +1974,7 @@ pub fn tighten_fn_frame(s: i64, fid: i64, nregs: i64, nfps: i64, reg_map: i64, i
     return fsz
 }
 
-pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
+pub fn emit_trap_stub_at(s: i64, fix_kind: i64, fix_idx: i64, msg_len: i64) {
     if gget(s, 1920) != 0 {
         // Freestanding trap: ud2; jmp $ (zero OS imports / zero syscalls)
         ehex(s, "0F0BEBFE")
@@ -1983,7 +1983,7 @@ pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
     ehex(s, "4883EC30B9F4FFFFFFFF15")
     erip(s, 1, 0)
     ehex(s, "4889C1488D15")
-    erip(s, fix_kind, 0)
+    erip(s, fix_kind, fix_idx)
     ehex(s, "41B8")
     ed(s, msg_len)
     ehex(s, "4C8D4C242848C744242000000000FF15")
@@ -1991,6 +1991,19 @@ pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
     ehex(s, "B965000000FF15")
     erip(s, 3, 0)
     eb(s, 204)
+}
+
+pub fn emit_trap_stub(s: i64, fix_kind: i64, msg_len: i64) {
+    emit_trap_stub_at(s, fix_kind, 0, msg_len)
+}
+
+pub fn ejcc_trap(s: i64, cc: i64, trap_kind: i64, ir_p: i64) {
+    let ps = add_panic_site(s, trap_kind, ir_p)
+    if ps >= 0 {
+        ejcc(s, cc, 70, ps)
+    } else {
+        ejcc(s, cc, trap_kind, 0)
+    }
 }
 
 pub fn append_pool_bytes_nul(s: i64, p: i64, n: i64) -> i64 {
@@ -2510,6 +2523,7 @@ pub fn codegen_x64(s: i64) -> bool {
     mut cur_fn_sret: i64 = 0
     mut prev_xmm0_id: i64 = -1
     gset(s, 1816, 0)
+    gset(s, 1984, 0)
     i = 0
     while i < icnt {
         let p = ir + __bit_shl(i, 6)
@@ -3005,7 +3019,7 @@ pub fn codegen_x64(s: i64) -> bool {
             load_r8(s, poff - 8)
             emit_load_loc_rcx(s, reg_map, idx_id)
             ehex(s, "4C39C1")
-            ejcc(s, 131, 29, 0)
+            ejcc_trap(s, 131, 29, p)
             emit_scale_rcx(s, stride)
             ehex(s, "4801C8")
             if stride == 1 {
@@ -3037,7 +3051,7 @@ pub fn codegen_x64(s: i64) -> bool {
             load_r8(s, poff - 8)
             emit_load_loc_rcx(s, reg_map, idx_id)
             ehex(s, "4C39C1")
-            ejcc(s, 131, 29, 0)
+            ejcc_trap(s, 131, 29, p)
             emit_scale_rcx(s, stride)
             ehex(s, "4801C8")
             if ty_is_agg(s, ety) {
@@ -3123,7 +3137,7 @@ pub fn codegen_x64(s: i64) -> bool {
             load_r8(s, poff - 8)
             emit_load_loc_rcx(s, reg_map, idx_id)
             ehex(s, "4C39C1")
-            ejcc(s, 131, 29, 0)
+            ejcc_trap(s, 131, 29, p)
             emit_scale_rcx(s, stride)
             ehex(s, "4801C8")
             emit_store_loc_rax(s, reg_map, dst_id)
@@ -3132,7 +3146,7 @@ pub fn codegen_x64(s: i64) -> bool {
             ecall(s, 37, 0)
             if i64_get(p, 24) == 0 {
                 ehex(s, "4885C0")
-                ejcc(s, 132, 49, 0)
+                ejcc_trap(s, 132, 49, p)
             }
             emit_store_loc_rax(s, reg_map, i64_get(p, 8))
         } else if op == 45 {
@@ -3157,7 +3171,7 @@ pub fn codegen_x64(s: i64) -> bool {
                 ehex(s, "480FAFC8")
                 ecall(s, 37, 0)
                 ehex(s, "4885C0")
-                ejcc(s, 132, 49, 0)
+                ejcc_trap(s, 132, 49, p)
                 store_rax(s, doff)
                 u32_set(gget(s, 392), joff, gget(s, 400) - jnxt)
             }
@@ -3177,7 +3191,7 @@ pub fn codegen_x64(s: i64) -> bool {
         } else if op == 46 {
             emit_load_loc_rax(s, reg_map, i64_get(p, 16), prev_rax)
             ehex(s, "4885C0")
-            ejcc(s, 132, 39, 0)
+            ejcc_trap(s, 132, 39, p)
         } else if op == 47 {
             lea_rcx(s, loc_off(s, i64_get(p, 16)))
             ecall(s, 41, 0)
@@ -3197,9 +3211,9 @@ pub fn codegen_x64(s: i64) -> bool {
             load_rcx(s, soff)
             load_rdx(s, eoff)
             ehex(s, "4839D1")
-            ejcc(s, 135, 29, 0)
+            ejcc_trap(s, 135, 29, p)
             ehex(s, "4C39C2")
-            ejcc(s, 135, 29, 0)
+            ejcc_trap(s, 135, 29, p)
             ehex(s, "4829CA")
             emit_scale_rcx(s, stride)
             ehex(s, "4801C8")
@@ -3502,10 +3516,10 @@ pub fn codegen_x64(s: i64) -> bool {
                     let rv = i64_get(imm_val, __bit_shl(rt_id, 3))
                     if bop == 1 {
                         emit_alu_hr_imm(s, hr_d, 0, rv)
-                        if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     } else if bop == 2 {
                         emit_alu_hr_imm(s, hr_d, 5, rv)
-                        if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     } else if bop == 14 { emit_alu_hr_imm(s, hr_d, 4, rv) }
                     else if bop == 15 { emit_alu_hr_imm(s, hr_d, 1, rv) }
                     else if bop == 16 { emit_alu_hr_imm(s, hr_d, 6, rv) }
@@ -3520,10 +3534,10 @@ pub fn codegen_x64(s: i64) -> bool {
                 if !rt_imm && hr_r >= 1 && hr_r <= 7 && (bop == 1 || bop == 2 || bop == 14 || bop == 15 || bop == 16) {
                     if bop == 1 {
                         emit_alu_hr_hr(s, hr_d, hr_r, 1)
-                        if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     } else if bop == 2 {
                         emit_alu_hr_hr(s, hr_d, hr_r, 41)
-                        if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     } else if bop == 14 { emit_alu_hr_hr(s, hr_d, hr_r, 33) }
                     else if bop == 15 { emit_alu_hr_hr(s, hr_d, hr_r, 9) }
                     else if bop == 16 { emit_alu_hr_hr(s, hr_d, hr_r, 49) }
@@ -3553,10 +3567,10 @@ pub fn codegen_x64(s: i64) -> bool {
                         emit_mov_hr_hr(s, hr_d, hr_l)
                         if bop == 1 {
                             emit_alu_hr_imm(s, hr_d, 0, rv)
-                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                            if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                         } else if bop == 2 {
                             emit_alu_hr_imm(s, hr_d, 5, rv)
-                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                            if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                         } else if bop == 14 { emit_alu_hr_imm(s, hr_d, 4, rv) }
                         else if bop == 15 { emit_alu_hr_imm(s, hr_d, 1, rv) }
                         else if bop == 16 { emit_alu_hr_imm(s, hr_d, 6, rv) }
@@ -3572,7 +3586,7 @@ pub fn codegen_x64(s: i64) -> bool {
                     if hr_d == hr_r && bop != 2 {
                         if bop == 1 {
                             emit_alu_hr_hr(s, hr_d, hr_l, 1)
-                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                            if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                         } else if bop == 14 { emit_alu_hr_hr(s, hr_d, hr_l, 33) }
                         else if bop == 15 { emit_alu_hr_hr(s, hr_d, hr_l, 9) }
                         else if bop == 16 { emit_alu_hr_hr(s, hr_d, hr_l, 49) }
@@ -3582,10 +3596,10 @@ pub fn codegen_x64(s: i64) -> bool {
                         emit_mov_hr_hr(s, hr_d, hr_l)
                         if bop == 1 {
                             emit_alu_hr_hr(s, hr_d, hr_r, 1)
-                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                            if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                         } else if bop == 2 {
                             emit_alu_hr_hr(s, hr_d, hr_r, 41)
-                            if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                            if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                         } else if bop == 14 { emit_alu_hr_hr(s, hr_d, hr_r, 33) }
                         else if bop == 15 { emit_alu_hr_hr(s, hr_d, hr_r, 9) }
                         else if bop == 16 { emit_alu_hr_hr(s, hr_d, hr_r, 49) }
@@ -3610,10 +3624,10 @@ pub fn codegen_x64(s: i64) -> bool {
                 let rv = i64_get(imm_val, __bit_shl(rt_id, 3))
                 if bop == 1 {
                     emit_alu_rax_imm(s, 0, rv)
-                    if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                    if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                 } else if bop == 2 {
                     emit_alu_rax_imm(s, 5, rv)
-                    if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                    if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                 } else if bop == 3 {
                     if nt && !uns && rv == 3 {
                         emit_lea_rax_x3(s)
@@ -3625,7 +3639,7 @@ pub fn codegen_x64(s: i64) -> bool {
                         } else {
                             eb(s, 72); eb(s, 105); eb(s, 192); ed(s, rv)
                         }
-                        if !nt { ejcc(s, 128, 9, 0) }
+                        if !nt { ejcc_trap(s, 128, 9, p) }
                     }
                 } else if bop == 14 {
                     emit_alu_rax_imm(s, 4, rv)
@@ -3655,10 +3669,10 @@ pub fn codegen_x64(s: i64) -> bool {
                 if is64 && hrr_17 >= 1 && hrr_17 <= 7 && (bop == 1 || bop == 2 || bop == 14 || bop == 15 || bop == 16 || (bop >= 6 && bop <= 11)) {
                     if bop == 1 {
                         emit_alu_rax_hr(s, hrr_17, 1)
-                        if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     } else if bop == 2 {
                         emit_alu_rax_hr(s, hrr_17, 41)
-                        if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                        if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     } else if bop == 14 { emit_alu_rax_hr(s, hrr_17, 33) }
                     else if bop == 15 { emit_alu_rax_hr(s, hrr_17, 9) }
                     else if bop == 16 { emit_alu_rax_hr(s, hrr_17, 49) }
@@ -3732,14 +3746,14 @@ pub fn codegen_x64(s: i64) -> bool {
                     else if ty == 3 || ty == 8 { ehex(s, "6601C8") }
                     else if ty == 4 || ty == 9 { ehex(s, "01C8") }
                     else { ehex(s, "4801C8") }
-                    if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                    if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     emit_ext_rax(s, ty)
                 } else if bop == 2 {
                     if ty == 2 || ty == 7 { ehex(s, "28C8") }
                     else if ty == 3 || ty == 8 { ehex(s, "6629C8") }
                     else if ty == 4 || ty == 9 { ehex(s, "29C8") }
                     else { ehex(s, "4829C8") }
-                    if !nt { if uns { ejcc(s, 130, 9, 0) } else { ejcc(s, 128, 9, 0) } }
+                    if !nt { if uns { ejcc_trap(s, 130, 9, p) } else { ejcc_trap(s, 128, 9, p) } }
                     emit_ext_rax(s, ty)
                 } else if bop == 3 {
                     if ty == 2 { ehex(s, "F6E9") }
@@ -3750,11 +3764,11 @@ pub fn codegen_x64(s: i64) -> bool {
                     else if ty == 9 { ehex(s, "F7E1") }
                     else if uns { ehex(s, "48F7E1") }
                     else { ehex(s, "480FAFC1") }
-                    if !nt { ejcc(s, 128, 9, 0) }
+                    if !nt { ejcc_trap(s, 128, 9, p) }
                     emit_ext_rax(s, ty)
                 } else if bop == 4 || bop == 5 {
                     ehex(s, "4885C9")
-                    ejcc(s, 132, 10, 0)
+                    ejcc_trap(s, 132, 10, p)
                     if uns {
                         ehex(s, "4831D248F7F1")
                     } else {
@@ -4012,6 +4026,25 @@ pub fn codegen_x64(s: i64) -> bool {
             add_fix(s, b + 139, b + 143, 3, 0)
         }
     }
+    if gget(s, 1984) > 0 && !is_fs_cg {
+        let pcnt_s = gget(s, 1984)
+        let psites_s = gget(s, 1976)
+        let poffs_s = gget(s, 1992)
+        let pbuf = __mem_alloc(512)
+        mut psi: i64 = 0
+        while psi < pcnt_s {
+            let ep = psites_s + __bit_shl(psi, 5)
+            let plen_m = build_panic_site_msg(s, i64_get(ep, 0), i64_get(ep, 8), i64_get(ep, 16), i64_get(ep, 24), pbuf)
+            let poff_m = gget(s, 288)
+            if poff_m + plen_m + 2 <= 2097152 {
+                __mem_copy(gget(s, 280) + poff_m, pbuf, plen_m)
+                gset(s, 288, poff_m + plen_m)
+            }
+            i64_set(poffs_s, __bit_shl(psi, 3), gget(s, 400))
+            emit_trap_stub_at(s, 63, poff_m, plen_m)
+            psi = psi + 1
+        }
+    }
     emit_intr_stubs(s)
     if gget(s, 1912) != 0 && gget(s, 1536) == 0 {
         gset(s, 584, 1)
@@ -4130,6 +4163,7 @@ pub fn apply_fixups(s: i64, rdata_rva: i64, idata_rva: i64, bss_rva: i64) {
         else if kind == 57 { tgt = 4096 + gget(s, 1672) }
         else if kind == 58 { tgt = 4096 + gget(s, 1688) }
         else if kind == 59 { tgt = 4096 + gget(s, 1704) }
+        else if kind == 70 { tgt = 4096 + i64_get(gget(s, 1992), __bit_shl(idx, 3)) }
         else if kind == 63 { tgt = rdata_rva + idx }
         u32_set(code, off, w64_sub(tgt, 4096 + nxt))
         i = i + 1

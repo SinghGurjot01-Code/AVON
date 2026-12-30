@@ -299,7 +299,110 @@ pub fn state_init() -> i64 {
     gset(s, 1928, 0)                      // opt_licm_done (loop-invariant code motion idempotency flag)
     gset(s, 1936, 0)                      // opt_tco_done (self tail-call optimization idempotency flag)
     gset(s, 1944, 0)                      // opt_self_inl_done (bounded 1-level recursive self-inlining flag)
+    gset(s, 1952, 0)                      // cur_src_line (for IR source-mapped panics)
+    gset(s, 1960, 0)                      // cur_src_col
+    gset(s, 1968, 0)                      // cur_src_mod
+    let psites = __mem_alloc(16384)
+    mem_zero(psites, 16384)
+    gset(s, 1976, psites)                 // ptr_psites (512 * 32B: [0]=kind, [8]=mod, [16]=line, [24]=col)
+    gset(s, 1984, 0)                      // psite_count
+    let psite_offs = __mem_alloc(4096)
+    mem_zero(psite_offs, 4096)
+    gset(s, 1992, psite_offs)             // ptr_psite_offs (512 * 8B: code offset of cold panic stub)
     return s
+}
+
+pub fn add_panic_site(s: i64, trap_kind: i64, ir_p: i64) -> i64 {
+    if gget(s, 1920) != 0 { return -1 }
+    let ln = i64_get(ir_p, 40)
+    if ln <= 0 { return -1 }
+    let cl = i64_get(ir_p, 48)
+    let mid = i64_get(ir_p, 56)
+    let psites = gget(s, 1976)
+    let cnt = gget(s, 1984)
+    mut i: i64 = 0
+    while i < cnt {
+        let ep = psites + __bit_shl(i, 5)
+        if i64_get(ep, 0) == trap_kind && i64_get(ep, 8) == mid && i64_get(ep, 16) == ln && i64_get(ep, 24) == cl {
+            return i
+        }
+        i = i + 1
+    }
+    if cnt >= 512 { return -1 }
+    let ep = psites + __bit_shl(cnt, 5)
+    i64_set(ep, 0, trap_kind)
+    i64_set(ep, 8, mid)
+    i64_set(ep, 16, ln)
+    i64_set(ep, 24, cl)
+    gset(s, 1984, cnt + 1)
+    return cnt
+}
+
+pub fn buf_put_str(buf: i64, pos: i64, msg: str) -> i64 {
+    let n = __str_len(msg)
+    __mem_copy(buf + pos, __str_ptr(msg), n)
+    return pos + n
+}
+
+pub fn buf_put_u64(buf: i64, pos: i64, v: i64) -> i64 {
+    if v <= 0 {
+        u8_set(buf, pos, 48)
+        return pos + 1
+    }
+    let tmp = __mem_alloc(32)
+    mut n = v
+    mut d: i64 = 0
+    while n > 0 {
+        u8_set(tmp, d, 48 + (n % 10))
+        d = d + 1
+        n = n / 10
+    }
+    mut p = pos
+    while d > 0 {
+        d = d - 1
+        u8_set(buf, p, u8_get(tmp, d))
+        p = p + 1
+    }
+    return p
+}
+
+pub fn build_panic_site_msg(s: i64, trap_kind: i64, mid: i64, ln: i64, cl: i64, buf: i64) -> i64 {
+    mut pos: i64 = buf_put_str(buf, 0, "runtime panic: ")
+    if trap_kind == 9 { pos = buf_put_str(buf, pos, "integer overflow") }
+    else if trap_kind == 10 { pos = buf_put_str(buf, pos, "division by zero") }
+    else if trap_kind == 29 { pos = buf_put_str(buf, pos, "index out of bounds") }
+    else if trap_kind == 39 { pos = buf_put_str(buf, pos, "called unwrap on None/Error") }
+    else { pos = buf_put_str(buf, pos, "out of memory") }
+    pos = buf_put_str(buf, pos, " at ")
+    if mid >= 0 && mid < gget(s, 1192) {
+        let mp = mod_at(s, mid)
+        let path_p = gget(s, 1216) + i64_get(mp, 0)
+        let path_len = i64_get(mp, 8)
+        mut start: i64 = 0
+        mut k: i64 = 0
+        while k < path_len {
+            let ch = u8_get(path_p, k)
+            if ch == 47 || ch == 92 { start = k + 1 }
+            k = k + 1
+        }
+        let blen = path_len - start
+        if blen > 0 && blen < 160 {
+            __mem_copy(buf + pos, path_p + start, blen)
+            pos = pos + blen
+        } else {
+            pos = buf_put_str(buf, pos, "<source>")
+        }
+    } else {
+        pos = buf_put_str(buf, pos, "<source>")
+    }
+    u8_set(buf, pos, 58); pos = pos + 1
+    pos = buf_put_u64(buf, pos, ln)
+    if cl > 0 {
+        u8_set(buf, pos, 58); pos = pos + 1
+        pos = buf_put_u64(buf, pos, cl)
+    }
+    u8_set(buf, pos, 10); pos = pos + 1
+    return pos
 }
 
 pub fn dep_at(s: i64, id: i64) -> i64 { return gget(s, 1824) + __bit_shl(id, 7) }
