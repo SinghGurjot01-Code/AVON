@@ -5762,12 +5762,43 @@ deny_warnings = true
                                                         assert b"runtime panic:" not in open(fs_out, "rb").read()
                                                         return "4x Debug+Release source-mapped panics + linux-x64/arm64 + freestanding zero-msg ok"
 
+                                                    def t_v230_avon_store_wal_recovery():
+                                                        exe = os.path.join(OUT_DIR, "v230_avon_store.exe")
+                                                        src = os.path.join(ROOT, "apps", "avon_store", "src", "main.av")
+                                                        c = run([AV_EXE, "build", "--release", src, "-o", exe])
+                                                        assert c.returncode == 0, c.stderr
+                                                        # 1. Built-in stress & torn-tail recovery self-test
+                                                        st = run([exe, "--self-test"])
+                                                        assert st.returncode == 0 and "SELF_TEST_OK keys=100 recovered_corrupt=2" in st.stdout, (st.returncode, st.stdout, st.stderr)
+                                                        # 2. CLI verify / recover / prefix / escaping roundtrip
+                                                        db = os.path.join(OUT_DIR, "v230_store_cli.wal")
+                                                        if os.path.exists(db):
+                                                            os.remove(db)
+                                                        assert run([exe, "set", db, "app:host", "127.0.0.1"]).returncode == 0
+                                                        assert run([exe, "set", db, "app:port", "8080"]).returncode == 0
+                                                        assert run([exe, "set", db, "other:k", "v"]).returncode == 0
+                                                        pf = run([exe, "prefix", db, "app:"])
+                                                        assert pf.returncode == 0 and "app:host" in pf.stdout and "app:port" in pf.stdout and "other:k" not in pf.stdout, pf.stdout
+                                                        # Append a corrupted record, verify detects it (exit 3), recover fixes it
+                                                        with open(db, "a", encoding="utf-8") as f:
+                                                            f.write("CHK\t0000000000000000\tSET\tbad\tline\n")
+                                                        vf = run([exe, "verify", db])
+                                                        assert vf.returncode == 3 and '"corrupt":1' in vf.stdout, (vf.returncode, vf.stdout)
+                                                        rc_ = run([exe, "recover", db])
+                                                        assert rc_.returncode == 0 and "RECOVERED 3 DROPPED 1" in rc_.stdout, (rc_.returncode, rc_.stdout)
+                                                        vf2 = run([exe, "verify", db])
+                                                        assert vf2.returncode == 0 and '"corrupt":0' in vf2.stdout, (vf2.returncode, vf2.stdout)
+                                                        if os.path.exists(db):
+                                                            os.remove(db)
+                                                        return "avon_store WAL SHA-256 --self-test + verify/recover/prefix ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
                                                         test("v210/release_opt_parity_and_traps", t_v210_release_opt_parity_and_traps)
                                                         test("v230/tco_selfinl_and_wasm_f32", t_v230_tco_selfinl_and_wasm_f32)
                                                         test("v230/source_mapped_panics", t_v230_source_mapped_panics)
+                                                        test("v230/avon_store_wal_recovery", t_v230_avon_store_wal_recovery)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

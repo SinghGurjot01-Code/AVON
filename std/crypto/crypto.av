@@ -12,6 +12,7 @@ pub fn random_bytes(n: i64) -> Result<Vec<u8>, str> {
     }
     mut out: Vec<u8> = Vec::with_capacity(n)
     let buf = __mem_alloc(n)
+    if buf == 0 { return Error("out of memory in random_bytes") }
     let rc = __crypto_random(buf, n)
     if rc < 0 {
         __mem_free(buf)
@@ -28,6 +29,7 @@ pub fn random_bytes(n: i64) -> Result<Vec<u8>, str> {
 
 pub fn random_u64() -> Result<u64, str> {
     let buf = __mem_alloc(8)
+    if buf == 0 { return Error("out of memory in random_u64") }
     let rc = __crypto_random(buf, 8)
     if rc < 0 {
         __mem_free(buf)
