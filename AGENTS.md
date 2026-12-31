@@ -80,7 +80,7 @@ Always verify compiler changes with:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/build_stage3.ps1
 build/compiler/av.exe check --deny-warnings compiler/main.av
-$env:AV_COMPILER="D:\Avon\build\compiler\av.exe"; python tools/test/run_tests.py
+$env:AV_COMPILER=(Resolve-Path build/compiler/av.exe).Path; python tools/test/run_tests.py
 python tools/test/diff_fuzz.py --av build/compiler/av.exe --iters 300 --jobs 6 --wasm
 python tools/test/c_abi_parity.py --av build/compiler/av.exe
 ```
