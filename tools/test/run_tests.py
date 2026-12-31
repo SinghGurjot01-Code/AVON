@@ -149,7 +149,7 @@ def main() -> int:
     def t_repro_av():
         if IS_V040:
             gen3 = os.path.join(OUT_DIR, "av3_repro_fixpoint.exe")
-            r = run([AV_EXE, "build", os.path.join(ROOT, "compiler", "main.av"), "-o", gen3])
+            r = run([AV_EXE, "build", "--no-cache", os.path.join(ROOT, "compiler", "main.av"), "-o", gen3])
             assert r.returncode == 0, r.stderr
             h1 = sha256_file(AV_EXE)
             h2 = sha256_file(gen3)

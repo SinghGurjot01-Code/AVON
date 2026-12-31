@@ -202,6 +202,7 @@ jobs:
             '    print(l2)'
             '    print(mm.len())'
             '    print(mm.byte_at(0))'
+            '    print(f"fmt:{t2.a}:{t2.b}:{t2.c}:{m.port}:{m.big}")'
             '    remove_file(dp).unwrap()'
             '}'
           ) -join "`n" | Set-Content -Encoding UTF8 $v24Av
@@ -363,7 +364,7 @@ jobs:
           echo "[PASS] linux_sys_parity (argc/argv, envp, getdents64, fork/execve/wait4)"
 
           ./linux_ci/v240_smoke > /tmp/out_v240.txt
-          printf -- "-5\n200\n-1000\ntrue\n9\n8080\n-12345\n9000000000\n65\n77\n27\nhello\nworld\n12\n104\n" > /tmp/exp_v240.txt
+          printf -- "-5\n200\n-1000\ntrue\n9\n8080\n-12345\n9000000000\n65\n77\n27\nhello\nworld\n12\n104\nfmt:-5:200:-1000:8080:9000000000\n" > /tmp/exp_v240.txt
           diff -u /tmp/exp_v240.txt /tmp/out_v240.txt
           echo "[PASS] linux-x64 v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap)"
 
@@ -374,8 +375,8 @@ jobs:
           echo "[AVON Linux] $ver"
           echo "$ver" | grep -q "x86_64-linux-elf64"
 
-          ./linux_ci/av_linux_gen1 build compiler/main.av -o /tmp/av_linux_gen2
-          /tmp/av_linux_gen2 build compiler/main.av -o /tmp/av_linux_gen3
+          ./linux_ci/av_linux_gen1 build --no-cache compiler/main.av -o /tmp/av_linux_gen2
+          /tmp/av_linux_gen2 build --no-cache compiler/main.av -o /tmp/av_linux_gen3
 
           h2=$(sha256sum /tmp/av_linux_gen2 | awk '{print $1}')
           h3=$(sha256sum /tmp/av_linux_gen3 | awk '{print $1}')
@@ -523,7 +524,7 @@ jobs:
 
           echo "=== Running arm64_ci/v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap) ==="
           ./arm64_ci/v240_smoke > /tmp/out_arm64_v240.txt
-          printf -- "-5\n200\n-1000\ntrue\n9\n8080\n-12345\n9000000000\n65\n77\n27\nhello\nworld\n12\n104\n" > /tmp/exp_arm64_v240.txt
+          printf -- "-5\n200\n-1000\ntrue\n9\n8080\n-12345\n9000000000\n65\n77\n27\nhello\nworld\n12\n104\nfmt:-5:200:-1000:8080:9000000000\n" > /tmp/exp_arm64_v240.txt
           diff -u /tmp/exp_arm64_v240.txt /tmp/out_arm64_v240.txt
           echo "[PASS] linux-arm64 v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap)"
 
@@ -534,8 +535,8 @@ jobs:
           echo "[AVON ARM64] $ver"
           echo "$ver" | grep -q "aarch64-linux-elf64"
 
-          ./arm64_ci/av_linux_arm64_gen1 build compiler/main.av -o /tmp/av_linux_arm64_gen2
-          /tmp/av_linux_arm64_gen2 build compiler/main.av -o /tmp/av_linux_arm64_gen3
+          ./arm64_ci/av_linux_arm64_gen1 build --no-cache compiler/main.av -o /tmp/av_linux_arm64_gen2
+          /tmp/av_linux_arm64_gen2 build --no-cache compiler/main.av -o /tmp/av_linux_arm64_gen3
 
           h2=$(sha256sum /tmp/av_linux_arm64_gen2 | awk '{print $1}')
           h3=$(sha256sum /tmp/av_linux_arm64_gen3 | awk '{print $1}')

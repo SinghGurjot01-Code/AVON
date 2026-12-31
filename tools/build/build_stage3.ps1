@@ -28,11 +28,11 @@ Write-Host "[AVON] Stage 3a: av2.exe -> av3_gen1.exe (modular compiler/main.av)"
 if ($LASTEXITCODE -ne 0) { throw "av2 -> av3_gen1 failed ($LASTEXITCODE)" }
 
 Write-Host "[AVON] Stage 3b: av3_gen1.exe -> av3_gen2.exe"
-& $Av3Gen1 build $Av3Src -o $Av3Gen2
+& $Av3Gen1 build --no-cache $Av3Src -o $Av3Gen2
 if ($LASTEXITCODE -ne 0) { throw "av3_gen1 -> av3_gen2 failed ($LASTEXITCODE)" }
 
 Write-Host "[AVON] Stage 3c: av3_gen2.exe -> av3_gen3.exe (fixpoint check)"
-& $Av3Gen2 build $Av3Src -o $Av3Gen3
+& $Av3Gen2 build --no-cache $Av3Src -o $Av3Gen3
 if ($LASTEXITCODE -ne 0) { throw "av3_gen2 -> av3_gen3 failed ($LASTEXITCODE)" }
 
 $H1 = (Get-FileHash -Algorithm SHA256 $Av3Gen1).Hash

@@ -104,8 +104,8 @@ jobs:
           if [ -z "$tag" ]; then tag="${{ github.ref_name }}"; fi
 
           chmod +x linux_rel/av_linux_gen1
-          ./linux_rel/av_linux_gen1 build compiler/main.av -o linux_rel/av_gen2
-          ./linux_rel/av_gen2 build compiler/main.av -o linux_rel/av_gen3
+          ./linux_rel/av_linux_gen1 build --no-cache compiler/main.av -o linux_rel/av_gen2
+          ./linux_rel/av_gen2 build --no-cache compiler/main.av -o linux_rel/av_gen3
           h2=$(sha256sum linux_rel/av_gen2 | awk '{print toupper($1)}')
           h3=$(sha256sum linux_rel/av_gen3 | awk '{print toupper($1)}')
           echo "Linux gen2 SHA256: $h2"
@@ -156,8 +156,8 @@ jobs:
           if [ -z "$tag" ]; then tag="${{ github.ref_name }}"; fi
 
           chmod +x linux_arm64_rel/av_linux_arm64_gen1
-          ./linux_arm64_rel/av_linux_arm64_gen1 build compiler/main.av -o linux_arm64_rel/av_gen2
-          ./linux_arm64_rel/av_gen2 build compiler/main.av -o linux_arm64_rel/av_gen3
+          ./linux_arm64_rel/av_linux_arm64_gen1 build --no-cache compiler/main.av -o linux_arm64_rel/av_gen2
+          ./linux_arm64_rel/av_gen2 build --no-cache compiler/main.av -o linux_arm64_rel/av_gen3
           h2=$(sha256sum linux_arm64_rel/av_gen2 | awk '{print toupper($1)}')
           h3=$(sha256sum linux_arm64_rel/av_gen3 | awk '{print toupper($1)}')
           echo "Linux ARM64 gen2 SHA256: $h2"
