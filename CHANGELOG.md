@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 
 ## [2.4.0] — 2026-12-31 (O(1) Hash Tables, `.av-cache/`, `#[repr(C)]` 18/18, `#[cfg(...)]`, `Mmap`/`BufIO`, ARM64 `IR_TO_STR` & Agentic CLI/MCP)
 
-> **Packaging note:** npm (`avon-lang`) and VS Code Marketplace (`LaRoft.avon-lang`) remain held at `2.3.0` until after `v2.5.0`.
+> **Packaging note:** `avon-lang@2.4.0` is published on npm; VS Code Marketplace (`LaRoft.avon-lang`) remains held at `2.3.0` until after `v2.5.0`.
 
 ### Added
 - **Conditional Compilation (`#[cfg(...)]`, [compiler/parser/parser.av](compiler/parser/parser.av)):** Target-aware `#[cfg(target_os = "...")]`, `target_arch = "..."`, `freestanding`, `unix`, `not(...)`, `all(...)`, `any(...)` across top-level `import`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `fn`, `extern "C"` blocks, stacked `#[cfg(...)]` + `#[repr(C)]`, and `impl` methods (verified across `windows-x64`, `linux-x64`, `linux-arm64`, `thumbv7m-none-eabi`, `wasm32`, plus `E005` negative test).
