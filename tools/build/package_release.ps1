@@ -1,9 +1,11 @@
-﻿# AVON v2.3.0 Release Packager (Windows x86-64)
+﻿# AVON Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
+param(
+    [string]$Version = "2.3.0"
+)
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Version = "2.3.0"
 $AvExe = Join-Path $Root "build\compiler\av.exe"
 if (-not (Test-Path $AvExe)) {
     throw "Canonical self-hosted compiler not found at $AvExe. Run tools\build\build_stage3.ps1 first."
@@ -83,24 +85,41 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 ) | Set-Content -Encoding ASCII $SumsPath
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
-@'
-# AVON v__VERSION__ — Cross-Platform Foundation
+if ($Version -like "2.4.0-*") {
+    @'
+# AVON v__VERSION__ — Pre-Release (Compiler Scale, C ABI, Streaming I/O & Agentic CLI/MCP)
 
-**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 18-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
+> **Pre-release notice:** This is an alpha pre-release (`v__VERSION__`). `v2.3.0` remains the latest stable release; npm (`avon-lang`), VS Code Marketplace (`LaRoft.avon-lang`), WinGet (`LaRoft.AVON`), and the website remain on `2.3.0` until a stable release.
+
+**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 22-module pure-AVON Stage 3 self-hosted compiler, zero LLVM, zero CRT/libc, verified uncached byte-for-byte SHA-256 fixpoints (`--no-cache`) on Windows x86-64, Linux x86-64, and Linux ARM64.
 
 ## Highlights
-- **C ABI / FFI (`extern "C"` & `std.ffi`):** Added `extern "C" "<library>" { fn ... }` dynamic library imports (zero-linker Win64 C ABI tail-call thunks preserving `rcx..r9`, `xmm0..3` & stack args, requiring `unsafe { ... }` via `E110`, compile-time `E114` guard on static targets), `pub extern "C" fn` C-exported functions, and `std.ffi` (`cstr_len`, `cstr_to_str`, `str_to_cstr`).
-- **Multi-Target `av.toml` Profiles:** Added `[target.<triple>]` and `[profile.<name>]` sections plus `--profile <name>` CLI flag with clean CLI override precedence.
-- **macOS `.app` & Linux `.deb` Packaging in `av package`:** Added `av package --target macos-arm64` (`.app/Contents/Info.plist` + Mach-O) and `av package --target linux-x64|linux-arm64` (`DEBIAN/control` + `usr/bin/<name>` ELF64 staging).
-- **Expanded ARM64 Stdlib Parity:** Added native AArch64 hardware atomics (`ldaxr`/`stlxr`/`ldar`/`stlr`) and Linux ARM64 filesystem + time syscalls (`openat`/`read`/`write`/`close`/`unlinkat`/`mkdirat`/`clock_gettime`/`nanosleep`), live-verified on `ubuntu-24.04-arm` hardware CI.
-- **Verified Fixpoints & Tests:** `396/396` automated tests (`283/283` Stage 3 + `113/113` Stage 1), 0 warnings under `av check --deny-warnings compiler/main.av`.
+- **Compiler Scale & Caching:** O(1) hash tables across compiler lookups and `.av-cache/` SHA-256 incremental caching (`--no-cache` to bypass). Solo 11,285-line (`20` modules, `461` fns) benchmark: cold `av build --release` `780.32 -> 636.08 ms` (`1.23x` faster), warm `av check` `19.57 ms` (`3.41 MB` RSS), warm `av build --release` `22.90 ms` (`4.65 MB` RSS).
+- **True C ABI Struct Layout (`#[repr(C)]`):** Natural alignment, field offsets, padding, and tail rounding for sub-64-bit scalars (`i8`/`i16`/`i32`/`u8`/`u16`/`u32`/`f32`/`bool`) and nested structs (`c_abi_parity.py --strict-sub64`: `18/18` match, `0` diffs vs Clang 21.1.0).
+- **High-Throughput I/O (`std.fs` & `std.io`):** Added `Mmap`, `BufReader`, and `BufWriter` (50 MiB benchmark checksum parity: `BufWriter 64 KiB` `1,600.0 MB/s`, `__mem_copy` `7,672.6 MB/s`, `Mmap` scan `587.2 MB/s`).
+- **AArch64 Parity & Fixes:** Implemented AArch64 `IR_TO_STR` (`op == 52`) for `f"{...}"` string interpolation on ARM64, fixed 4-byte copy tail, `__mem_copy` 1-byte tail, 4 KiB stack-probe branch target, and Linux ARM64 `__mmap_file` `struct stat` overlap.
+- **Agentic Tooling & MCP:** Added `av inspect --json` / `--unsafe`, `av guide <topic> --json`, and native stdio JSON-RPC 2.0 `av mcp` server (6 tools), plus `skills/avon/SKILL.md`.
+- **Verification:** Uncached `gen2 == gen3` fixpoints across Windows, Linux x64, and Linux ARM64; `av check --deny-warnings compiler/main.av` (`0` errors, `0` warnings); `322/322` automated tests; `1,000/1,000` diff-fuzz iterations (`wasm_ok=847`, `0` mismatches/crashes); live `ubuntu-24.04-arm` & `macos-15` CI.
 
 ## Verified Windows Checksums (SHA-256)
 - `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`
 - `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`
 - `bin/av.exe` (__AV_SIZE__ bytes): `__AV_HASH__`
-(See `SHA256SUMS.txt` attached to this release for all Windows and Linux x86-64 checksums.)
+(See `SHA256SUMS.txt` attached to this release for all Windows, Linux x86-64, and Linux ARM64 checksums.)
 '@.Replace("__VERSION__", $Version).Replace("__SETUP_NAME__", $SetupName).Replace("__SETUP_SIZE__", "$SetupSize").Replace("__SETUP_HASH__", $SetupHash).Replace("__ZIP_NAME__", $ZipName).Replace("__ZIP_SIZE__", "$ZipSize").Replace("__ZIP_HASH__", $ZipHash).Replace("__AV_SIZE__", "$AvSize").Replace("__AV_HASH__", $AvHash) | Set-Content -Encoding UTF8 $NotesPath
+} else {
+    @'
+# AVON v__VERSION__ — Cross-Platform Foundation
+
+**AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 22-module pure-AVON self-hosted compiler, zero LLVM, zero CRT/libc, verified reproducible fixpoints on Windows and Linux.
+
+## Verified Windows Checksums (SHA-256)
+- `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`
+- `__ZIP_NAME__` (__ZIP_SIZE__ bytes): `__ZIP_HASH__`
+- `bin/av.exe` (__AV_SIZE__ bytes): `__AV_HASH__`
+(See `SHA256SUMS.txt` attached to this release for all Windows, Linux x86-64, and Linux ARM64 checksums.)
+'@.Replace("__VERSION__", $Version).Replace("__SETUP_NAME__", $SetupName).Replace("__SETUP_SIZE__", "$SetupSize").Replace("__SETUP_HASH__", $SetupHash).Replace("__ZIP_NAME__", $ZipName).Replace("__ZIP_SIZE__", "$ZipSize").Replace("__ZIP_HASH__", $ZipHash).Replace("__AV_SIZE__", "$AvSize").Replace("__AV_HASH__", $AvHash) | Set-Content -Encoding UTF8 $NotesPath
+}
 
 Write-Host "[AVON] Created: $SetupPath ($SetupSize bytes)"
 Write-Host "[AVON] Created: $ZipPath ($ZipSize bytes)"

@@ -57,7 +57,10 @@ jobs:
 
       - name: Package portable Windows release ZIP & cross-compile Linux seed
         run: |
-          .\tools\build\package_release.ps1
+          $tag = "${{ inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $ver = $tag -replace '^v', ''
+          .\tools\build\package_release.ps1 -Version $ver
           New-Item -ItemType Directory -Force -Path build\linux_rel | Out-Null
           .\build\compiler\av.exe build --target linux-x64 compiler\main.av -o build\linux_rel\av_linux_gen1
           if ($LASTEXITCODE -ne 0) { throw "Linux x64 cross-compile failed" }
@@ -228,5 +231,9 @@ jobs:
           if gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$tag" "$setup" "$zip" "$tgz" "$tgz_arm" SHA256SUMS.txt --clobber -R "${{ github.repository }}"
           else
-            gh release create "$tag" "$setup" "$zip" "$tgz" "$tgz_arm" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
+            if [[ "$tag" == *-* ]]; then
+              gh release create "$tag" "$setup" "$zip" "$tgz" "$tgz_arm" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" --prerelease -R "${{ github.repository }}"
+            else
+              gh release create "$tag" "$setup" "$zip" "$tgz" "$tgz_arm" SHA256SUMS.txt --title "AVON $tag" --notes-file "$notes" -R "${{ github.repository }}"
+            fi
           fi
