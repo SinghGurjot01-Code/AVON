@@ -2,6 +2,7 @@
   <img src="assets/avon-banner.jpg" alt="AVON — A Modern Systems Programming Language" width="100%">
 </p>
 
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/avon-logo-light.svg">
