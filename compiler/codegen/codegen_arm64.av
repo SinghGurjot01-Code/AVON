@@ -355,8 +355,8 @@ pub fn a64_copy_ptr_to_ptr(s: i64, nbytes: i64) {
         a64_w(s, 1426063265) // b.ne -12
     }
     if rem >= 4 {
-        a64_w(s, 3091220911) // ldr w15, [x13], #4
-        a64_w(s, 3087026639) // str w15, [x14], #4
+        a64_w(s, 3091219887) // ldr w15, [x13], #4 (0xB84045AF)
+        a64_w(s, 3087025615) // str w15, [x14], #4 (0xB80045CF)
         rem = rem - 4
     }
     if rem >= 2 {
@@ -1194,7 +1194,7 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 let lp1 = gget(s, 400)
                 a64_w(s, 943723556)  // ldrb w4, [x1], #1
                 a64_w(s, 939529220)  // strb w4, [x0], #1
-                a64_w(s, 4043309122) // subs x2, x2, #1
+                a64_w(s, 4043310146) // subs x2, x2, #1 (0xF1000442)
                 let jb1 = gget(s, 400)
                 a64_w(s, 1409286145) // b.ne lp1
                 a64_patch_cb(s, jb1, 1409286145, lp1)
@@ -1851,20 +1851,20 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 a64_str_uoff(s, 4, 2, 0)
                 a64_patch_cb(s, j_noout, 3019898882, gget(s, 400))
                 a64_w(s, 2847898621); a64_w(s, 2432697341)
-                a64_sub_sp(s, 4256)
-                a64_str_uoff(s, 2, 31, 112) // out_len_ptr
-                a64_add_imm(s, 9, 31, 128)
+                a64_sub_sp(s, 4288)
+                a64_str_uoff(s, 2, 31, 144) // out_len_ptr (outside 128B struct stat [0..127])
+                a64_add_imm(s, 9, 31, 176)
                 a64_copy_cstr_to_x9(s)
                 a64_movn(s, 0, 99, 0)      // AT_FDCWD
-                a64_add_imm(s, 1, 31, 128)
+                a64_add_imm(s, 1, 31, 176)
                 a64_movz(s, 2, 0, 0)       // O_RDONLY
                 a64_movz(s, 3, 0, 0)
                 a64_movz(s, 8, 56, 0)      // openat
                 a64_w(s, 3556769793)
                 a64_w(s, 4043309087)       // cmp x0, #0
                 let j_oerr = gget(s, 400); a64_w(s, 1409286155)
-                a64_str_uoff(s, 0, 31, 120) // fd
-                a64_add_imm(s, 1, 31, 0)    // struct stat
+                a64_str_uoff(s, 0, 31, 136) // fd
+                a64_add_imm(s, 1, 31, 0)    // struct stat (128B at [0..127])
                 a64_movz(s, 8, 80, 0)       // fstat
                 a64_w(s, 3556769793)
                 a64_w(s, 4043309087)
@@ -1872,32 +1872,32 @@ pub fn a64_emit_intr_stubs(s: i64) {
                 a64_ldr_uoff(s, 1, 31, 48)  // st_size
                 a64_w(s, 4043309119)        // cmp x1, #0
                 let j_emp = gget(s, 400); a64_w(s, 1409286157) // b.le
-                a64_str_uoff(s, 1, 31, 104) // save size
+                a64_str_uoff(s, 1, 31, 152) // save size
                 a64_movz(s, 0, 0, 0)        // addr = 0
                 a64_movz(s, 2, 1, 0)        // PROT_READ
                 a64_movz(s, 3, 2, 0)        // MAP_PRIVATE
-                a64_ldr_uoff(s, 4, 31, 120) // fd
+                a64_ldr_uoff(s, 4, 31, 136) // fd
                 a64_movz(s, 5, 0, 0)
                 a64_movz(s, 8, 222, 0)      // mmap
                 a64_w(s, 3556769793)
-                a64_str_uoff(s, 0, 31, 96)  // save mapped ptr
-                a64_ldr_uoff(s, 0, 31, 120)
+                a64_str_uoff(s, 0, 31, 160) // save mapped ptr
+                a64_ldr_uoff(s, 0, 31, 136)
                 a64_movz(s, 8, 57, 0)       // close
                 a64_w(s, 3556769793)
-                a64_ldr_uoff(s, 0, 31, 96)
+                a64_ldr_uoff(s, 0, 31, 160)
                 a64_mov_imm(s, 1, -4095)
                 a64_cmp_reg(s, 0, 1)
                 let j_merr = gget(s, 400); a64_w(s, 1409286146) // b.hs
-                a64_ldr_uoff(s, 2, 31, 112)
+                a64_ldr_uoff(s, 2, 31, 144)
                 let j_skip_w = gget(s, 400); a64_w(s, 3019898882)
-                a64_ldr_uoff(s, 1, 31, 104)
+                a64_ldr_uoff(s, 1, 31, 152)
                 a64_str_uoff(s, 1, 2, 0)
                 a64_patch_cb(s, j_skip_w, 3019898882, gget(s, 400))
                 a64_epilogue(s)
                 let cl_t = gget(s, 400)
                 a64_patch_cb(s, j_serr, 1409286155, cl_t)
                 a64_patch_cb(s, j_emp, 1409286157, cl_t)
-                a64_ldr_uoff(s, 0, 31, 120)
+                a64_ldr_uoff(s, 0, 31, 136)
                 a64_movz(s, 8, 57, 0)
                 a64_w(s, 3556769793)
                 let fl_t = gget(s, 400)
@@ -2097,7 +2097,7 @@ pub fn codegen_arm64(s: i64) -> bool {
                 a64_mov_reg(s, 15, 29)
                 a64_w(s, 3510633967)
                 a64_cmp_reg(s, 15, 14)
-                a64_w(s, 1409286211)
+                a64_w(s, 1409286243) // b.lo +12 (0x54000063 -> ldr x13, [x14])
                 a64_ldr_uoff(s, 13, 15, 0)
                 a64_w(s, 402653180)
                 a64_ldr_uoff(s, 13, 14, 0)

@@ -2,7 +2,7 @@ name: AVON CI (Windows x64 + Linux x64 + Linux ARM64 + macOS ARM64)
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'v2.*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -151,6 +151,54 @@ jobs:
           .\build\compiler\av.exe build --target linux-x64 $sysAv -o "$Out\linux_sys_parity"
           if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 build failed for linux_sys_parity.av" }
 
+          # v2.4.0 cross-platform smoke test: #[repr(C)], non-8-multiple memcpy, 6 KiB stack probe, BufWriter/BufReader, Mmap
+          $v24Av = "build\binaries\_ci_v240_smoke.av"
+          @(
+            'import std.fs'
+            'import std.io'
+            '#[repr(C)]'
+            'struct Tiny { a: i8, b: u8, c: i16 }'
+            '#[repr(C)]'
+            'struct Mix { flag: bool, tag: u8, port: u16, seq: i32, big: i64 }'
+            'fn copy_tiny(t: Tiny) -> Tiny { return t }'
+            'fn probe_frame(x: i64) -> i64 {'
+            '    mut arr: [i64; 800] = [0; 800]'
+            '    arr[0] = x'
+            '    arr[799] = x + 7'
+            '    return arr[0] + arr[799]'
+            '}'
+            'fn main() {'
+            '    mut t = Tiny { a: -5 as i8, b: 250 as u8, c: -1000 as i16 }'
+            '    t.b = 200 as u8'
+            '    let t2 = copy_tiny(t)'
+            '    print(f"{t2.a}:{t2.b}:{t2.c}")'
+            '    mut m = Mix { flag: true, tag: 7 as u8, port: 8080 as u16, seq: -12345, big: 9000000000 }'
+            '    m.tag = 9 as u8'
+            '    print(f"{m.flag}:{m.tag}:{m.port}:{m.seq}:{m.big}")'
+            '    let src = __mem_alloc(16)'
+            '    let dst = __mem_alloc(16)'
+            '    mut k: i64 = 0'
+            '    while k < 13 { __mem_store_u8(src, k, 65 + k); k = k + 1 }'
+            '    __mem_copy(dst, src, 13)'
+            '    print(f"{__mem_load_u8(dst, 0)}:{__mem_load_u8(dst, 12)}")'
+            '    print(probe_frame(10))'
+            '    let dp = "/tmp/avon_ci_v240.dat"'
+            '    mut bw = BufWriter::create(dp).unwrap()'
+            '    let _w1 = bw.write_str("hello\nworld\n").unwrap()'
+            '    let _c1 = bw.close().unwrap()'
+            '    mut br = BufReader::open(dp).unwrap()'
+            '    let l1 = br.read_line().unwrap()'
+            '    let l2 = br.read_line().unwrap()'
+            '    let _c2 = br.close().unwrap()'
+            '    let mm = Mmap::open(dp).unwrap()'
+            '    print(f"{l1}|{l2}|{mm.len()}|{mm.byte_at(0)}")'
+            '    remove_file(dp).unwrap()'
+            '}'
+          ) -join "`n" | Set-Content -Encoding UTF8 $v24Av
+
+          .\build\compiler\av.exe build --release --target linux-x64 $v24Av -o "$Out\v240_smoke"
+          if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 build failed for v240_smoke.av" }
+
           # Cross-compile the AVON Stage 3 compiler itself to native Linux x86-64 ELF64!
           .\build\compiler\av.exe build --target linux-x64 compiler\main.av -o "$Out\av_linux_gen1"
           if ($LASTEXITCODE -ne 0) { throw "Linux ELF64 self-host cross-compile failed!" }
@@ -204,6 +252,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "linux-arm64 linux_sys_parity build failed" }
           .\build\compiler\av.exe build --target linux-arm64 examples\basics\pi_device_smoke.av -o "$OutArm\pi_device_smoke"
           if ($LASTEXITCODE -ne 0) { throw "linux-arm64 pi_device_smoke build failed" }
+          .\build\compiler\av.exe build --release --target linux-arm64 build\binaries\_ci_v240_smoke.av -o "$OutArm\v240_smoke"
+          if ($LASTEXITCODE -ne 0) { throw "linux-arm64 v240_smoke build failed" }
           .\build\compiler\av.exe build --target linux-arm64 compiler\main.av -o "$OutArm\av_linux_arm64_gen1"
           if ($LASTEXITCODE -ne 0) { throw "linux-arm64 host compiler cross-build failed" }
           Write-Host "[AVON CI] Cross-compiled 8 linux-arm64 + arm64_stdlib_smoke + linux_sys_parity + pi_device_smoke + av_linux_arm64_gen1 + 8 macos-arm64 + 2 .so"
@@ -262,7 +312,7 @@ jobs:
             linux_ci/data_structures linux_ci/memory_and_errors linux_ci/borrowing_and_memory \
             linux_ci/generics_impl_env_time linux_ci/traits_consts_fstrings linux_ci/unsafe_memory_arena_rc \
             linux_ci/drop_fnptr_map_set linux_ci/net_http_threads_crypto \
-            linux_ci/linux_fs_smoke linux_ci/linux_sys_parity linux_ci/av_linux_gen1
+            linux_ci/linux_fs_smoke linux_ci/linux_sys_parity linux_ci/v240_smoke linux_ci/av_linux_gen1
 
           file_out=$(file linux_ci/hello)
           echo "$file_out"
@@ -301,6 +351,11 @@ jobs:
           printf "3\nalpha\nbeta\nhello_linux\ntrue\n1\none.txt\n0\n7\n" > /tmp/exp_sys.txt
           diff -u /tmp/exp_sys.txt /tmp/out_sys.txt
           echo "[PASS] linux_sys_parity (argc/argv, envp, getdents64, fork/execve/wait4)"
+
+          ./linux_ci/v240_smoke > /tmp/out_v240.txt
+          printf -- "-5:200:-1000\ntrue:9:8080:-12345:9000000000\n65:77\n27\nhello|world|12|104\n" > /tmp/exp_v240.txt
+          diff -u /tmp/exp_v240.txt /tmp/out_v240.txt
+          echo "[PASS] linux-x64 v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap)"
 
       - name: Verify Native Linux-on-Linux Self-Hosting Fixpoint & av lsp
         run: |
@@ -413,7 +468,7 @@ jobs:
           chmod +x arm64_ci/hello arm64_ci/variables_and_types arm64_ci/expressions \
             arm64_ci/control_flow arm64_ci/functions arm64_ci/floats_strings_arrays \
             arm64_ci/data_structures arm64_ci/memory_and_errors arm64_ci/arm64_stdlib_smoke \
-            arm64_ci/linux_sys_parity arm64_ci/pi_device_smoke arm64_ci/av_linux_arm64_gen1
+            arm64_ci/linux_sys_parity arm64_ci/pi_device_smoke arm64_ci/v240_smoke arm64_ci/av_linux_arm64_gen1
 
           file_out=$(file arm64_ci/hello)
           echo "$file_out"
@@ -455,6 +510,12 @@ jobs:
           printf "true\ntrue\ntrue\ntrue\ntrue\n5\ntrue\ntrue\n5\ntrue\n" > /tmp/exp_arm64_pi.txt
           diff -u /tmp/exp_arm64_pi.txt /tmp/out_arm64_pi.txt
           echo "[PASS] linux-arm64 pi_device_smoke (std.gpio/i2c/spi/uart + openat/read/write/ioctl/close)"
+
+          echo "=== Running arm64_ci/v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap) ==="
+          ./arm64_ci/v240_smoke > /tmp/out_arm64_v240.txt
+          printf -- "-5:200:-1000\ntrue:9:8080:-12345:9000000000\n65:77\n27\nhello|world|12|104\n" > /tmp/exp_arm64_v240.txt
+          diff -u /tmp/exp_arm64_v240.txt /tmp/out_arm64_v240.txt
+          echo "[PASS] linux-arm64 v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap)"
 
       - name: Verify Native Linux-ARM64-on-ARM64 Self-Hosting Fixpoint
         run: |
