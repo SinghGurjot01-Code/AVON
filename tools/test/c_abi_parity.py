@@ -60,11 +60,17 @@ LABELS_64 = [
 ]
 
 AVON_SRC = """
+#[repr(C)]
 struct S1 { a: i8, b: i64 }
+#[repr(C)]
 struct S2 { a: i8, b: i16, c: i32, d: i64 }
+#[repr(C)]
 struct S3 { a: i64, b: i8, c: i32 }
+#[repr(C)]
 struct S4 { a: f32, b: f64, c: u8, d: u16 }
+#[repr(C)]
 struct Inner { x: i32, y: i64 }
+#[repr(C)]
 struct Outer { tag: u8, inner: Inner, tail: i16 }
 
 fn main() {

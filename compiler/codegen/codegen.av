@@ -1835,13 +1835,54 @@ pub fn emit_scale_rcx(s: i64, stride: i64) {
     else if stride != 1 { eb(s, 72); eb(s, 105); eb(s, 201); ed(s, stride) }
 }
 
-pub fn emit_copy_mem(s: i64, dst_off: i64, src_off: i64, nbytes: i64) {
+pub fn emit_copy_r10_to_r11(s: i64, nbytes: i64) {
     if nbytes <= 0 { return }
     let qcnt = nbytes / 8
+    mut rem = nbytes % 8
+    if qcnt == 1 {
+        ehex(s, "498B02498903")
+        if rem > 0 { ehex(s, "4983C2084983C308") }
+    } else if qcnt > 1 {
+        eb(s, 72); eb(s, 185); eq(s, qcnt)
+        ehex(s, "498B024989034983C2084983C30848FFC975ED")
+    }
+    if rem >= 4 {
+        ehex(s, "418B02418903")
+        rem = rem - 4
+        if rem > 0 { ehex(s, "4983C2044983C304") }
+    }
+    if rem >= 2 {
+        ehex(s, "66418B0266418903")
+        rem = rem - 2
+        if rem > 0 { ehex(s, "4983C2024983C302") }
+    }
+    if rem >= 1 {
+        ehex(s, "418A02418803")
+    }
+}
+
+pub fn emit_mem_load_rax(s: i64, ty: i64) {
+    if ty == 2 { ehex(s, "480FBE00") }
+    else if ty == 7 || ty == 12 { ehex(s, "480FB600") }
+    else if ty == 3 { ehex(s, "480FBF00") }
+    else if ty == 8 { ehex(s, "480FB700") }
+    else if ty == 4 { ehex(s, "486300") }
+    else if ty == 9 || ty == 13 || ty == 15 { ehex(s, "8B00") }
+    else { ehex(s, "488B00") }
+}
+
+pub fn emit_mem_store_rax_rdx(s: i64, ty: i64) {
+    if ty == 2 || ty == 7 || ty == 12 { ehex(s, "8810") }
+    else if ty == 3 || ty == 8 { ehex(s, "668910") }
+    else if ty == 4 || ty == 9 || ty == 13 || ty == 15 { ehex(s, "8910") }
+    else { ehex(s, "488910") }
+}
+
+pub fn emit_copy_mem(s: i64, dst_off: i64, src_off: i64, nbytes: i64) {
+    if nbytes <= 0 { return }
     erbp(s, 76, 141, 2, src_off)
     erbp(s, 76, 141, 3, dst_off)
-    eb(s, 72); eb(s, 185); eq(s, qcnt)
-    ehex(s, "498B024989034983C2084983C30848FFC975ED")
+    emit_copy_r10_to_r11(s, nbytes)
 }
 
 pub fn movq_xmm_rax(s: i64, idx: i64) {
@@ -1914,7 +1955,8 @@ pub fn setup_fn_frame(s: i64, fid: i64, ir_start: i64) -> i64 {
     while i < total {
         let mp = lm + __bit_shl(i, 4)
         let ltty = i64_get(mp, 8)
-        let sz = ty_size(s, ltty)
+        mut sz = align_up(ty_size(s, ltty), 8)
+        if sz < 8 { sz = 8 }
         i64_set(mp, 0, cur + sz - 8)
         cur = cur + sz
         i = i + 1
@@ -1958,7 +2000,8 @@ pub fn tighten_fn_frame(s: i64, fid: i64, nregs: i64, nfps: i64, reg_map: i64, i
         if (is_reg || is_imm || is_fp) && ltty != 14 && !ty_is_pair(s, ltty) && !ty_is_agg(s, ltty) {
             i64_set(mp, 0, 0)
         } else {
-            let sz = ty_size(s, ltty)
+            mut sz = align_up(ty_size(s, ltty), 8)
+            if sz < 8 { sz = 8 }
             i64_set(mp, 0, cur + sz - 8)
             cur = cur + sz
         }
@@ -2021,6 +2064,28 @@ pub fn append_pool_bytes_nul(s: i64, p: i64, n: i64) -> i64 {
     return off
 }
 
+pub fn emit_jcc32(s: i64, cc: i64) -> i64 {
+    eb(s, 15); eb(s, cc)
+    let off = gget(s, 400)
+    ed(s, 0)
+    return off
+}
+
+pub fn emit_jmp32(s: i64) -> i64 {
+    eb(s, 233)
+    let off = gget(s, 400)
+    ed(s, 0)
+    return off
+}
+
+pub fn patch_rel32(s: i64, off_rel: i64) {
+    u32_set(gget(s, 392), off_rel, w64_sub(gget(s, 400), off_rel + 4))
+}
+
+pub fn emit_pool_cstr(s: i64, lit: str) -> i64 {
+    return append_pool_bytes_nul(s, __str_ptr(lit), __str_len(lit))
+}
+
 pub fn emit_intr_stubs(s: i64) {
     let need = gget(s, 672)
     let offs = gget(s, 680)
@@ -2032,7 +2097,7 @@ pub fn emit_intr_stubs(s: i64) {
         add_fix(s, b + 41, b + 45, 19, 0)
     }
     mut id: i64 = 1
-    while id <= 63 {
+    while id <= 65 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             mut b: i64 = 0
             if id == 1 {
@@ -2042,7 +2107,7 @@ pub fn emit_intr_stubs(s: i64) {
             else if id == 3 { b = ehex(s, "44880411C3") }
             else if id == 4 { b = ehex(s, "488B0411C3") }
             else if id == 5 { b = ehex(s, "4C890411C3") }
-            else if id == 6 { b = ehex(s, "56574889CF4889D64C89C1F3A45F5EC3") }
+            else if id == 6 { b = ehex(s, "FC56574889CF4889D64C89C1F3A45F5EC3") }
             else if id == 7 { b = ehex(s, "488B01C3") }
             else if id == 8 { b = ehex(s, "488B4108C3") }
             else if id == 9 { b = ehex(s, "4889C84821D0C3") }
@@ -2314,31 +2379,60 @@ pub fn emit_intr_stubs(s: i64) {
             } else if id == 55 {
                 if gget(s, 1536) == 1 {
                     // __fd_open(rcx=path, rdx=plen, r8=flags, r9=mode) -> rax (fd or -errno)
-                    // save rdi/rsi/r12/r13, copy path to [rsp..], openat(-100, rsp, flags, mode)
                     b = ehex(s, "5657415441554881EC100200004D89C44D89CD4881FAFE0100000F87340000004889CE4889E74889D1F3A4C604140048C7C79CFFFFFF4889E64C89E24D89EAB8010100000F054881C410020000415D415C5F5EC348C7C0FFFFFFFF4881C410020000415D415C5F5EC3")
                 } else {
-                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                    // Win64 __fd_open(rcx=path, rdx=plen, r8=flags, r9=mode) -> rax (HANDLE or -1)
+                    b = ehex(s, "5356574881EC400200004881FAFF010000")
+                    let j_over = emit_jcc32(s, 135)
+                    ehex(s, "4C89C3488D7C24384889CE4889D1FCF3A4C60700")
+                    ehex(s, "41BA0000008041BB03000000F6C303")
+                    let j_ro = emit_jcc32(s, 132)
+                    ehex(s, "41BA00000040F6C302")
+                    let j_norw = emit_jcc32(s, 132)
+                    ehex(s, "41BA000000C0")
+                    patch_rel32(s, j_norw)
+                    ehex(s, "F7C300020000")
+                    let j_notrunc = emit_jcc32(s, 132)
+                    ehex(s, "41BB02000000")
+                    let j_disp = emit_jmp32(s)
+                    patch_rel32(s, j_notrunc)
+                    ehex(s, "F7C340000000")
+                    let j_nocreat = emit_jcc32(s, 132)
+                    ehex(s, "41BB04000000")
+                    patch_rel32(s, j_ro)
+                    patch_rel32(s, j_disp)
+                    patch_rel32(s, j_nocreat)
+                    ehex(s, "488D4C24384489D241B8010000004531C94C895C242048C74424288000000048C744243000000000FF15")
+                    erip(s, 20, 0)
+                    let j_done = emit_jmp32(s)
+                    patch_rel32(s, j_over)
+                    ehex(s, "48C7C0FFFFFFFF")
+                    patch_rel32(s, j_done)
+                    ehex(s, "4881C4400200005F5E5BC3")
                 }
             } else if id == 56 {
                 if gget(s, 1536) == 1 {
                     // __fd_read(rcx=fd, rdx=buf, r8=cap) -> rax
                     b = ehex(s, "57564889CF4889D64C89C231C00F055E5FC3")
                 } else {
-                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                    b = ehex(s, "4D85C07F0331C0C34883EC38C7442430000000004C8D4C243048C744242000000000FF150000000085C074098B4424304883C438C348C7C0FFFFFFFF4883C438C3")
+                    add_fix(s, b + 36, b + 40, 21, 0)
                 }
             } else if id == 57 {
                 if gget(s, 1536) == 1 {
                     // __fd_write(rcx=fd, rdx=buf, r8=len) -> rax
                     b = ehex(s, "57564889CF4889D64C89C2B8010000000F055E5FC3")
                 } else {
-                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                    b = ehex(s, "4D85C07F0331C0C34883EC38C7442430000000004C8D4C243048C744242000000000FF150000000085C074098B4424304883C438C348C7C0FFFFFFFF4883C438C3")
+                    add_fix(s, b + 36, b + 40, 2, 0)
                 }
             } else if id == 58 {
                 if gget(s, 1536) == 1 {
                     // __fd_close(rcx=fd) -> rax
                     b = ehex(s, "574889CFB8030000000F055FC3")
                 } else {
-                    b = ehex(s, "48C7C0FFFFFFFFC3")
+                    b = ehex(s, "4883EC28FF150000000085C0740731C04883C428C348C7C0FFFFFFFF4883C428C3")
+                    add_fix(s, b + 6, b + 10, 22, 0)
                 }
             } else if id == 59 {
                 // __mmio_read_u32(rcx=addr) -> rax
@@ -2355,6 +2449,132 @@ pub fn emit_intr_stubs(s: i64) {
             } else if id == 63 {
                 // __cpu_halt() (no-op on hosted x86-64)
                 b = ehex(s, "C3")
+            } else if id == 64 {
+                if gget(s, 1536) == 1 {
+                    // Linux x64 __mmap_file(rcx=path, rdx=plen, r8=out_len_ptr) -> rax
+                    b = ehex(s, "53565741544155415641574881ECA00200004D89C44D85E4740849C70424000000004881FAFF010000")
+                    let j_over = emit_jcc32(s, 135)
+                    ehex(s, "488DBC24900000004889CE4889D1FCF3A4C60700")
+                    ehex(s, "488DBC249000000031F631D2B8020000000F054885C0")
+                    let j_ofail = emit_jcc32(s, 136)
+                    ehex(s, "4989C54C89EF4889E6B8050000000F054885C0")
+                    let j_sfail = emit_jcc32(s, 136)
+                    ehex(s, "4C8B7424304D85F6")
+                    let j_empty = emit_jcc32(s, 142)
+                    ehex(s, "31FF4C89F6BA0100000041BA020000004D89E84531C9B8090000000F054989C7")
+                    ehex(s, "4C89EFB8030000000F054981FF01F0FFFF")
+                    let j_mfail = emit_jcc32(s, 131)
+                    ehex(s, "4D85E474044D8934244C89F8")
+                    let j_ok = emit_jmp32(s)
+                    patch_rel32(s, j_sfail)
+                    patch_rel32(s, j_empty)
+                    ehex(s, "4C89EFB8030000000F05")
+                    patch_rel32(s, j_over)
+                    patch_rel32(s, j_ofail)
+                    patch_rel32(s, j_mfail)
+                    ehex(s, "31C0")
+                    patch_rel32(s, j_ok)
+                    ehex(s, "4881C4A0020000415F415E415D415C5F5E5BC3")
+                } else {
+                    // Win64 __mmap_file(rcx=path, rdx=plen, r8=out_len_ptr) -> rax
+                    b = ehex(s, "53565741544155415641574881EC600200004D89C44D85E4740849C70424000000004881FAFF010000")
+                    let j_over = emit_jcc32(s, 135)
+                    ehex(s, "488D7C24504889CE4889D1FCF3A4C60700")
+                    ehex(s, "488D4C2450BA0000008041B8010000004531C948C74424200300000048C74424288000000048C744243000000000FF15")
+                    erip(s, 20, 0)
+                    ehex(s, "4883F8FF")
+                    let j_nofile = emit_jcc32(s, 132)
+                    ehex(s, "4989C5")
+                    let off_k32 = emit_pool_cstr(s, "kernel32.dll")
+                    ehex(s, "488D0D"); erip(s, FIX_POOL_OFF(), off_k32)
+                    ehex(s, "FF15"); erip(s, 61, 0)
+                    ehex(s, "4885C0")
+                    let j_nok32 = emit_jcc32(s, 132)
+                    ehex(s, "4989C6")
+                    let off_gfs = emit_pool_cstr(s, "GetFileSizeEx")
+                    ehex(s, "4C89F1488D15"); erip(s, FIX_POOL_OFF(), off_gfs)
+                    ehex(s, "FF15"); erip(s, 62, 0)
+                    ehex(s, "4885C0")
+                    let j_nogfs = emit_jcc32(s, 132)
+                    ehex(s, "4C89E9488D542440FFD085C0")
+                    let j_gfsfail = emit_jcc32(s, 132)
+                    ehex(s, "4C8B7C24404D85FF")
+                    let j_empty = emit_jcc32(s, 142)
+                    let off_cfm = emit_pool_cstr(s, "CreateFileMappingA")
+                    ehex(s, "4C89F1488D15"); erip(s, FIX_POOL_OFF(), off_cfm)
+                    ehex(s, "FF15"); erip(s, 62, 0)
+                    ehex(s, "4885C0")
+                    let j_nocfm = emit_jcc32(s, 132)
+                    ehex(s, "4C89E931D241B8020000004531C948C74424200000000048C744242800000000FFD04885C0")
+                    let j_cfmfail = emit_jcc32(s, 132)
+                    ehex(s, "4889C3")
+                    let off_mvf = emit_pool_cstr(s, "MapViewOfFile")
+                    ehex(s, "4C89F1488D15"); erip(s, FIX_POOL_OFF(), off_mvf)
+                    ehex(s, "FF15"); erip(s, 62, 0)
+                    ehex(s, "4885C0")
+                    let j_nomvf = emit_jcc32(s, 132)
+                    ehex(s, "4889D9BA040000004531C04531C948C744242000000000FFD04889C6")
+                    ehex(s, "4889D9FF15"); erip(s, 22, 0)
+                    ehex(s, "4C89E9FF15"); erip(s, 22, 0)
+                    ehex(s, "4885F6")
+                    let j_mvffail = emit_jcc32(s, 132)
+                    ehex(s, "4D85E474044D893C244889F0")
+                    let j_ok = emit_jmp32(s)
+                    patch_rel32(s, j_nomvf)
+                    ehex(s, "4889D9FF15"); erip(s, 22, 0)
+                    patch_rel32(s, j_nok32)
+                    patch_rel32(s, j_nogfs)
+                    patch_rel32(s, j_gfsfail)
+                    patch_rel32(s, j_empty)
+                    patch_rel32(s, j_nocfm)
+                    patch_rel32(s, j_cfmfail)
+                    ehex(s, "4C89E9FF15"); erip(s, 22, 0)
+                    patch_rel32(s, j_over)
+                    patch_rel32(s, j_nofile)
+                    patch_rel32(s, j_mvffail)
+                    ehex(s, "31C0")
+                    patch_rel32(s, j_ok)
+                    ehex(s, "4881C460020000415F415E415D415C5F5E5BC3")
+                }
+            } else if id == 65 {
+                if gget(s, 1536) == 1 {
+                    // Linux x64 __munmap_file(rcx=ptr, rdx=len) -> rax
+                    b = ehex(s, "4885C9")
+                    let j_z1 = emit_jcc32(s, 132)
+                    ehex(s, "4885D2")
+                    let j_z2 = emit_jcc32(s, 142)
+                    ehex(s, "57564889CF4889D6B80B0000000F055E5F4885C0780331C0C348C7C0FFFFFFFFC3")
+                    patch_rel32(s, j_z1)
+                    patch_rel32(s, j_z2)
+                    ehex(s, "31C0C3")
+                } else {
+                    // Win64 __munmap_file(rcx=ptr, rdx=len) -> rax
+                    b = ehex(s, "4885C9")
+                    let j_z1 = emit_jcc32(s, 132)
+                    ehex(s, "4885D2")
+                    let j_z2 = emit_jcc32(s, 142)
+                    ehex(s, "534883EC204889CB")
+                    let off_k32 = emit_pool_cstr(s, "kernel32.dll")
+                    ehex(s, "488D0D"); erip(s, FIX_POOL_OFF(), off_k32)
+                    ehex(s, "FF15"); erip(s, 61, 0)
+                    ehex(s, "4885C0")
+                    let j_f1 = emit_jcc32(s, 132)
+                    let off_umv = emit_pool_cstr(s, "UnmapViewOfFile")
+                    ehex(s, "4889C1488D15"); erip(s, FIX_POOL_OFF(), off_umv)
+                    ehex(s, "FF15"); erip(s, 62, 0)
+                    ehex(s, "4885C0")
+                    let j_f2 = emit_jcc32(s, 132)
+                    ehex(s, "4889D9FFD085C0")
+                    let j_f3 = emit_jcc32(s, 132)
+                    ehex(s, "31C04883C4205BC3")
+                    patch_rel32(s, j_f1)
+                    patch_rel32(s, j_f2)
+                    patch_rel32(s, j_f3)
+                    ehex(s, "48C7C0FFFFFFFF4883C4205BC3")
+                    patch_rel32(s, j_z1)
+                    patch_rel32(s, j_z2)
+                    ehex(s, "31C0C3")
+                }
             }
             i64_set(offs, __bit_shl(id, 3), b)
         }
@@ -2417,7 +2637,7 @@ pub fn codegen_x64(s: i64) -> bool {
     gset(s, 1680, 0)
     gset(s, 1696, 0)
     gset(s, 1768, 0)
-    mem_zero(gget(s, 672), 512)
+    mem_zero(gget(s, 672), 1024)
 
     let ir = gget(s, 232)
     let icnt = gget(s, 240)
@@ -2581,8 +2801,7 @@ pub fn codegen_x64(s: i64) -> bool {
             load_rax(s, sret_off)
             ehex(s, "4989C3")
             erbp(s, 76, 141, 2, src_off)
-            eb(s, 72); eb(s, 185); eq(s, ty_size(s, ty) / 8)
-            ehex(s, "498B024989034983C2084983C30848FFC975ED")
+            emit_copy_r10_to_r11(s, ty_size(s, ty))
             load_rax(s, sret_off)
             emit_epilogue_nx(s, cur_nregs, cur_nxmm)
         } else if op == 25 {
@@ -2613,8 +2832,7 @@ pub fn codegen_x64(s: i64) -> bool {
                     if sz > 0 {
                         ehex(s, "4989C2")
                         erbp(s, 76, 141, 3, doff)
-                        eb(s, 72); eb(s, 185); eq(s, sz / 8)
-                        ehex(s, "498B024989034983C2084983C30848FFC975ED")
+                        emit_copy_r10_to_r11(s, sz)
                     }
                 } else if ty_is_float(pty) {
                     emit_store_f_rax(s, xmm_map, dst_id, pty == 16)
@@ -3024,20 +3242,16 @@ pub fn codegen_x64(s: i64) -> bool {
             ejcc_trap(s, 131, 29, p)
             emit_scale_rcx(s, stride)
             ehex(s, "4801C8")
-            if stride == 1 {
-                ehex(s, "480FB600")
-                emit_store_loc_rax(s, reg_map, dst_id)
-            } else if ty_is_agg(s, ety) {
+            if ty_is_agg(s, ety) {
                 ehex(s, "4989C2")
                 erbp(s, 76, 141, 3, doff)
-                eb(s, 72); eb(s, 185); eq(s, ty_size(s, ety) / 8)
-                ehex(s, "498B024989034983C2084983C30848FFC975ED")
+                emit_copy_r10_to_r11(s, ty_size(s, ety))
             } else if ty_is_pair(s, ety) {
                 ehex(s, "488B5008488B00")
                 store_rax(s, doff)
                 store_rdx(s, doff - 8)
             } else {
-                ehex(s, "488B00")
+                emit_mem_load_rax(s, ety)
                 emit_store_loc_rax(s, reg_map, dst_id)
             }
         } else if op == 31 {
@@ -3059,15 +3273,15 @@ pub fn codegen_x64(s: i64) -> bool {
             if ty_is_agg(s, ety) {
                 ehex(s, "4989C3")
                 erbp(s, 76, 141, 2, voff)
-                eb(s, 72); eb(s, 185); eq(s, ty_size(s, ety) / 8)
-                ehex(s, "498B024989034983C2084983C30848FFC975ED")
-            } else {
+                emit_copy_r10_to_r11(s, ty_size(s, ety))
+            } else if ty_is_pair(s, ety) {
                 emit_load_loc_rdx(s, reg_map, val_id)
                 ehex(s, "488910")
-                if ty_is_pair(s, ety) {
-                    load_rdx(s, voff - 8)
-                    ehex(s, "48895008")
-                }
+                load_rdx(s, voff - 8)
+                ehex(s, "48895008")
+            } else {
+                emit_load_loc_rdx(s, reg_map, val_id)
+                emit_mem_store_rax_rdx(s, ety)
             }
         } else if op == 37 {
             let dst_id = i64_get(p, 8)
@@ -3090,14 +3304,13 @@ pub fn codegen_x64(s: i64) -> bool {
             if ty_is_agg(s, vty) {
                 ehex(s, "4989C2")
                 erbp(s, 76, 141, 3, doff)
-                eb(s, 72); eb(s, 185); eq(s, ty_size(s, vty) / 8)
-                ehex(s, "498B024989034983C2084983C30848FFC975ED")
+                emit_copy_r10_to_r11(s, ty_size(s, vty))
             } else if ty_is_pair(s, vty) {
                 ehex(s, "488B5008488B00")
                 store_rax(s, doff)
                 store_rdx(s, doff - 8)
             } else {
-                ehex(s, "488B00")
+                emit_mem_load_rax(s, vty)
                 emit_store_loc_rax(s, reg_map, dst_id)
             }
         } else if op == 39 {
@@ -3112,15 +3325,15 @@ pub fn codegen_x64(s: i64) -> bool {
             if ty_is_agg(s, vty) {
                 ehex(s, "4989C3")
                 erbp(s, 76, 141, 2, voff)
-                eb(s, 72); eb(s, 185); eq(s, ty_size(s, vty) / 8)
-                ehex(s, "498B024989034983C2084983C30848FFC975ED")
-            } else {
+                emit_copy_r10_to_r11(s, ty_size(s, vty))
+            } else if ty_is_pair(s, vty) {
                 emit_load_loc_rdx(s, reg_map, val_id)
                 ehex(s, "488910")
-                if ty_is_pair(s, vty) {
-                    load_rdx(s, voff - 8)
-                    ehex(s, "48895008")
-                }
+                load_rdx(s, voff - 8)
+                ehex(s, "48895008")
+            } else {
+                emit_load_loc_rdx(s, reg_map, val_id)
+                emit_mem_store_rax_rdx(s, vty)
             }
         } else if op == 40 {
             let dst_id = i64_get(p, 8)

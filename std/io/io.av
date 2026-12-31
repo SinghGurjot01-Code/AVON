@@ -42,3 +42,365 @@ pub fn print_f64(x: f64) {
 pub fn print_bool(b: bool) {
     print(b)
 }
+
+pub struct BufReader {
+    fd: i64,
+    buf: i64,
+    pos: i64,
+    filled: i64,
+    cap: i64,
+    closed: bool,
+    owned: bool,
+}
+
+impl BufReader {
+    pub fn open(path: str) -> Result<BufReader, str> {
+        let fd = __fd_open(__str_ptr(path), __str_len(path), 0, 0)
+        if fd < 0 {
+            return Error("failed to open file for buffered reading")
+        }
+        let cap: i64 = 65536
+        let buf = __mem_alloc(cap)
+        if buf == 0 {
+            let _c = __fd_close(fd)
+            return Error("out of memory allocating BufReader buffer")
+        }
+        return Ok(BufReader {
+            fd: fd,
+            buf: buf,
+            pos: 0,
+            filled: 0,
+            cap: cap,
+            closed: false,
+            owned: true,
+        })
+    }
+
+    pub fn from_fd(fd: i64) -> BufReader {
+        let cap: i64 = 65536
+        let buf = __mem_alloc(cap)
+        return BufReader {
+            fd: fd,
+            buf: buf,
+            pos: 0,
+            filled: 0,
+            cap: cap,
+            closed: false,
+            owned: false,
+        }
+    }
+
+    fn refill(&mut self) -> i64 {
+        if self.closed || self.fd < 0 || self.buf == 0 {
+            return -1
+        }
+        self.pos = 0
+        self.filled = 0
+        let n = __fd_read(self.fd, self.buf, self.cap)
+        if n > 0 {
+            self.filled = n
+        }
+        return n
+    }
+
+    pub fn read_byte(&mut self) -> Option<u8> {
+        if self.pos >= self.filled {
+            let n = self.refill()
+            if n <= 0 {
+                return None
+            }
+        }
+        let b = __mem_load_u8(self.buf, self.pos) as u8
+        self.pos = self.pos + 1
+        return Some(b)
+    }
+
+    pub fn read_bytes(&mut self, dst: i64, max_len: i64) -> i64 {
+        if max_len <= 0 || dst == 0 || self.closed || self.fd < 0 {
+            return 0
+        }
+        mut copied: i64 = 0
+        while copied < max_len {
+            if self.pos >= self.filled {
+                if max_len - copied >= self.cap {
+                    let dn = __fd_read(self.fd, dst + copied, max_len - copied)
+                    if dn <= 0 {
+                        break
+                    }
+                    copied = copied + dn
+                    continue
+                }
+                let rn = self.refill()
+                if rn <= 0 {
+                    break
+                }
+            }
+            let avail = self.filled - self.pos
+            mut chunk = max_len - copied
+            if avail < chunk {
+                chunk = avail
+            }
+            __mem_copy(dst + copied, self.buf + self.pos, chunk)
+            self.pos = self.pos + chunk
+            copied = copied + chunk
+        }
+        return copied
+    }
+
+    pub fn read_line(&mut self) -> Result<str, str> {
+        if self.closed || self.fd < 0 {
+            return Error("reader is closed")
+        }
+        mut cap: i64 = 256
+        mut out = __mem_alloc(cap)
+        if out == 0 {
+            return Error("out of memory in BufReader::read_line")
+        }
+        mut len: i64 = 0
+        loop {
+            let opt = self.read_byte()
+            match opt {
+                None => {
+                    if len == 0 {
+                        __mem_free(out)
+                        return Error("end of input")
+                    }
+                    return Ok(__str_from_parts(out, len))
+                }
+                Some(b) => {
+                    if b == 10 {
+                        if len > 0 && __mem_load_u8(out, len - 1) == 13 {
+                            len = len - 1
+                        }
+                        return Ok(__str_from_parts(out, len))
+                    }
+                    if len >= cap {
+                        let ncap = cap * 2
+                        let nbuf = __mem_alloc(ncap)
+                        if nbuf == 0 {
+                            __mem_free(out)
+                            return Error("out of memory growing line buffer")
+                        }
+                        __mem_copy(nbuf, out, len)
+                        __mem_free(out)
+                        out = nbuf
+                        cap = ncap
+                    }
+                    __mem_store_u8(out, len, b as i64)
+                    len = len + 1
+                }
+            }
+        }
+        return Error("end of input")
+    }
+
+    pub fn read_to_end(&mut self) -> Result<str, str> {
+        if self.closed || self.fd < 0 {
+            return Error("reader is closed")
+        }
+        mut cap: i64 = 65536
+        mut out = __mem_alloc(cap)
+        if out == 0 {
+            return Error("out of memory in BufReader::read_to_end")
+        }
+        mut len: i64 = 0
+        loop {
+            if len >= cap {
+                let ncap = cap * 2
+                let nbuf = __mem_alloc(ncap)
+                if nbuf == 0 {
+                    __mem_free(out)
+                    return Error("out of memory growing BufReader output")
+                }
+                __mem_copy(nbuf, out, len)
+                __mem_free(out)
+                out = nbuf
+                cap = ncap
+            }
+            let n = self.read_bytes(out + len, cap - len)
+            if n <= 0 {
+                break
+            }
+            len = len + n
+        }
+        if len == 0 {
+            __mem_free(out)
+            return Ok("")
+        }
+        return Ok(__str_from_parts(out, len))
+    }
+
+    pub fn close(&mut self) -> Result<bool, str> {
+        if self.closed {
+            return Ok(true)
+        }
+        mut ok = true
+        if self.fd >= 0 && self.owned {
+            if __fd_close(self.fd) < 0 {
+                ok = false
+            }
+        }
+        self.closed = true
+        self.fd = -1
+        if self.buf != 0 {
+            __mem_free(self.buf)
+            self.buf = 0
+        }
+        if !ok {
+            return Error("failed to close BufReader")
+        }
+        return Ok(true)
+    }
+}
+
+impl Drop for BufReader {
+    fn drop(&mut self) {
+        let _r = self.close()
+    }
+}
+
+pub struct BufWriter {
+    fd: i64,
+    buf: i64,
+    pos: i64,
+    cap: i64,
+    closed: bool,
+    owned: bool,
+}
+
+fn bw_write_all(fd: i64, ptr: i64, len: i64) -> bool {
+    mut off: i64 = 0
+    while off < len {
+        let n = __fd_write(fd, ptr + off, len - off)
+        if n <= 0 {
+            return false
+        }
+        off = off + n
+    }
+    return true
+}
+
+impl BufWriter {
+    pub fn create(path: str) -> Result<BufWriter, str> {
+        let fd = __fd_open(__str_ptr(path), __str_len(path), 577, 420)
+        if fd < 0 {
+            return Error("failed to create file for buffered writing")
+        }
+        let cap: i64 = 65536
+        let buf = __mem_alloc(cap)
+        if buf == 0 {
+            let _c = __fd_close(fd)
+            return Error("out of memory allocating BufWriter buffer")
+        }
+        return Ok(BufWriter {
+            fd: fd,
+            buf: buf,
+            pos: 0,
+            cap: cap,
+            closed: false,
+            owned: true,
+        })
+    }
+
+    pub fn from_fd(fd: i64) -> BufWriter {
+        let cap: i64 = 65536
+        let buf = __mem_alloc(cap)
+        return BufWriter {
+            fd: fd,
+            buf: buf,
+            pos: 0,
+            cap: cap,
+            closed: false,
+            owned: false,
+        }
+    }
+
+    pub fn flush(&mut self) -> Result<bool, str> {
+        if self.closed || self.fd < 0 {
+            return Error("writer is closed")
+        }
+        if self.pos > 0 && self.buf != 0 {
+            if !bw_write_all(self.fd, self.buf, self.pos) {
+                return Error("failed to flush BufWriter")
+            }
+            self.pos = 0
+        }
+        return Ok(true)
+    }
+
+    pub fn write_byte(&mut self, b: u8) -> Result<bool, str> {
+        if self.closed || self.fd < 0 || self.buf == 0 {
+            return Error("writer is closed")
+        }
+        if self.pos >= self.cap {
+            let _f = self.flush()?
+        }
+        __mem_store_u8(self.buf, self.pos, b as i64)
+        self.pos = self.pos + 1
+        return Ok(true)
+    }
+
+    pub fn write_bytes(&mut self, src: i64, len: i64) -> Result<i64, str> {
+        if self.closed || self.fd < 0 || self.buf == 0 {
+            return Error("writer is closed")
+        }
+        if len <= 0 {
+            return Ok(0)
+        }
+        if self.pos + len <= self.cap {
+            __mem_copy(self.buf + self.pos, src, len)
+            self.pos = self.pos + len
+            return Ok(len)
+        }
+        if self.pos > 0 {
+            let _f = self.flush()?
+        }
+        if len >= self.cap {
+            if !bw_write_all(self.fd, src, len) {
+                return Error("failed to write bytes to BufWriter")
+            }
+            return Ok(len)
+        }
+        __mem_copy(self.buf, src, len)
+        self.pos = len
+        return Ok(len)
+    }
+
+    pub fn write_str(&mut self, s: str) -> Result<i64, str> {
+        return self.write_bytes(__str_ptr(s), __str_len(s))
+    }
+
+    pub fn close(&mut self) -> Result<bool, str> {
+        if self.closed {
+            return Ok(true)
+        }
+        mut ok = true
+        if self.fd >= 0 && self.pos > 0 && self.buf != 0 {
+            if !bw_write_all(self.fd, self.buf, self.pos) {
+                ok = false
+            }
+            self.pos = 0
+        }
+        if self.fd >= 0 && self.owned {
+            if __fd_close(self.fd) < 0 {
+                ok = false
+            }
+        }
+        self.closed = true
+        self.fd = -1
+        if self.buf != 0 {
+            __mem_free(self.buf)
+            self.buf = 0
+        }
+        if !ok {
+            return Error("failed to close BufWriter")
+        }
+        return Ok(true)
+    }
+}
+
+impl Drop for BufWriter {
+    fn drop(&mut self) {
+        let _r = self.close()
+    }
+}

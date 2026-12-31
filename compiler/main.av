@@ -212,49 +212,106 @@ pub fn file_exists_str(path: str) -> bool {
     return __file_size(__str_ptr(path), __str_len(path)) >= 0
 }
 
-pub fn cmd_doctor(s: i64) -> bool {
-    put_str(0, "AVON Toolchain Doctor (v2.3.0)\n")
-    put_str(0, "------------------------------\n")
-    put_str(0, "[ok] compiler:   avon 2.3.0 (stage3-modular-self-hosted, 22 modules, custom native backends)\n")
-    if gget(s, 1536) == 2 {
-        put_str(0, "[ok] host:       linux-arm64 (aarch64-linux-elf64)\n")
-    } else if gget(s, 1536) == 1 {
-        put_str(0, "[ok] host:       linux-x64 (x86_64-linux-elf64)\n")
-    } else {
-        put_str(0, "[ok] host:       windows-x64 (x86_64-windows-pe32+)\n")
-    }
+pub fn cmd_doctor(s: i64, json_mode: bool) -> bool {
+    let hos = gget(s, 1536)
     let cwd = __mem_alloc(1024)
     let cl = __cwd_get(cwd, 1020)
-    if cl > 0 {
-        put_str(0, "[ok] cwd:        ")
-        put_bytes(0, cwd, cl)
-        put_nl(0)
+    let home = __mem_alloc(1024)
+    mut hlen = __env_get(__str_ptr("AVON_HOME"), 9, home, 1020)
+    if hlen <= 0 { hlen = __env_get(__str_ptr("AVON_STD"), 8, home, 1020) }
+    if hlen <= 0 {
+        let exe_p = __mem_alloc(1024)
+        let exe_n = __arg_copy(0, exe_p, 1020)
+        let dl = mod_dir_len(exe_p, exe_n)
+        if dl > 0 {
+            __mem_copy(home, exe_p, dl)
+            hlen = dl
+        } else if cl > 0 {
+            __mem_copy(home, cwd, cl)
+            hlen = cl
+        }
     }
-    put_str(0, "[ok] targets:    7/7 built-in (run 'av target list')\n")
-    // Check stdlib discovery via resolve_std_mod
     let pbuf = __mem_alloc(1024)
     let sub_io = "io/io.av"
     let sub_al = "alloc/alloc.av"
     let sub_hl = "hal/hal.av"
     let sub_js = "json/json.av"
     mut std_ok: i64 = 0
-    if resolve_std_mod(__str_ptr(sub_io), 8, pbuf) > 0 { std_ok = std_ok + 1 }
-    if resolve_std_mod(__str_ptr(sub_al), 14, pbuf) > 0 { std_ok = std_ok + 1 }
-    if resolve_std_mod(__str_ptr(sub_hl), 10, pbuf) > 0 { std_ok = std_ok + 1 }
-    if resolve_std_mod(__str_ptr(sub_js), 12, pbuf) > 0 { std_ok = std_ok + 1 }
-    if std_ok == 4 {
+    let l1 = resolve_std_mod(__str_ptr(sub_io), 8, pbuf)
+    if l1 > 0 && __file_attrs(pbuf, l1) >= 0 { std_ok = std_ok + 1 }
+    let l2 = resolve_std_mod(__str_ptr(sub_al), 14, pbuf)
+    if l2 > 0 && __file_attrs(pbuf, l2) >= 0 { std_ok = std_ok + 1 }
+    let l3 = resolve_std_mod(__str_ptr(sub_hl), 10, pbuf)
+    if l3 > 0 && __file_attrs(pbuf, l3) >= 0 { std_ok = std_ok + 1 }
+    let l4 = resolve_std_mod(__str_ptr(sub_js), 12, pbuf)
+    if l4 > 0 && __file_attrs(pbuf, l4) >= 0 { std_ok = std_ok + 1 }
+    let has_toml = file_exists_str("av.toml")
+    let has_lock = file_exists_str("av.lock")
+    let stdlib_ok = std_ok == 4
+
+    if json_mode {
+        put_str(0, "{\"ok\":")
+        if stdlib_ok { put_str(0, "true") } else { put_str(0, "false") }
+        put_str(0, ",\"version\":\"2.4.0-alpha.1\",\"os\":")
+        if hos == 0 { put_str(0, "\"windows\"") } else { put_str(0, "\"linux\"") }
+        put_str(0, ",\"arch\":")
+        if hos == 2 { put_str(0, "\"aarch64\"") } else { put_str(0, "\"x86_64\"") }
+        put_str(0, ",\"avon_home\":")
+        put_json_str(s, home, hlen)
+        put_str(0, ",\"stdlib_ok\":")
+        if stdlib_ok { put_str(0, "true") } else { put_str(0, "false") }
+        put_str(0, ",\"av_toml\":")
+        if has_toml { put_str(0, "true") } else { put_str(0, "false") }
+        put_str(0, ",\"av_lock\":")
+        if has_lock { put_str(0, "true") } else { put_str(0, "false") }
+        put_str(0, ",\"checks\":[")
+        put_str(0, "{\"name\":\"compiler\",\"ok\":true,\"detail\":\"avon 2.4.0-alpha.1 (stage3-modular-self-hosted, 22 modules, custom native backends)\"},")
+        put_str(0, "{\"name\":\"host\",\"ok\":true,\"detail\":")
+        if hos == 2 { put_str(0, "\"linux-arm64 (aarch64-linux-elf64)\"") }
+        else if hos == 1 { put_str(0, "\"linux-x64 (x86_64-linux-elf64)\"") }
+        else { put_str(0, "\"windows-x64 (x86_64-windows-pe32+)\"") }
+        put_str(0, "},{\"name\":\"stdlib\",\"ok\":")
+        if stdlib_ok { put_str(0, "true") } else { put_str(0, "false") }
+        put_str(0, ",\"detail\":\"")
+        put_u64(s, 0, std_ok)
+        put_str(0, "/4 sentinel modules resolved (24 modules total)\"},")
+        put_str(0, "{\"name\":\"av_toml\",\"ok\":true,\"detail\":")
+        if has_toml { put_str(0, "\"av.toml detected\"") } else { put_str(0, "\"no av.toml in current directory\"") }
+        put_str(0, "},{\"name\":\"av_lock\",\"ok\":true,\"detail\":")
+        if has_lock { put_str(0, "\"av.lock detected\"") } else { put_str(0, "\"no av.lock in current directory\"") }
+        put_str(0, "}]}\n")
+        return true
+    }
+
+    put_str(0, "AVON Toolchain Doctor (v2.4.0-alpha.1)\n")
+    put_str(0, "------------------------------\n")
+    put_str(0, "[ok] compiler:   avon 2.4.0-alpha.1 (stage3-modular-self-hosted, 22 modules, custom native backends)\n")
+    if hos == 2 {
+        put_str(0, "[ok] host:       linux-arm64 (aarch64-linux-elf64)\n")
+    } else if hos == 1 {
+        put_str(0, "[ok] host:       linux-x64 (x86_64-linux-elf64)\n")
+    } else {
+        put_str(0, "[ok] host:       windows-x64 (x86_64-windows-pe32+)\n")
+    }
+    if cl > 0 {
+        put_str(0, "[ok] cwd:        ")
+        put_bytes(0, cwd, cl)
+        put_nl(0)
+    }
+    put_str(0, "[ok] targets:    7/7 built-in (run 'av target list')\n")
+    if stdlib_ok {
         put_str(0, "[ok] stdlib:     4/4 sentinel modules resolved (io, alloc, hal, json; 24 modules total)\n")
     } else {
         put_str(0, "[warn] stdlib:   only ")
         put_u64(s, 0, std_ok)
         put_str(0, "/4 sentinel modules resolved (set AVON_STD or run inside project/install tree)\n")
     }
-    if file_exists_str("av.toml") {
+    if has_toml {
         put_str(0, "[ok] project:    av.toml detected\n")
     } else {
         put_str(0, "[info] project:  no av.toml in current directory\n")
     }
-    if file_exists_str("av.lock") {
+    if has_lock {
         put_str(0, "[ok] lockfile:   av.lock detected\n")
     } else {
         put_str(0, "[info] lockfile: no av.lock in current directory\n")
@@ -435,8 +492,11 @@ pub fn load_av_toml_deps(s: i64) {
     parse_av_toml_prof(s, true, false, true, 0, 0)
 }
 
-pub fn run_one_test(path_p: i64, path_len: i64, release_mode: bool) -> bool {
+pub fn run_one_test_ex(path_p: i64, path_len: i64, release_mode: bool, json_mode: bool, out_rc_p: i64, out_ms_p: i64) -> bool {
+    let t0 = __time_now_ms()
+    i64_set(out_rc_p, 0, 1)
     let s = state_init()
+    if json_mode { gset(s, 1776, 1) }
     if release_mode { gset(s, 1240, 1) }
     load_av_toml_deps(s)
     __mem_copy(gget(s, 432), path_p, path_len)
@@ -450,59 +510,115 @@ pub fn run_one_test(path_p: i64, path_len: i64, release_mode: bool) -> bool {
         __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
         gset(s, 456, __str_len(rt))
     }
+    mut compile_ok = true
     if !has_av_ext(gget(s, 432), gget(s, 440)) {
         diag_err(s, "E001", "test file must have the '.av' extension")
-        return false
+        compile_ok = false
     }
-    if !parse_program(s) { return false }
-    if !sem_check(s) { return false }
-    if !ir_lower(s) { return false }
-    if !opt_run(s) { return false }
-    if gget(s, 1536) == 2 {
-        if !codegen_arm64(s) { return false }
-        if !elf_arm64_build(s) { return false }
-    } else if gget(s, 1536) == 1 {
-        if !codegen_x64(s) { return false }
-        if !elf_build(s) { return false }
-    } else {
-        if !codegen_x64(s) { return false }
-        if !pe_build(s) { return false }
+    if compile_ok && !parse_program(s) { compile_ok = false }
+    if compile_ok && !sem_check(s) { compile_ok = false }
+    if compile_ok && !ir_lower(s) { compile_ok = false }
+    if compile_ok && !opt_run(s) { compile_ok = false }
+    if compile_ok {
+        if gget(s, 1536) == 2 {
+            if !codegen_arm64(s) || !elf_arm64_build(s) { compile_ok = false }
+        } else if gget(s, 1536) == 1 {
+            if !codegen_x64(s) || !elf_build(s) { compile_ok = false }
+        } else {
+            if !codegen_x64(s) || !pe_build(s) { compile_ok = false }
+        }
     }
-    if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+    if compile_ok && __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
         diag_err(s, "E009", "unable to write test executable")
+        compile_ok = false
+    }
+    if !compile_ok {
+        let dt_err = __time_now_ms() - t0
+        if dt_err < 0 { i64_set(out_ms_p, 0, 0) } else { i64_set(out_ms_p, 0, dt_err) }
+        if !json_mode {
+            put_str(1, "[FAIL] ")
+            put_bytes(1, path_p, path_len)
+            put_str(1, " (compile error)\n")
+        }
         return false
     }
-    let rc = __run_exe(gget(s, 448), gget(s, 456))
+    mut rc: i64 = 0
+    if json_mode {
+        let cmd = __mem_alloc(512)
+        let cp = __mem_alloc(8)
+        i64_set(cp, 0, 0)
+        if gget(s, 1536) == 0 {
+            ob_put_str(cmd, cp, 510, "cmd /c \"\"av_run_tmp.exe\" > \"av_test_out.tmp\" 2>&1\"")
+        } else {
+            ob_put_str(cmd, cp, 510, "./av_run_tmp > av_test_out.tmp 2>&1")
+        }
+        rc = __run_exe(cmd, i64_get(cp, 0))
+        let tout = "av_test_out.tmp"
+        __file_delete(__str_ptr(tout), __str_len(tout))
+    } else {
+        rc = __run_exe(gget(s, 448), gget(s, 456))
+    }
     __file_delete(gget(s, 448), gget(s, 456))
+    let dt = __time_now_ms() - t0
+    if dt < 0 { i64_set(out_ms_p, 0, 0) } else { i64_set(out_ms_p, 0, dt) }
+    i64_set(out_rc_p, 0, rc)
     if rc == 0 {
-        put_str(0, "[PASS] ")
-        put_bytes(0, path_p, path_len)
-        put_nl(0)
+        if !json_mode {
+            put_str(0, "[PASS] ")
+            put_bytes(0, path_p, path_len)
+            put_nl(0)
+        }
         return true
     }
-    put_str(1, "[FAIL] ")
-    put_bytes(1, path_p, path_len)
-    put_str(1, " (exit=")
-    put_u64(s, 1, rc)
-    put_str(1, ")\n")
+    if !json_mode {
+        put_str(1, "[FAIL] ")
+        put_bytes(1, path_p, path_len)
+        put_str(1, " (exit=")
+        put_u64(s, 1, rc)
+        put_str(1, ")\n")
+    }
     return false
 }
 
-pub fn test_walk(path_p: i64, path_len: i64, release_mode: bool, passed_p: i64, total_p: i64) {
+pub fn test_record(trec: i64, tpaths: i64, tused_p: i64, total_p: i64, passed_p: i64, path_p: i64, path_len: i64, ok: bool, rc: i64, ms: i64) {
+    let idx = i64_get(total_p, 0)
+    i64_set(total_p, 0, idx + 1)
+    if ok { i64_set(passed_p, 0, i64_get(passed_p, 0) + 1) }
+    if idx < 512 {
+        let used = i64_get(tused_p, 0)
+        mut poff = used
+        if used + path_len + 1 <= 65536 {
+            __mem_copy(tpaths + used, path_p, path_len)
+            u8_set(tpaths + used, path_len, 0)
+            i64_set(tused_p, 0, used + path_len + 1)
+        } else {
+            poff = 0
+        }
+        let rp = trec + __bit_shl(idx, 5)
+        i64_set(rp, 0, poff)
+        i64_set(rp, 8, path_len)
+        if ok { i64_set(rp, 16, 1) } else { i64_set(rp, 16, 0) }
+        i64_set(rp, 24, __bit_or(__bit_and(rc, 4294967295), __bit_shl(ms, 32)))
+    }
+}
+
+pub fn test_walk_ex(path_p: i64, path_len: i64, release_mode: bool, json_mode: bool, passed_p: i64, total_p: i64, trec: i64, tpaths: i64, tused_p: i64) {
     let attrs = __file_attrs(path_p, path_len)
     if attrs < 0 {
-        i64_set(total_p, 0, i64_get(total_p, 0) + 1)
-        put_str(1, "[FAIL] path not found: ")
-        put_bytes(1, path_p, path_len)
-        put_nl(1)
+        test_record(trec, tpaths, tused_p, total_p, passed_p, path_p, path_len, false, 1, 0)
+        if !json_mode {
+            put_str(1, "[FAIL] path not found: ")
+            put_bytes(1, path_p, path_len)
+            put_nl(1)
+        }
         return
     }
     if __bit_and(attrs, 16) == 0 {
         if has_av_ext(path_p, path_len) {
-            i64_set(total_p, 0, i64_get(total_p, 0) + 1)
-            if run_one_test(path_p, path_len, release_mode) {
-                i64_set(passed_p, 0, i64_get(passed_p, 0) + 1)
-            }
+            let rc_p = __mem_alloc(8)
+            let ms_p = __mem_alloc(8)
+            let ok = run_one_test_ex(path_p, path_len, release_mode, json_mode, rc_p, ms_p)
+            test_record(trec, tpaths, tused_p, total_p, passed_p, path_p, path_len, ok, i64_get(rc_p, 0), i64_get(ms_p, 0))
         }
         return
     }
@@ -524,11 +640,11 @@ pub fn test_walk(path_p: i64, path_len: i64, release_mode: bool, passed_p: i64, 
         if u8_get(lbuf, i) == 10 {
             let elen = i - st
             if elen > 0 {
-                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
+                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, ".av-cache") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
                 if !skip {
                     __mem_copy(child, pat, plen)
                     __mem_copy(child + plen, lbuf + st, elen)
-                    test_walk(child, plen + elen, release_mode, passed_p, total_p)
+                    test_walk_ex(child, plen + elen, release_mode, json_mode, passed_p, total_p, trec, tpaths, tused_p)
                 }
             }
             st = i + 1
@@ -601,7 +717,7 @@ pub fn fmt_walk(path_p: i64, path_len: i64, check_only: bool, changed_p: i64) ->
         if u8_get(lbuf, i) == 10 {
             let elen = i - st
             if elen > 0 {
-                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
+                let skip = str_eq_buf(lbuf + st, elen, ".git") || str_eq_buf(lbuf + st, elen, ".av-cache") || str_eq_buf(lbuf + st, elen, "build") || str_eq_buf(lbuf + st, elen, "dist") || str_eq_buf(lbuf + st, elen, "node_modules")
                 if !skip {
                     __mem_copy(child, pat, plen)
                     __mem_copy(child + plen, lbuf + st, elen)
@@ -700,6 +816,1748 @@ pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
     return cmd_new_tpl(name_p, name_len, 0)
 }
 
+pub fn cache_is_ident_ch(c: i64) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+}
+
+pub fn cache_man_bytes(man: i64, mpos_p: i64, cap: i64, p: i64, n: i64) -> bool {
+    let pos = i64_get(mpos_p, 0)
+    if pos + n > cap { return false }
+    if n > 0 { __mem_copy(man + pos, p, n) }
+    i64_set(mpos_p, 0, pos + n)
+    return true
+}
+
+pub fn cache_man_str(man: i64, mpos_p: i64, cap: i64, msg: str) -> bool {
+    return cache_man_bytes(man, mpos_p, cap, __str_ptr(msg), __str_len(msg))
+}
+
+pub fn cache_man_i64(man: i64, mpos_p: i64, cap: i64, v: i64) -> bool {
+    let pos = i64_get(mpos_p, 0)
+    if pos + 8 > cap { return false }
+    i64_set(man, pos, v)
+    i64_set(mpos_p, 0, pos + 8)
+    return true
+}
+
+pub fn cache_resolve_import(s: i64, src: i64, seg_offs: i64, seg_lens: i64, scnt: i64, cur_p: i64, cur_plen: i64, root_p: i64, root_plen: i64, pbuf: i64) -> i64 {
+    mut plen: i64 = 0
+    let s0_off = i64_get(seg_offs, 0)
+    let s0_len = i64_get(seg_lens, 0)
+    if str_eq_buf(src + s0_off, s0_len, "std") && scnt >= 2 {
+        let s1_off = i64_get(seg_offs, 8)
+        let s1_len = i64_get(seg_lens, 8)
+        let sbuf = __mem_alloc(256)
+        mut slen: i64 = 0
+        if str_eq_buf(src + s1_off, s1_len, "io") {
+            let sub = "io/io.av"
+            __mem_copy(sbuf, __str_ptr(sub), 8); slen = 8
+        } else if str_eq_buf(src + s1_off, s1_len, "math") {
+            let sub = "math/math.av"
+            __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+        } else if str_eq_buf(src + s1_off, s1_len, "string") {
+            let sub = "strings/string.av"
+            __mem_copy(sbuf, __str_ptr(sub), 17); slen = 17
+        } else if str_eq_buf(src + s1_off, s1_len, "array") {
+            let sub = "array/array.av"
+            __mem_copy(sbuf, __str_ptr(sub), 14); slen = 14
+        } else if str_eq_buf(src + s1_off, s1_len, "fs") {
+            let sub = "filesystem/fs.av"
+            __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
+        } else if str_eq_buf(src + s1_off, s1_len, "path") {
+            let sub = "path/path.av"
+            __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+        } else if str_eq_buf(src + s1_off, s1_len, "collections") {
+            let sub = "collections/collections.av"
+            __mem_copy(sbuf, __str_ptr(sub), 26); slen = 26
+        } else if str_eq_buf(src + s1_off, s1_len, "env") {
+            let sub = "env/env.av"
+            __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+        } else if str_eq_buf(src + s1_off, s1_len, "time") {
+            let sub = "time/time.av"
+            __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+        } else if str_eq_buf(src + s1_off, s1_len, "memory") {
+            let sub = "memory/memory.av"
+            __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
+        } else if str_eq_buf(src + s1_off, s1_len, "process") {
+            let sub = "process/process.av"
+            __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
+        } else if str_eq_buf(src + s1_off, s1_len, "net") {
+            let sub = "networking/net.av"
+            __mem_copy(sbuf, __str_ptr(sub), 17); slen = 17
+        } else if str_eq_buf(src + s1_off, s1_len, "http") {
+            let sub = "networking/http.av"
+            __mem_copy(sbuf, __str_ptr(sub), 18); slen = 18
+        } else if str_eq_buf(src + s1_off, s1_len, "thread") {
+            let sub = "concurrency/thread.av"
+            __mem_copy(sbuf, __str_ptr(sub), 21); slen = 21
+        } else if str_eq_buf(src + s1_off, s1_len, "sync") {
+            let sub = "sync/sync.av"
+            __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+        } else if str_eq_buf(src + s1_off, s1_len, "crypto") {
+            let sub = "crypto/crypto.av"
+            __mem_copy(sbuf, __str_ptr(sub), 16); slen = 16
+        } else if str_eq_buf(src + s1_off, s1_len, "ffi") {
+            let sub = "ffi/ffi.av"
+            __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+        } else if str_eq_buf(src + s1_off, s1_len, "alloc") {
+            let sub = "alloc/alloc.av"
+            __mem_copy(sbuf, __str_ptr(sub), 14); slen = 14
+        } else if str_eq_buf(src + s1_off, s1_len, "gpio") {
+            let sub = "gpio/gpio.av"
+            __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+        } else if str_eq_buf(src + s1_off, s1_len, "i2c") {
+            let sub = "i2c/i2c.av"
+            __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+        } else if str_eq_buf(src + s1_off, s1_len, "spi") {
+            let sub = "spi/spi.av"
+            __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+        } else if str_eq_buf(src + s1_off, s1_len, "uart") {
+            let sub = "uart/uart.av"
+            __mem_copy(sbuf, __str_ptr(sub), 12); slen = 12
+        } else if str_eq_buf(src + s1_off, s1_len, "hal") {
+            let sub = "hal/hal.av"
+            __mem_copy(sbuf, __str_ptr(sub), 10); slen = 10
+        } else {
+            __mem_copy(sbuf, src + s1_off, s1_len); slen = s1_len
+            u8_set(sbuf, slen, 47); slen = slen + 1
+            __mem_copy(sbuf + slen, src + s1_off, s1_len); slen = slen + s1_len
+            __mem_copy(sbuf + slen, __str_ptr(".av"), 3); slen = slen + 3
+        }
+        return resolve_std_mod(sbuf, slen, pbuf)
+    }
+    if dep_lookup(s, src + s0_off, s0_len) >= 0 {
+        let did = dep_lookup(s, src + s0_off, s0_len)
+        let dp = dep_at(s, did)
+        let d_path = i64_get(dp, 16)
+        let d_plen = i64_get(dp, 24)
+        __mem_copy(pbuf, d_path, d_plen)
+        mut base_len = d_plen
+        if base_len > 0 && u8_get(pbuf, base_len - 1) != 47 && u8_get(pbuf, base_len - 1) != 92 {
+            u8_set(pbuf, base_len, 47)
+            base_len = base_len + 1
+        }
+        if scnt == 1 {
+            __mem_copy(pbuf + base_len, __str_ptr("src/"), 4)
+            __mem_copy(pbuf + base_len + 4, src + s0_off, s0_len)
+            __mem_copy(pbuf + base_len + 4 + s0_len, __str_ptr(".av"), 3)
+            plen = base_len + 4 + s0_len + 3
+            if __file_attrs(pbuf, plen) < 0 {
+                __mem_copy(pbuf + base_len, __str_ptr("src/lib.av"), 10)
+                plen = base_len + 10
+                if __file_attrs(pbuf, plen) < 0 {
+                    __mem_copy(pbuf + base_len, src + s0_off, s0_len)
+                    __mem_copy(pbuf + base_len + s0_len, __str_ptr(".av"), 3)
+                    plen = base_len + s0_len + 3
+                }
+            }
+        } else {
+            __mem_copy(pbuf + base_len, __str_ptr("src/"), 4)
+            mut rlen3 = base_len + 4
+            mut k: i64 = 1
+            while k < scnt {
+                if k > 1 { u8_set(pbuf, rlen3, 47); rlen3 = rlen3 + 1 }
+                let so = i64_get(seg_offs, __bit_shl(k, 3))
+                let sl = i64_get(seg_lens, __bit_shl(k, 3))
+                __mem_copy(pbuf + rlen3, src + so, sl)
+                rlen3 = rlen3 + sl
+                k = k + 1
+            }
+            __mem_copy(pbuf + rlen3, __str_ptr(".av"), 3)
+            plen = rlen3 + 3
+            if __file_attrs(pbuf, plen) < 0 {
+                rlen3 = base_len
+                k = 1
+                while k < scnt {
+                    if k > 1 { u8_set(pbuf, rlen3, 47); rlen3 = rlen3 + 1 }
+                    let so = i64_get(seg_offs, __bit_shl(k, 3))
+                    let sl = i64_get(seg_lens, __bit_shl(k, 3))
+                    __mem_copy(pbuf + rlen3, src + so, sl)
+                    rlen3 = rlen3 + sl
+                    k = k + 1
+                }
+                __mem_copy(pbuf + rlen3, __str_ptr(".av"), 3)
+                plen = rlen3 + 3
+            }
+        }
+        return plen
+    }
+    let dlen = mod_dir_len(cur_p, cur_plen)
+    if dlen > 0 { __mem_copy(pbuf, cur_p, dlen); plen = dlen }
+    mut k: i64 = 0
+    while k < scnt {
+        if k > 0 { u8_set(pbuf, plen, 47); plen = plen + 1 }
+        let so = i64_get(seg_offs, __bit_shl(k, 3))
+        let sl = i64_get(seg_lens, __bit_shl(k, 3))
+        __mem_copy(pbuf + plen, src + so, sl)
+        plen = plen + sl
+        k = k + 1
+    }
+    __mem_copy(pbuf + plen, __str_ptr(".av"), 3)
+    plen = plen + 3
+    if __file_attrs(pbuf, plen) < 0 {
+        let rdlen = mod_dir_len(root_p, root_plen)
+        mut rlen2: i64 = 0
+        if rdlen > 0 { __mem_copy(pbuf, root_p, rdlen); rlen2 = rdlen }
+        k = 0
+        while k < scnt {
+            if k > 0 { u8_set(pbuf, rlen2, 47); rlen2 = rlen2 + 1 }
+            let so = i64_get(seg_offs, __bit_shl(k, 3))
+            let sl = i64_get(seg_lens, __bit_shl(k, 3))
+            __mem_copy(pbuf + rlen2, src + so, sl)
+            rlen2 = rlen2 + sl
+            k = k + 1
+        }
+        __mem_copy(pbuf + rlen2, __str_ptr(".av"), 3)
+        plen = rlen2 + 3
+    }
+    return plen
+}
+
+pub fn cache_add_file(paths: i64, poffs: i64, plens: i64, pcnt_p: i64, pused_p: i64, p: i64, n: i64) -> bool {
+    if n <= 0 || n >= 1020 { return false }
+    let cnt = i64_get(pcnt_p, 0)
+    mut i: i64 = 0
+    while i < cnt {
+        if i64_get(plens, __bit_shl(i, 3)) == n {
+            if mem_eq(paths + i64_get(poffs, __bit_shl(i, 3)), p, n) { return true }
+        }
+        i = i + 1
+    }
+    if cnt >= 256 { return false }
+    let used = i64_get(pused_p, 0)
+    if used + n + 1 > 65536 { return false }
+    __mem_copy(paths + used, p, n)
+    u8_set(paths + used, n, 0)
+    i64_set(poffs, __bit_shl(cnt, 3), used)
+    i64_set(plens, __bit_shl(cnt, 3), n)
+    i64_set(pcnt_p, 0, cnt + 1)
+    i64_set(pused_p, 0, used + n + 1)
+    return true
+}
+
+pub fn cache_mem_eq64(p1: i64, p2: i64, n: i64) -> bool {
+    mut i: i64 = 0
+    while i + 8 <= n {
+        if __mem_load_i64(p1, i) != __mem_load_i64(p2, i) { return false }
+        i = i + 8
+    }
+    while i < n {
+        if __mem_load_u8(p1, i) != __mem_load_u8(p2, i) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn cache_fast_hash64(buf: i64, len: i64) -> i64 {
+    mut h: i64 = 1469598103934665603
+    mut i: i64 = 0
+    while i + 8 <= len {
+        let w = __mem_load_i64(buf, i)
+        h = __bit_xor(h, w)
+        let hm = __bit_and(h, 281474976710655)
+        h = __bit_xor(__bit_shl(hm, 13) + hm, __bit_shr(h, 17))
+        i = i + 8
+    }
+    while i < len {
+        let b = __mem_load_u8(buf, i)
+        h = __bit_xor(h, b)
+        let hm2 = __bit_and(h, 281474976710655)
+        h = __bit_shl(hm2, 5) + hm2
+        i = i + 1
+    }
+    return h
+}
+
+pub fn cache_self_info(fbuf: i64, out_sz_p: i64, out_h64_p: i64) {
+    let self_p = __mem_alloc(1024)
+    let self_l = __arg_copy(0, self_p, 1020)
+    let self_sz = __file_size(self_p, self_l)
+    i64_set(out_sz_p, 0, self_sz)
+    mut h64: i64 = 0
+    if self_sz > 0 {
+        let shdr = __file_read(self_p, self_l, fbuf, 4096)
+        if shdr > 0 { h64 = cache_fast_hash64(fbuf, shdr) }
+    }
+    i64_set(out_h64_p, 0, h64)
+}
+
+pub fn cache_compute_cfg_hex(s: i64, hex_out: i64) -> bool {
+    let man_cap = 2048
+    let man = __mem_alloc(man_cap)
+    let mpos_p = __mem_alloc(8)
+    i64_set(mpos_p, 0, 0)
+    if !cache_man_str(man, mpos_p, man_cap, "CFG-2.4.0-alpha.1") { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 728)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1536)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1240)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1920)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1880)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1776)) { return false }
+    mut out_is_bin: i64 = 0
+    if gget(s, 728) == 0 && gget(s, 1536) == 5 && gget(s, 456) >= 4 {
+        if str_eq_buf(gget(s, 448) + gget(s, 456) - 4, 4, ".bin") { out_is_bin = 1 }
+    }
+    if !cache_man_i64(man, mpos_p, man_cap, out_is_bin) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 440)) { return false }
+    if !cache_man_bytes(man, mpos_p, man_cap, gget(s, 432), gget(s, 440)) { return false }
+    let ktab = __mem_alloc(512)
+    let wbuf = __mem_alloc(512)
+    let blk = __mem_alloc(64)
+    let dig = __mem_alloc(32)
+    sha256_init_k(ktab)
+    macho_sha256(man, i64_get(mpos_p, 0), dig, ktab, wbuf, blk)
+    mut hi: i64 = 0
+    while hi < 32 {
+        let b = u8_get(dig, hi)
+        u8_set(hex_out, hi * 2, hex_nibble_ch(__bit_shr(b, 4)))
+        u8_set(hex_out, hi * 2 + 1, hex_nibble_ch(__bit_and(b, 15)))
+        hi = hi + 1
+    }
+    return true
+}
+
+pub fn cache_compute_key(s: i64, hex_out: i64, idx_buf: i64, idx_len_p: i64) -> bool {
+    i64_set(idx_len_p, 0, 0)
+    let man_cap = 65536
+    let man = __mem_alloc(man_cap)
+    let mpos_p = __mem_alloc(8)
+    i64_set(mpos_p, 0, 0)
+    let ktab = __mem_alloc(512)
+    let wbuf = __mem_alloc(512)
+    let blk = __mem_alloc(64)
+    let dig = __mem_alloc(32)
+    sha256_init_k(ktab)
+
+    let fbuf_cap = 2097152
+    let fbuf = __mem_alloc(fbuf_cap)
+
+    if !cache_man_str(man, mpos_p, man_cap, "AVON-CACHE-2.4.0-alpha.1") { return false }
+    let self_sz_p = __mem_alloc(8)
+    let self_h64_p = __mem_alloc(8)
+    cache_self_info(fbuf, self_sz_p, self_h64_p)
+    let self_sz = i64_get(self_sz_p, 0)
+    let self_h64 = i64_get(self_h64_p, 0)
+    if !cache_man_i64(man, mpos_p, man_cap, self_sz) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, self_h64) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 728)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1536)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1240)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1920)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1880)) { return false }
+    if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1776)) { return false }
+    mut out_is_bin: i64 = 0
+    if gget(s, 728) == 0 && gget(s, 1536) == 5 && gget(s, 456) >= 4 {
+        if str_eq_buf(gget(s, 448) + gget(s, 456) - 4, 4, ".bin") { out_is_bin = 1 }
+    }
+    if !cache_man_i64(man, mpos_p, man_cap, out_is_bin) { return false }
+
+    let tname = "av.toml"
+    let tlen = __file_read(__str_ptr(tname), 7, fbuf, 16384)
+    mut toml_h64: i64 = 0
+    if tlen >= 0 {
+        toml_h64 = cache_fast_hash64(fbuf, tlen)
+        macho_sha256(fbuf, tlen, dig, ktab, wbuf, blk)
+        if !cache_man_str(man, mpos_p, man_cap, "TOML") { return false }
+        if !cache_man_i64(man, mpos_p, man_cap, tlen) { return false }
+        if !cache_man_bytes(man, mpos_p, man_cap, dig, 32) { return false }
+    } else {
+        if !cache_man_str(man, mpos_p, man_cap, "NOTOML") { return false }
+    }
+
+    let paths = __mem_alloc(65536)
+    let poffs = __mem_alloc(2048)
+    let plens = __mem_alloc(2048)
+    let fsizes = __mem_alloc(2048)
+    let fh64s = __mem_alloc(2048)
+    let pcnt_p = __mem_alloc(8)
+    let pused_p = __mem_alloc(8)
+    i64_set(pcnt_p, 0, 0)
+    i64_set(pused_p, 0, 0)
+
+    if !cache_add_file(paths, poffs, plens, pcnt_p, pused_p, gget(s, 432), gget(s, 440)) { return false }
+    let root_p = paths + i64_get(poffs, 0)
+    let root_plen = i64_get(plens, 0)
+
+    let seg_offs = __mem_alloc(128)
+    let seg_lens = __mem_alloc(128)
+    let imp_pbuf = __mem_alloc(1024)
+
+    mut vi: i64 = 0
+    while vi < i64_get(pcnt_p, 0) {
+        let vp = paths + i64_get(poffs, __bit_shl(vi, 3))
+        let vlen = i64_get(plens, __bit_shl(vi, 3))
+        let fsz = __file_size(vp, vlen)
+        if fsz < 0 || fsz > fbuf_cap - 4 { return false }
+        let rlen = __file_read(vp, vlen, fbuf, fbuf_cap)
+        if rlen < 0 { return false }
+        i64_set(fsizes, __bit_shl(vi, 3), rlen)
+        i64_set(fh64s, __bit_shl(vi, 3), cache_fast_hash64(fbuf, rlen))
+        macho_sha256(fbuf, rlen, dig, ktab, wbuf, blk)
+        if !cache_man_i64(man, mpos_p, man_cap, vlen) { return false }
+        if !cache_man_bytes(man, mpos_p, man_cap, vp, vlen) { return false }
+        if !cache_man_i64(man, mpos_p, man_cap, rlen) { return false }
+        if !cache_man_bytes(man, mpos_p, man_cap, dig, 32) { return false }
+
+        mut depth: i64 = 0
+        mut at_stmt = true
+        mut i: i64 = 0
+        while i < rlen {
+            let c = u8_get(fbuf, i)
+            if c == 47 && i + 1 < rlen {
+                let c2 = u8_get(fbuf, i + 1)
+                if c2 == 47 {
+                    i = i + 2
+                    while i < rlen && u8_get(fbuf, i) != 10 { i = i + 1 }
+                    if i < rlen { i = i + 1 }
+                    at_stmt = true
+                    continue
+                }
+                if c2 == 42 {
+                    mut bdep: i64 = 1
+                    i = i + 2
+                    while i < rlen && bdep > 0 {
+                        let bc = u8_get(fbuf, i)
+                        if bc == 47 && i + 1 < rlen && u8_get(fbuf, i + 1) == 42 {
+                            bdep = bdep + 1; i = i + 2
+                        } else if bc == 42 && i + 1 < rlen && u8_get(fbuf, i + 1) == 47 {
+                            bdep = bdep - 1; i = i + 2
+                        } else { i = i + 1 }
+                    }
+                    continue
+                }
+            }
+            if c == 114 && i + 1 < rlen && u8_get(fbuf, i + 1) == 34 {
+                i = i + 2
+                while i < rlen && u8_get(fbuf, i) != 34 { i = i + 1 }
+                if i < rlen { i = i + 1 }
+                at_stmt = false
+                continue
+            }
+            if c == 34 {
+                if i + 2 < rlen && u8_get(fbuf, i + 1) == 34 && u8_get(fbuf, i + 2) == 34 {
+                    i = i + 3
+                    while i + 2 < rlen {
+                        if u8_get(fbuf, i) == 34 && u8_get(fbuf, i + 1) == 34 && u8_get(fbuf, i + 2) == 34 {
+                            i = i + 3
+                            break
+                        }
+                        i = i + 1
+                    }
+                } else {
+                    i = i + 1
+                    while i < rlen {
+                        let sc = u8_get(fbuf, i)
+                        if sc == 92 { i = i + 2 }
+                        else if sc == 34 { i = i + 1; break }
+                        else { i = i + 1 }
+                    }
+                }
+                at_stmt = false
+                continue
+            }
+            if c == 39 {
+                i = i + 1
+                while i < rlen {
+                    let sc = u8_get(fbuf, i)
+                    if sc == 92 { i = i + 2 }
+                    else if sc == 39 { i = i + 1; break }
+                    else { i = i + 1 }
+                }
+                at_stmt = false
+                continue
+            }
+            if c == 32 || c == 9 {
+                i = i + 1
+                continue
+            }
+            if c == 10 || c == 13 || c == 59 {
+                i = i + 1
+                at_stmt = true
+                continue
+            }
+            if c == 123 {
+                depth = depth + 1
+                i = i + 1
+                at_stmt = true
+                continue
+            }
+            if c == 125 {
+                if depth > 0 { depth = depth - 1 }
+                i = i + 1
+                at_stmt = true
+                continue
+            }
+            if at_stmt && depth == 0 && i + 7 <= rlen && str_eq_buf(fbuf + i, 6, "import") && (u8_get(fbuf, i + 6) == 32 || u8_get(fbuf, i + 6) == 9) {
+                i = i + 6
+                mut scnt: i64 = 0
+                loop {
+                    while i < rlen && (u8_get(fbuf, i) == 32 || u8_get(fbuf, i) == 9) { i = i + 1 }
+                    let seg_s = i
+                    while i < rlen && cache_is_ident_ch(u8_get(fbuf, i)) { i = i + 1 }
+                    let seg_l = i - seg_s
+                    if seg_l <= 0 || scnt >= 16 { break }
+                    i64_set(seg_offs, __bit_shl(scnt, 3), seg_s)
+                    i64_set(seg_lens, __bit_shl(scnt, 3), seg_l)
+                    scnt = scnt + 1
+                    while i < rlen && (u8_get(fbuf, i) == 32 || u8_get(fbuf, i) == 9) { i = i + 1 }
+                    if i < rlen && u8_get(fbuf, i) == 46 { i = i + 1 } else { break }
+                }
+                if scnt > 0 {
+                    let rplen = cache_resolve_import(s, fbuf, seg_offs, seg_lens, scnt, vp, vlen, root_p, root_plen, imp_pbuf)
+                    if rplen <= 0 { return false }
+                    if !cache_add_file(paths, poffs, plens, pcnt_p, pused_p, imp_pbuf, rplen) { return false }
+                }
+                at_stmt = false
+                continue
+            }
+            if cache_is_ident_ch(c) {
+                while i < rlen && cache_is_ident_ch(u8_get(fbuf, i)) { i = i + 1 }
+            } else {
+                i = i + 1
+            }
+            at_stmt = false
+        }
+        vi = vi + 1
+    }
+
+    macho_sha256(man, i64_get(mpos_p, 0), dig, ktab, wbuf, blk)
+    mut hi: i64 = 0
+    while hi < 32 {
+        let b = u8_get(dig, hi)
+        u8_set(hex_out, hi * 2, hex_nibble_ch(__bit_shr(b, 4)))
+        u8_set(hex_out, hi * 2 + 1, hex_nibble_ch(__bit_and(b, 15)))
+        hi = hi + 1
+    }
+
+    if idx_buf != 0 {
+        let cnt = i64_get(pcnt_p, 0)
+        i64_set(idx_buf, 0, 1096173912)
+        __mem_copy(idx_buf + 8, hex_out, 64)
+        i64_set(idx_buf, 72, self_sz)
+        i64_set(idx_buf, 80, self_h64)
+        i64_set(idx_buf, 88, tlen)
+        i64_set(idx_buf, 96, toml_h64)
+        i64_set(idx_buf, 104, cnt)
+        mut ipos: i64 = 112
+        mut k: i64 = 0
+        while k < cnt {
+            let vp = paths + i64_get(poffs, __bit_shl(k, 3))
+            let vlen = i64_get(plens, __bit_shl(k, 3))
+            let alen = align_up(vlen, 8)
+            if ipos + 24 + alen > 65536 {
+                ipos = 0
+                break
+            }
+            i64_set(idx_buf, ipos, vlen)
+            i64_set(idx_buf, ipos + 8, i64_get(fsizes, __bit_shl(k, 3)))
+            i64_set(idx_buf, ipos + 16, i64_get(fh64s, __bit_shl(k, 3)))
+            __mem_copy(idx_buf + ipos + 24, vp, vlen)
+            ipos = ipos + 24 + alen
+            k = k + 1
+        }
+        i64_set(idx_len_p, 0, ipos)
+    }
+    return true
+}
+
+pub fn cache_write_idx(cfg_hex: i64, idx_buf: i64, idx_len: i64) {
+    if idx_len <= 0 { return }
+    let cd = ".av-cache"
+    let _dc = __dir_create(__str_ptr(cd), 9)
+    let cp = __mem_alloc(256)
+    let clen = cache_make_path(cfg_hex, ".idx", cp)
+    let _wi = __file_write(cp, clen, idx_buf, idx_len)
+}
+
+pub fn cache_try_idx_hit(s: i64, cfg_hex: i64) -> bool {
+    let cp = __mem_alloc(256)
+    let ilen = cache_make_path(cfg_hex, ".idx", cp)
+    let ibuf = __mem_alloc(65536)
+    let rlen = __file_read(cp, ilen, ibuf, 65536)
+    if rlen < 112 || i64_get(ibuf, 0) != 1096173912 { return false }
+
+    let fbuf_cap = 2097152
+    let fbuf = __mem_alloc(fbuf_cap)
+    let self_sz_p = __mem_alloc(8)
+    let self_h64_p = __mem_alloc(8)
+    cache_self_info(fbuf, self_sz_p, self_h64_p)
+    if i64_get(ibuf, 72) != i64_get(self_sz_p, 0) { return false }
+    if i64_get(ibuf, 80) != i64_get(self_h64_p, 0) { return false }
+
+    let tname = "av.toml"
+    let tlen = __file_read(__str_ptr(tname), 7, fbuf, 16384)
+    if tlen != i64_get(ibuf, 88) { return false }
+    if tlen >= 0 {
+        if cache_fast_hash64(fbuf, tlen) != i64_get(ibuf, 96) { return false }
+    }
+
+    let cnt = i64_get(ibuf, 104)
+    if cnt <= 0 || cnt > 256 { return false }
+    mut ipos: i64 = 112
+    mut k: i64 = 0
+    while k < cnt {
+        if ipos + 24 > rlen { return false }
+        let plen = i64_get(ibuf, ipos)
+        let exp_fsz = i64_get(ibuf, ipos + 8)
+        let exp_h64 = i64_get(ibuf, ipos + 16)
+        let alen = align_up(plen, 8)
+        if plen <= 0 || ipos + 24 + alen > rlen { return false }
+        let vp = ibuf + ipos + 24
+        let fsz = __file_size(vp, plen)
+        if fsz != exp_fsz || fsz < 0 || fsz > fbuf_cap - 4 { return false }
+        let frn = __file_read(vp, plen, fbuf, fbuf_cap)
+        if frn != exp_fsz { return false }
+        if cache_fast_hash64(fbuf, frn) != exp_h64 { return false }
+        ipos = ipos + 24 + alen
+        k = k + 1
+    }
+    return cache_try_hit(s, ibuf + 8)
+}
+
+pub fn cache_light_init() -> i64 {
+    let s = __mem_alloc(4096)
+    gset(s, 408, __mem_alloc(256))
+    gset(s, 432, __mem_alloc(1024))
+    gset(s, 448, __mem_alloc(1024))
+    gset(s, 768, __mem_alloc(1024))
+    gset(s, 1536, host_detect_os())
+    gset(s, 1784, __mem_alloc(32768))
+    gset(s, 1824, __mem_alloc(8192))
+    gset(s, 1840, __mem_alloc(32768))
+    return s
+}
+
+pub fn cache_make_path(hex: i64, ext: str, out_p: i64) -> i64 {
+    let pfx = ".av-cache/"
+    __mem_copy(out_p, __str_ptr(pfx), 10)
+    __mem_copy(out_p + 10, hex, 64)
+    let el = __str_len(ext)
+    __mem_copy(out_p + 74, __str_ptr(ext), el)
+    return 74 + el
+}
+
+pub fn cache_emit_json_ok(s: i64, is_build: bool) {
+    put_str(0, "{\"ok\":true,\"version\":\"2.4.0-alpha.1\",\"file\":")
+    put_json_str(s, gget(s, 432), gget(s, 440))
+    if is_build {
+        put_str(0, ",\"output\":")
+        put_json_str(s, gget(s, 448), gget(s, 456))
+        put_str(0, ",\"bytes\":")
+        put_u64(s, 0, gget(s, 424))
+    }
+    put_str(0, ",\"errors\":0,\"warnings\":0,\"diagnostics\":[],\"cached\":true}\n")
+}
+
+pub fn cache_try_hit(s: i64, hex: i64) -> bool {
+    let cp = __mem_alloc(256)
+    if gget(s, 728) != 0 {
+        let clen = cache_make_path(hex, ".chk", cp)
+        let chk = __mem_alloc(16)
+        let rn = __file_read(cp, clen, chk, 16)
+        if rn >= 2 && u8_get(chk, 0) == 79 && u8_get(chk, 1) == 75 {
+            if gget(s, 1776) == 2 {
+                cache_emit_json_ok(s, false)
+            } else {
+                put_str(0, "Checked ")
+                put_bytes(0, gget(s, 432), gget(s, 440))
+                put_str(0, " (OK) [cached]\n")
+            }
+            return true
+        }
+        return false
+    }
+    let mpath_len = cache_make_path(hex, ".meta", cp)
+    let mbuf = __mem_alloc(64)
+    let mrn = __file_read(cp, mpath_len, mbuf, 64)
+    if mrn < 7 || !str_eq_buf(mbuf, 6, "bytes=") { return false }
+    mut exp_sz: i64 = 0
+    mut mi: i64 = 6
+    mut has_d = false
+    while mi < mrn {
+        let ch = u8_get(mbuf, mi)
+        if ch >= 48 && ch <= 57 {
+            exp_sz = exp_sz * 10 + (ch - 48)
+            has_d = true
+            mi = mi + 1
+        } else { break }
+    }
+    if !has_d || exp_sz <= 0 { return false }
+    let bpath_len = cache_make_path(hex, ".bin", cp)
+    let bsz = __file_size(cp, bpath_len)
+    if bsz != exp_sz { return false }
+    mut bbuf = gget(s, 416)
+    if bbuf == 0 || bsz > 4194304 { bbuf = __mem_alloc(bsz + 16) }
+    let brn = __file_read(cp, bpath_len, bbuf, bsz)
+    if brn != bsz { return false }
+    mut need_write = true
+    let out_sz = __file_size(gget(s, 448), gget(s, 456))
+    if out_sz == bsz {
+        let obuf = __mem_alloc(bsz + 16)
+        let orn = __file_read(gget(s, 448), gget(s, 456), obuf, bsz)
+        if orn == bsz && cache_mem_eq64(obuf, bbuf, bsz) { need_write = false }
+    }
+    if need_write {
+        if __file_write(gget(s, 448), gget(s, 456), bbuf, bsz) < 0 {
+            diag_err(s, "E009", "unable to write output executable")
+            fail_exit(s)
+        }
+    }
+    gset(s, 424, bsz)
+    if gget(s, 1776) == 2 {
+        cache_emit_json_ok(s, true)
+    } else {
+        put_str(0, "Compiled ")
+        put_bytes(0, gget(s, 432), gget(s, 440))
+        put_str(0, " -> ")
+        put_bytes(0, gget(s, 448), gget(s, 456))
+        put_str(0, " (")
+        put_u64(s, 0, bsz)
+        put_str(0, " bytes, cached)\n")
+    }
+    return true
+}
+
+pub fn cache_store(s: i64, hex: i64) {
+    let cd = ".av-cache"
+    let _dc = __dir_create(__str_ptr(cd), 9)
+    let cp = __mem_alloc(256)
+    if gget(s, 728) != 0 {
+        if gget(s, 464) == 0 && gget(s, 1872) == 0 {
+            let clen = cache_make_path(hex, ".chk", cp)
+            let ok_s = "OK\n"
+            let _wc = __file_write(cp, clen, __str_ptr(ok_s), 3)
+        }
+        return
+    }
+    let blen = gget(s, 424)
+    let bpath_len = cache_make_path(hex, ".bin", cp)
+    if __file_write(cp, bpath_len, gget(s, 416), blen) < 0 { return }
+    let mbuf = __mem_alloc(64)
+    mut mpos: i64 = buf_put_str(mbuf, 0, "bytes=")
+    mpos = buf_put_u64(mbuf, mpos, blen)
+    u8_set(mbuf, mpos, 10); mpos = mpos + 1
+    let mpath_len = cache_make_path(hex, ".meta", cp)
+    let _wm = __file_write(cp, mpath_len, mbuf, mpos)
+}
+
+pub fn inspect_put_mod_file(s: i64, mid: i64) {
+    if gget(s, 1192) > 0 && mid >= 0 && mid < gget(s, 1192) {
+        let mp = mod_at(s, mid)
+        put_json_str(s, gget(s, 1216) + i64_get(mp, 0), i64_get(mp, 8))
+    } else {
+        put_json_str(s, gget(s, 432), gget(s, 440))
+    }
+}
+
+pub fn inspect_add_unsafe(ureg: i64, ucnt_p: i64, udet: i64, udlen_p: i64, mid: i64, ln: i64, cl: i64, kind_id: i64, dp: i64, dlen: i64) {
+    let cnt = i64_get(ucnt_p, 0)
+    if cnt >= 2048 { return }
+    let used = i64_get(udlen_p, 0)
+    mut doff = used
+    mut dlen2 = dlen
+    if used + dlen2 + 1 <= 65536 {
+        if dlen2 > 0 { __mem_copy(udet + used, dp, dlen2) }
+        u8_set(udet + used, dlen2, 0)
+        i64_set(udlen_p, 0, used + dlen2 + 1)
+    } else {
+        doff = 0
+        dlen2 = 0
+    }
+    let up = ureg + __bit_shl(cnt, 6)
+    i64_set(up, 0, mid)
+    i64_set(up, 8, ln)
+    i64_set(up, 16, cl)
+    i64_set(up, 24, kind_id)
+    i64_set(up, 32, doff)
+    i64_set(up, 40, dlen2)
+    i64_set(ucnt_p, 0, cnt + 1)
+}
+
+pub fn inspect_add_unsafe_str(ureg: i64, ucnt_p: i64, udet: i64, udlen_p: i64, mid: i64, ln: i64, cl: i64, kind_id: i64, msg: str) {
+    inspect_add_unsafe(ureg, ucnt_p, udet, udlen_p, mid, ln, cl, kind_id, __str_ptr(msg), __str_len(msg))
+}
+
+pub fn inspect_walk_expr(s: i64, idx: i64, mid: i64, ureg: i64, ucnt_p: i64, udet: i64, udlen_p: i64) {
+    if idx < 0 { return }
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    let ln = i64_get(p, 8)
+    let cl = i64_get(p, 16)
+    if k == 10 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_expr(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_expr(s, i64_get(p, 40), mid, ureg, ucnt_p, udet, udlen_p)
+        return
+    }
+    if k == 11 {
+        inspect_walk_expr(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+        return
+    }
+    if k == 12 {
+        let dty = i64_get(p, 24)
+        if ty_is_ptr(s, dty) {
+            let db = __mem_alloc(256)
+            let dp = __mem_alloc(8)
+            i64_set(dp, 0, 0)
+            ob_put_str(db, dp, 250, "as ")
+            lsp_fmt_type(s, dty, db, dp, 250, 0)
+            inspect_add_unsafe(ureg, ucnt_p, udet, udlen_p, mid, ln, cl, 3, db, i64_get(dp, 0))
+        }
+        inspect_walk_expr(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+        return
+    }
+    if k == 21 || k == 49 || k == 28 || k == 32 || k == 52 {
+        if k == 21 {
+            let tag = __bit_and(i64_get(p, 56), 65535)
+            if __bit_and(tag, 32768) != 0 {
+                let iid = __bit_and(tag, 32767)
+                if (iid >= 1 && iid <= 6) || iid == 34 || iid == 64 || iid == 65 {
+                    inspect_add_unsafe(ureg, ucnt_p, udet, udlen_p, mid, ln, cl, 6, gget(s, 0) + i64_get(p, 32), i64_get(p, 24))
+                }
+            }
+        }
+        if k == 28 { inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p) }
+        let ameta = i64_get(p, 48)
+        let astart = __bit_and(ameta, 4294967295)
+        let argc = __bit_shr(ameta, 32)
+        let ca = gget(s, 136)
+        mut ai: i64 = 0
+        while ai < argc {
+            inspect_walk_expr(s, i64_get(ca, __bit_shl(astart + ai, 3)), mid, ureg, ucnt_p, udet, udlen_p)
+            ai = ai + 1
+        }
+        return
+    }
+    if k == 25 {
+        let astart = i64_get(p, 24)
+        let cnt = i64_get(p, 32)
+        let is_rep = i64_get(p, 48)
+        let ca = gget(s, 136)
+        mut n = cnt
+        if is_rep != 0 { n = 1 }
+        mut ai: i64 = 0
+        while ai < n {
+            inspect_walk_expr(s, i64_get(ca, __bit_shl(astart + ai, 3)), mid, ureg, ucnt_p, udet, udlen_p)
+            ai = ai + 1
+        }
+        return
+    }
+    if k == 26 || k == 30 || k == 36 || k == 38 || k == 39 || k == 40 || k == 41 || k == 42 || k == 44 || k == 45 || k == 47 || k == 48 {
+        if k == 26 { inspect_walk_expr(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p) }
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        return
+    }
+    if k == 29 {
+        let fstart = i64_get(p, 32)
+        let fcnt = i64_get(p, 40)
+        mut fi: i64 = 0
+        while fi < fcnt {
+            inspect_walk_expr(s, i64_get(fin_at(s, fstart + fi), 16), mid, ureg, ucnt_p, udet, udlen_p)
+            fi = fi + 1
+        }
+        return
+    }
+    if k == 33 {
+        let astart = i64_get(p, 24)
+        let cnt = i64_get(p, 32)
+        let ca = gget(s, 136)
+        mut ai: i64 = 0
+        while ai < cnt {
+            inspect_walk_expr(s, i64_get(ca, __bit_shl(astart + ai, 3)), mid, ureg, ucnt_p, udet, udlen_p)
+            ai = ai + 1
+        }
+        return
+    }
+    if k == 35 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        let astart = i64_get(p, 32)
+        let acnt = i64_get(p, 40)
+        mut i: i64 = 0
+        while i < acnt {
+            let ap = arm_at(s, astart + i)
+            let w56 = i64_get(ap, 56)
+            let is_blk = __bit_and(w56, 1)
+            let guard = __bit_shr(w56, 1) - 1
+            if guard >= 0 { inspect_walk_expr(s, guard, mid, ureg, ucnt_p, udet, udlen_p) }
+            if is_blk != 0 { inspect_walk_stmt(s, i64_get(ap, 32), mid, ureg, ucnt_p, udet, udlen_p) }
+            else { inspect_walk_expr(s, i64_get(ap, 32), mid, ureg, ucnt_p, udet, udlen_p) }
+            i = i + 1
+        }
+        return
+    }
+    if k == 46 {
+        let op_ex = i64_get(p, 24)
+        let opty = ast_expr_ty(s, op_ex)
+        if ty_is_ptr(s, opty) {
+            inspect_add_unsafe_str(ureg, ucnt_p, udet, udlen_p, mid, ln, cl, 4, "raw pointer deref")
+        }
+        inspect_walk_expr(s, op_ex, mid, ureg, ucnt_p, udet, udlen_p)
+        return
+    }
+    if k == 53 {
+        inspect_add_unsafe_str(ureg, ucnt_p, udet, udlen_p, mid, ln, cl, 1, "unsafe { expr }")
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        return
+    }
+}
+
+pub fn inspect_walk_stmt(s: i64, idx: i64, mid: i64, ureg: i64, ucnt_p: i64, udet: i64, udlen_p: i64) {
+    if idx < 0 { return }
+    let p = ast_at(s, idx)
+    let k = i64_get(p, 0)
+    let ln = i64_get(p, 8)
+    let cl = i64_get(p, 16)
+    if k == 13 {
+        if i64_get(p, 48) != 0 {
+            inspect_add_unsafe_str(ureg, ucnt_p, udet, udlen_p, mid, ln, cl, 1, "unsafe { ... }")
+        }
+        let cnt = i64_get(p, 24)
+        let st = i64_get(p, 32)
+        let sl = gget(s, 72)
+        mut i: i64 = 0
+        while i < cnt {
+            inspect_walk_stmt(s, i64_get(sl, __bit_shl(st + i, 3)), mid, ureg, ucnt_p, udet, udlen_p)
+            i = i + 1
+        }
+        return
+    }
+    if k == 2 {
+        inspect_walk_expr(s, i64_get(p, 40), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 3 {
+        inspect_walk_expr(s, i64_get(p, 56), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 4 {
+        inspect_walk_expr(s, i64_get(p, 48), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 14 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_stmt(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_stmt(s, i64_get(p, 40), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 15 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_stmt(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 16 {
+        inspect_walk_stmt(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 17 {
+        let mp = ast_at(s, i64_get(p, 48))
+        inspect_walk_expr(s, i64_get(mp, 32), mid, ureg, ucnt_p, udet, udlen_p)
+        if i64_get(mp, 24) != 2 { inspect_walk_expr(s, i64_get(mp, 40), mid, ureg, ucnt_p, udet, udlen_p) }
+        inspect_walk_stmt(s, i64_get(p, 40), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 22 || k == 23 || k == 41 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 27 {
+        inspect_walk_expr(s, i64_get(p, 40), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_expr(s, i64_get(p, 48), mid, ureg, ucnt_p, udet, udlen_p)
+    } else if k == 31 {
+        let lhs = i64_get(p, 24)
+        let rhs = i64_get(p, 32)
+        if lhs >= 0 && i64_get(ast_at(s, lhs), 0) == 46 {
+            let lp = ast_at(s, lhs)
+            let op_ex = i64_get(lp, 24)
+            if ty_is_ptr(s, ast_expr_ty(s, op_ex)) {
+                inspect_add_unsafe_str(ureg, ucnt_p, udet, udlen_p, mid, i64_get(lp, 8), i64_get(lp, 16), 4, "raw pointer write")
+            }
+            inspect_walk_expr(s, op_ex, mid, ureg, ucnt_p, udet, udlen_p)
+            inspect_walk_expr(s, rhs, mid, ureg, ucnt_p, udet, udlen_p)
+        } else {
+            inspect_walk_expr(s, lhs, mid, ureg, ucnt_p, udet, udlen_p)
+            inspect_walk_expr(s, rhs, mid, ureg, ucnt_p, udet, udlen_p)
+        }
+    } else if k == 34 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        let astart = i64_get(p, 32)
+        let acnt = i64_get(p, 40)
+        mut i: i64 = 0
+        while i < acnt {
+            let ap = arm_at(s, astart + i)
+            let w56 = i64_get(ap, 56)
+            let is_blk = __bit_and(w56, 1)
+            let guard = __bit_shr(w56, 1) - 1
+            if guard >= 0 { inspect_walk_expr(s, guard, mid, ureg, ucnt_p, udet, udlen_p) }
+            if is_blk != 0 { inspect_walk_stmt(s, i64_get(ap, 32), mid, ureg, ucnt_p, udet, udlen_p) }
+            else { inspect_walk_expr(s, i64_get(ap, 32), mid, ureg, ucnt_p, udet, udlen_p) }
+            i = i + 1
+        }
+    } else if k == 43 {
+        inspect_walk_expr(s, i64_get(p, 24), mid, ureg, ucnt_p, udet, udlen_p)
+        inspect_walk_expr(s, i64_get(p, 32), mid, ureg, ucnt_p, udet, udlen_p)
+    }
+}
+
+pub fn cmd_inspect(s: i64, argc: i64) -> bool {
+    let tmp = gget(s, 768)
+    mut unsafe_only = false
+    mut json_mode = false
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--unsafe") { unsafe_only = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--json") { json_mode = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--format") {
+            i = i + 1
+            if i >= argc { diag_err(s, "E001", "missing format after '--format'"); return false }
+            let flen = __arg_copy(i, tmp, 1020)
+            if !str_eq_buf(tmp, flen, "json") { diag_err(s, "E001", "unsupported --format value (supported: json)"); return false }
+            json_mode = true
+            i = i + 1
+            continue
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            diag_err(s, "E001", "unknown flag passed to 'av inspect'")
+            return false
+        }
+        if gget(s, 440) != 0 {
+            diag_err(s, "E001", "only one input .av file is accepted")
+            return false
+        }
+        __mem_copy(gget(s, 432), tmp, alen)
+        gset(s, 440, alen)
+        i = i + 1
+    }
+    if json_mode { gset(s, 1776, 2) }
+    if gget(s, 440) == 0 {
+        if !parse_av_toml_prof(s, true, true, false, 0, 0) {
+            diag_err(s, "E001", "missing input .av source file")
+            fail_exit(s)
+        }
+    } else {
+        parse_av_toml_prof(s, true, false, false, 0, 0)
+    }
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "input file must have the '.av' extension")
+        fail_exit(s)
+    }
+    if !parse_program(s) { fail_exit(s) }
+    if !sem_check(s) { fail_exit(s) }
+
+    let src = gget(s, 0)
+    let fcnt = gget(s, 112)
+    let ureg = __mem_alloc(131072)
+    let ucnt_p = __mem_alloc(8)
+    let udet = __mem_alloc(65536)
+    let udlen_p = __mem_alloc(8)
+    i64_set(ucnt_p, 0, 0)
+    i64_set(udlen_p, 0, 0)
+
+    mut fi: i64 = 0
+    while fi < fcnt {
+        let fp = fn_at(s, fi)
+        let fmid = i64_get(fp, 96)
+        let fln = i64_get(fp, 56)
+        let fcl = i64_get(fp, 64)
+        let flen = i64_get(fp, 8)
+        let foff = i64_get(fp, 0)
+        if i64_get(fp, 48) == -2 {
+            let db = __mem_alloc(256)
+            let dp = __mem_alloc(8)
+            i64_set(dp, 0, 0)
+            ob_put_str(db, dp, 250, "extern \"C\" fn ")
+            ob_put_bytes(db, dp, 250, src + foff, flen)
+            inspect_add_unsafe(ureg, ucnt_p, udet, udlen_p, fmid, fln, fcl, 5, db, i64_get(dp, 0))
+        } else if i64_get(gget(s, 1720), __bit_shl(fi, 3)) != 0 {
+            let db = __mem_alloc(256)
+            let dp = __mem_alloc(8)
+            i64_set(dp, 0, 0)
+            ob_put_str(db, dp, 250, "unsafe fn ")
+            ob_put_bytes(db, dp, 250, src + foff, flen)
+            inspect_add_unsafe(ureg, ucnt_p, udet, udlen_p, fmid, fln, fcl, 2, db, i64_get(dp, 0))
+        }
+        if i64_get(fp, 48) >= 0 {
+            inspect_walk_stmt(s, i64_get(fp, 48), fmid, ureg, ucnt_p, udet, udlen_p)
+        }
+        fi = fi + 1
+    }
+
+    let ucnt = i64_get(ucnt_p, 0)
+    let tbuf = __mem_alloc(256)
+    let tpos_p = __mem_alloc(8)
+
+    if !json_mode {
+        put_str(0, "Inspect: ")
+        put_bytes(0, gget(s, 432), gget(s, 440))
+        put_str(0, " (structs=")
+        put_u64(s, 0, gget(s, 936))
+        put_str(0, ", enums=")
+        put_u64(s, 0, gget(s, 968))
+        put_str(0, ", fns=")
+        put_u64(s, 0, fcnt)
+        put_str(0, ", unsafe_regions=")
+        put_u64(s, 0, ucnt)
+        put_str(0, ")\n")
+        return true
+    }
+
+    put_str(0, "{\"ok\":true,\"version\":\"2.4.0-alpha.1\",\"file\":")
+    put_json_str(s, gget(s, 432), gget(s, 440))
+
+    if !unsafe_only {
+        put_str(0, ",\"imports\":[")
+        let mcnt = gget(s, 1192)
+        mut mi: i64 = 1
+        while mi < mcnt {
+            if mi > 1 { put_str(0, ",") }
+            inspect_put_mod_file(s, mi)
+            mi = mi + 1
+        }
+        put_str(0, "],\"structs\":[")
+        let scnt = gget(s, 936)
+        mut si: i64 = 0
+        while si < scnt {
+            if si > 0 { put_str(0, ",") }
+            let sp = struct_at(s, si)
+            let is_rc = struct_is_repr_c(s, si) != 0
+            mut sal: i64 = 8
+            if is_rc { sal = struct_align(s, si) }
+            put_str(0, "{\"name\":")
+            put_json_str(s, src + i64_get(sp, 0), i64_get(sp, 8))
+            put_str(0, ",\"pub\":")
+            if struct_is_pub(s, si) != 0 { put_str(0, "true") } else { put_str(0, "false") }
+            put_str(0, ",\"repr_c\":")
+            if is_rc { put_str(0, "true") } else { put_str(0, "false") }
+            put_str(0, ",\"size\":")
+            put_u64(s, 0, i64_get(sp, 40))
+            put_str(0, ",\"align\":")
+            put_u64(s, 0, sal)
+            put_str(0, ",\"file\":")
+            inspect_put_mod_file(s, struct_owner(s, si))
+            put_str(0, ",\"line\":")
+            put_u64(s, 0, i64_get(sp, 48))
+            put_str(0, ",\"col\":")
+            put_u64(s, 0, i64_get(sp, 56))
+            put_str(0, ",\"fields\":[")
+            let fs = i64_get(sp, 16)
+            let fc = i64_get(sp, 24)
+            mut fj: i64 = 0
+            while fj < fc {
+                if fj > 0 { put_str(0, ",") }
+                let flp = field_at(s, fs + fj)
+                let fty = i64_get(flp, 16)
+                mut fsz = ty_size(s, fty)
+                if is_rc { fsz = ty_c_size(s, fty) }
+                i64_set(tpos_p, 0, 0)
+                lsp_fmt_type(s, fty, tbuf, tpos_p, 250, 0)
+                put_str(0, "{\"name\":")
+                put_json_str(s, src + i64_get(flp, 0), i64_get(flp, 8))
+                put_str(0, ",\"type\":")
+                put_json_str(s, tbuf, i64_get(tpos_p, 0))
+                put_str(0, ",\"offset\":")
+                put_u64(s, 0, i64_get(flp, 24))
+                put_str(0, ",\"size\":")
+                put_u64(s, 0, fsz)
+                put_str(0, "}")
+                fj = fj + 1
+            }
+            put_str(0, "]}")
+            si = si + 1
+        }
+        put_str(0, "],\"enums\":[")
+        let ecnt = gget(s, 968)
+        mut ei: i64 = 0
+        while ei < ecnt {
+            if ei > 0 { put_str(0, ",") }
+            let ep = enum_at(s, ei)
+            put_str(0, "{\"name\":")
+            put_json_str(s, src + i64_get(ep, 0), i64_get(ep, 8))
+            put_str(0, ",\"pub\":")
+            if enum_is_pub(s, ei) != 0 { put_str(0, "true") } else { put_str(0, "false") }
+            put_str(0, ",\"size\":")
+            put_u64(s, 0, i64_get(ep, 40))
+            put_str(0, ",\"file\":")
+            inspect_put_mod_file(s, enum_owner(s, ei))
+            put_str(0, ",\"line\":")
+            put_u64(s, 0, i64_get(ep, 48))
+            put_str(0, ",\"col\":")
+            put_u64(s, 0, i64_get(ep, 56))
+            put_str(0, ",\"variants\":[")
+            let vs = i64_get(ep, 16)
+            let vc = i64_get(ep, 24)
+            mut vj: i64 = 0
+            while vj < vc {
+                if vj > 0 { put_str(0, ",") }
+                let vp = variant_at(s, vs + vj)
+                put_json_str(s, src + i64_get(vp, 0), i64_get(vp, 8))
+                vj = vj + 1
+            }
+            put_str(0, "]}")
+            ei = ei + 1
+        }
+        put_str(0, "],\"traits\":[")
+        let tcnt = gget(s, 1592)
+        mut ti: i64 = 0
+        while ti < tcnt {
+            if ti > 0 { put_str(0, ",") }
+            let trp = trait_at(s, ti)
+            put_str(0, "{\"name\":")
+            put_json_str(s, src + i64_get(trp, 0), i64_get(trp, 8))
+            put_str(0, ",\"pub\":")
+            if i64_get(trp, 40) != 0 { put_str(0, "true") } else { put_str(0, "false") }
+            put_str(0, ",\"file\":")
+            inspect_put_mod_file(s, i64_get(trp, 32))
+            put_str(0, ",\"line\":")
+            put_u64(s, 0, i64_get(trp, 48))
+            put_str(0, ",\"col\":")
+            put_u64(s, 0, i64_get(trp, 56))
+            put_str(0, "}")
+            ti = ti + 1
+        }
+        put_str(0, "],\"functions\":[")
+        mut fn_first = true
+        fi = 0
+        while fi < fcnt {
+            let fp = fn_at(s, fi)
+            let flen = i64_get(fp, 8)
+            if flen > 0 {
+                if !fn_first { put_str(0, ",") }
+                fn_first = false
+                put_str(0, "{\"name\":")
+                put_json_str(s, src + i64_get(fp, 0), flen)
+                put_str(0, ",\"pub\":")
+                if i64_get(fp, 104) != 0 { put_str(0, "true") } else { put_str(0, "false") }
+                put_str(0, ",\"unsafe\":")
+                if i64_get(gget(s, 1720), __bit_shl(fi, 3)) != 0 { put_str(0, "true") } else { put_str(0, "false") }
+                put_str(0, ",\"extern\":")
+                if i64_get(fp, 48) == -2 { put_str(0, "true") } else { put_str(0, "false") }
+                put_str(0, ",\"params\":[")
+                let ps = i64_get(fp, 16)
+                let pc = i64_get(fp, 24)
+                mut pi: i64 = 0
+                while pi < pc {
+                    if pi > 0 { put_str(0, ",") }
+                    let pp = param_at(s, ps + pi)
+                    i64_set(tpos_p, 0, 0)
+                    lsp_fmt_type(s, i64_get(pp, 16), tbuf, tpos_p, 250, 0)
+                    put_str(0, "{\"name\":")
+                    put_json_str(s, src + i64_get(pp, 0), i64_get(pp, 8))
+                    put_str(0, ",\"type\":")
+                    put_json_str(s, tbuf, i64_get(tpos_p, 0))
+                    put_str(0, "}")
+                    pi = pi + 1
+                }
+                i64_set(tpos_p, 0, 0)
+                lsp_fmt_type(s, i64_get(fp, 32), tbuf, tpos_p, 250, 0)
+                put_str(0, "],\"return_type\":")
+                put_json_str(s, tbuf, i64_get(tpos_p, 0))
+                put_str(0, ",\"file\":")
+                inspect_put_mod_file(s, i64_get(fp, 96))
+                put_str(0, ",\"line\":")
+                put_u64(s, 0, i64_get(fp, 56))
+                put_str(0, ",\"col\":")
+                put_u64(s, 0, i64_get(fp, 64))
+                put_str(0, "}")
+            }
+            fi = fi + 1
+        }
+        put_str(0, "]")
+    } else {
+        put_str(0, ",\"unsafe_count\":")
+        put_u64(s, 0, ucnt)
+    }
+
+    put_str(0, ",\"unsafe_regions\":[")
+    mut ui: i64 = 0
+    while ui < ucnt {
+        if ui > 0 { put_str(0, ",") }
+        let up = ureg + __bit_shl(ui, 6)
+        let kind_id = i64_get(up, 24)
+        put_str(0, "{\"file\":")
+        inspect_put_mod_file(s, i64_get(up, 0))
+        put_str(0, ",\"line\":")
+        put_u64(s, 0, i64_get(up, 8))
+        put_str(0, ",\"col\":")
+        put_u64(s, 0, i64_get(up, 16))
+        put_str(0, ",\"kind\":")
+        if kind_id == 1 { put_str(0, "\"unsafe_block\"") }
+        else if kind_id == 2 { put_str(0, "\"unsafe_fn\"") }
+        else if kind_id == 3 { put_str(0, "\"raw_ptr_cast\"") }
+        else if kind_id == 4 { put_str(0, "\"raw_ptr_deref\"") }
+        else if kind_id == 5 { put_str(0, "\"extern_c\"") }
+        else { put_str(0, "\"intrinsic\"") }
+        put_str(0, ",\"detail\":")
+        put_json_str(s, udet + i64_get(up, 32), i64_get(up, 40))
+        put_str(0, "}")
+        ui = ui + 1
+    }
+    put_str(0, "]}\n")
+    return true
+}
+
+pub fn guide_put_sec(s: i64, json_mode: bool, first_p: i64, title: str, content: str) {
+    if json_mode {
+        if i64_get(first_p, 0) == 0 { put_str(0, ",") }
+        i64_set(first_p, 0, 0)
+        put_str(0, "{\"title\":")
+        put_json_str(s, __str_ptr(title), __str_len(title))
+        put_str(0, ",\"content\":")
+        put_json_str(s, __str_ptr(content), __str_len(content))
+        put_str(0, "}")
+        return
+    }
+    put_str(0, "=== ")
+    put_str(0, title)
+    put_str(0, " ===\n")
+    put_str(0, content)
+    put_str(0, "\n\n")
+}
+
+pub fn cmd_guide(argc: i64) -> bool {
+    let s = __mem_alloc(4096)
+    gset(s, 408, __mem_alloc(256))
+    let tmp = __mem_alloc(1024)
+    let topic_buf = __mem_alloc(128)
+    mut tlen: i64 = 0
+    mut json_mode = false
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--json") { json_mode = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--format") {
+            i = i + 1
+            if i >= argc {
+                put_str(1, "error[E001]: missing format after '--format'\n")
+                return false
+            }
+            let flen = __arg_copy(i, tmp, 1020)
+            if !str_eq_buf(tmp, flen, "json") {
+                put_str(1, "error[E001]: unsupported --format value (supported: json)\n")
+                return false
+            }
+            json_mode = true
+            i = i + 1
+            continue
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            put_str(1, "error[E001]: unknown flag passed to 'av guide'\n")
+            return false
+        }
+        if tlen == 0 && alen < 120 {
+            __mem_copy(topic_buf, tmp, alen)
+            tlen = alen
+        }
+        i = i + 1
+    }
+    if tlen == 0 {
+        let def = "all"
+        __mem_copy(topic_buf, __str_ptr(def), 3)
+        tlen = 3
+    }
+    let is_all = str_eq_buf(topic_buf, tlen, "all")
+    let is_syn = str_eq_buf(topic_buf, tlen, "syntax")
+    let is_mem = str_eq_buf(topic_buf, tlen, "memory")
+    let is_err = str_eq_buf(topic_buf, tlen, "errors")
+    let is_ffi = str_eq_buf(topic_buf, tlen, "ffi")
+    let is_tgt = str_eq_buf(topic_buf, tlen, "targets")
+    let is_cli = str_eq_buf(topic_buf, tlen, "cli")
+    let is_got = str_eq_buf(topic_buf, tlen, "gotchas")
+    if !is_all && !is_syn && !is_mem && !is_err && !is_ffi && !is_tgt && !is_cli && !is_got {
+        if json_mode {
+            put_str(0, "{\"ok\":false,\"version\":\"2.4.0-alpha.1\",\"error\":\"unknown topic (supported: syntax, memory, errors, ffi, targets, cli, gotchas, all)\"}\n")
+        } else {
+            put_str(1, "error[E001]: unknown guide topic (supported: syntax, memory, errors, ffi, targets, cli, gotchas, all)\n")
+        }
+        return false
+    }
+    let first_p = __mem_alloc(8)
+    i64_set(first_p, 0, 1)
+    if json_mode {
+        put_str(0, "{\"ok\":true,\"version\":\"2.4.0-alpha.1\",\"topic\":")
+        put_json_str(s, topic_buf, tlen)
+        put_str(0, ",\"sections\":[")
+    }
+    if is_all || is_syn {
+        guide_put_sec(s, json_mode, first_p, "Syntax", "Bindings: 'let x = 1' (immutable), 'mut y = 2' (mutable, NOT 'let mut'). Semicolons optional. Functions: 'fn name(a: i64) -> i64 { return a }'. Types: struct + impl + trait + enum + Drop. Result<T, E> uses Ok(v) and Error(e) (not Err); Option<T> uses Some(v) and None.")
+    }
+    if is_all || is_mem {
+        guide_put_sec(s, json_mode, first_p, "Memory & I/O", "Ownership with move semantics and & / &mut borrow checking, RAII Drop, zero tracing GC. Default structs use uniform 8-byte scalar slots; add #[repr(C)] for natural-alignment C struct layout and exact sub-64-bit field loads/stores. Use std.fs::Mmap for zero-copy read-only file mapping (forbidden under --freestanding/thumbv7m/wasm32 with E115) and std.io::BufReader / BufWriter for 64 KiB buffered I/O.")
+    }
+    if is_all || is_err {
+        guide_put_sec(s, json_mode, first_p, "Common Diagnostics", "E021: narrow/signed cast mismatch -> use explicit 'as <type>'. E022: duplicate binding/discard -> rename or use distinct 'let _w1', 'let _w2'. E076: match expression arms must yield a value; statement match allows 'return'. E080: use of moved value -> borrow '&x'. E092: conflicting borrow -> limit '&mut'/'&' scope. E100: missing trait method. E110: unsafe op outside 'unsafe { ... }'. E115: OS feature unavailable on freestanding/wasm32.")
+    }
+    if is_all || is_ffi {
+        guide_put_sec(s, json_mode, first_p, "FFI & #[repr(C)]", "Import C symbols via 'extern \"C\" \"kernel32.dll\" { fn ... }' and call inside 'unsafe { ... }'. Annotate FFI structs with #[repr(C)] to match Clang ABI natural alignment and sub-64-bit field offsets. Cast references to integers via '(&x as *const T) as i64'.")
+    }
+    if is_all || is_tgt {
+        guide_put_sec(s, json_mode, first_p, "Built-In Targets", "7 native targets (standalone native codegen, zero CRT/libc): windows-x64 (PE32+), linux-x64 (static ELF64), linux-arm64 (static AArch64 ELF64), macos-arm64 (Mach-O + SHA-256 CodeSig), android-arm64 (16 KB aligned PIC .so), thumbv7m-none-eabi (Cortex-M3 ELF32/.bin, --freestanding), wasm32 (Wasm 1.0 MVP).")
+    }
+    if is_all || is_cli {
+        guide_put_sec(s, json_mode, first_p, "Agentic CLI & MCP", "Commands: 'av check --json', 'av build --json [--release] [--no-cache]', 'av test --json', 'av doctor --json', 'av inspect [--unsafe] --json <file.av>', 'av guide <topic> --json', 'av mcp' (stdio JSON-RPC 2.0 server with 6 tools), 'av fmt --check'. Incremental .av-cache/ skips unchanged builds in <20 ms.")
+    }
+    if is_all || is_got {
+        guide_put_sec(s, json_mode, first_p, "Critical Gotchas", "1) Use 'mut x = 1', never 'let mut'. 2) Result uses 'Error(e)', never 'Err(e)'. 3) No duplicate 'let _' in same scope; use '_w1', '_w2'. 4) '?' must be bound: 'let _w = f()?'. 5) Safety traps (overflow, div0, bounds, unwrap) stay ON in --release (exit 101). 6) compiler/**/*.av must remain Stage 2 compatible.")
+    }
+    if json_mode { put_str(0, "]}\n") }
+    return true
+}
+
+pub fn mcp_find_obj_key(buf: i64, len: i64, obj_start: i64, key: str) -> i64 {
+    if obj_start < 0 || obj_start >= len || u8_get(buf, obj_start) != 123 { return -1 }
+    let kp = __str_ptr(key)
+    let kl = __str_len(key)
+    mut depth: i64 = 0
+    mut i = obj_start
+    while i < len {
+        let ch = u8_get(buf, i)
+        if ch == 34 {
+            let s0 = i + 1
+            mut j = s0
+            while j < len {
+                let c2 = u8_get(buf, j)
+                if c2 == 92 { j = j + 2 }
+                else if c2 == 34 { break }
+                else { j = j + 1 }
+            }
+            if j >= len { return -1 }
+            let after = json_skip_ws(buf, len, j + 1)
+            if depth == 1 && after < len && u8_get(buf, after) == 58 {
+                if j - s0 == kl && mem_eq(buf + s0, kp, kl) {
+                    return json_skip_ws(buf, len, after + 1)
+                }
+            }
+            i = j + 1
+            continue
+        }
+        if ch == 123 || ch == 91 { depth = depth + 1 }
+        else if ch == 125 || ch == 93 {
+            depth = depth - 1
+            if depth <= 0 { return -1 }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+pub fn mcp_validate_json_obj(buf: i64, len: i64, start: i64) -> bool {
+    if start >= len || u8_get(buf, start) != 123 { return false }
+    mut depth: i64 = 0
+    mut i = start
+    while i < len {
+        let ch = u8_get(buf, i)
+        if ch == 34 {
+            i = i + 1
+            while i < len {
+                let c2 = u8_get(buf, i)
+                if c2 == 92 { i = i + 2 }
+                else if c2 == 34 { i = i + 1; break }
+                else { i = i + 1 }
+            }
+            if i > len { return false }
+            continue
+        }
+        if ch == 123 || ch == 91 { depth = depth + 1 }
+        else if ch == 125 || ch == 93 {
+            depth = depth - 1
+            if depth < 0 { return false }
+            if depth == 0 {
+                let rem = json_skip_ws(buf, len, i + 1)
+                return rem >= len
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+pub fn mcp_extract_id_raw(buf: i64, len: i64, start: i64, out: i64, cap: i64) -> i64 {
+    let vp = mcp_find_obj_key(buf, len, start, "id")
+    if vp < 0 || vp >= len { return -1 }
+    let ch = u8_get(buf, vp)
+    if ch == 34 {
+        mut j = vp + 1
+        while j < len {
+            let c2 = u8_get(buf, j)
+            if c2 == 92 { j = j + 2 }
+            else if c2 == 34 { j = j + 1; break }
+            else { j = j + 1 }
+        }
+        let n = j - vp
+        if n > cap { return -1 }
+        __mem_copy(out, buf + vp, n)
+        return n
+    }
+    if ch == 45 || (ch >= 48 && ch <= 57) {
+        mut j = vp + 1
+        while j < len {
+            let c2 = u8_get(buf, j)
+            if (c2 >= 48 && c2 <= 57) || c2 == 46 || c2 == 101 || c2 == 69 || c2 == 43 || c2 == 45 { j = j + 1 }
+            else { break }
+        }
+        let n = j - vp
+        if n > cap { return -1 }
+        __mem_copy(out, buf + vp, n)
+        return n
+    }
+    if vp + 4 <= len && str_eq_buf(buf + vp, 4, "null") {
+        __mem_copy(out, __str_ptr("null"), 4)
+        return 4
+    }
+    return -1
+}
+
+pub fn mcp_get_obj_bool(buf: i64, len: i64, obj_start: i64, key: str) -> bool {
+    let vp = mcp_find_obj_key(buf, len, obj_start, key)
+    if vp < 0 { return false }
+    return vp + 4 <= len && str_eq_buf(buf + vp, 4, "true")
+}
+
+pub fn mcp_get_obj_str(buf: i64, len: i64, obj_start: i64, key: str, out: i64, cap: i64) -> i64 {
+    let vp = mcp_find_obj_key(buf, len, obj_start, key)
+    if vp < 0 { return -1 }
+    return json_read_str_at(buf, len, vp, out, cap)
+}
+
+pub fn mcp_is_safe_arg(p: i64, n: i64) -> bool {
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(p, i)
+        if ch < 32 || ch == 34 || ch == 36 || ch == 38 || ch == 39 || ch == 59 || ch == 60 || ch == 62 || ch == 96 || ch == 124 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn mcp_send_err(id_p: i64, id_n: i64, code: i64, msg: str) {
+    let out = __mem_alloc(4096)
+    let pos_p = __mem_alloc(8)
+    i64_set(pos_p, 0, 0)
+    ob_put_str(out, pos_p, 4096, "{\"jsonrpc\":\"2.0\",\"id\":")
+    if id_n > 0 { ob_put_bytes(out, pos_p, 4096, id_p, id_n) }
+    else { ob_put_str(out, pos_p, 4096, "null") }
+    ob_put_str(out, pos_p, 4096, ",\"error\":{\"code\":")
+    ob_put_int(out, pos_p, 4096, code)
+    ob_put_str(out, pos_p, 4096, ",\"message\":")
+    ob_put_json_str(out, pos_p, 4096, __str_ptr(msg), __str_len(msg))
+    ob_put_str(out, pos_p, 4096, "}}\n")
+    __print_buf(0, out, i64_get(pos_p, 0))
+}
+
+pub fn mcp_run_self(hos: i64, seq: i64, args_p: i64, args_n: i64, out_buf: i64, out_cap: i64, out_len_p: i64) -> i64 {
+    let exe_p = __mem_alloc(1024)
+    let exe_n = __arg_copy(0, exe_p, 1020)
+    if hos == 0 {
+        mut ei: i64 = 0
+        while ei < exe_n {
+            if u8_get(exe_p, ei) == 47 { u8_set(exe_p, ei, 92) }
+            ei = ei + 1
+        }
+    }
+    let tmp_p = __mem_alloc(1024)
+    let tp_pos = __mem_alloc(8)
+    i64_set(tp_pos, 0, 0)
+    if hos == 0 {
+        let tenv = __mem_alloc(512)
+        let tl = __env_get(__str_ptr("TEMP"), 4, tenv, 500)
+        if tl > 0 {
+            ob_put_bytes(tmp_p, tp_pos, 1020, tenv, tl)
+            if u8_get(tenv, tl - 1) != 92 && u8_get(tenv, tl - 1) != 47 { ob_put_ch(tmp_p, tp_pos, 1020, 92) }
+        }
+        ob_put_str(tmp_p, tp_pos, 1020, "av_mcp_")
+        ob_put_int(tmp_p, tp_pos, 1020, seq)
+        ob_put_str(tmp_p, tp_pos, 1020, ".tmp")
+    } else {
+        ob_put_str(tmp_p, tp_pos, 1020, "/tmp/av_mcp_")
+        ob_put_int(tmp_p, tp_pos, 1020, seq)
+        ob_put_str(tmp_p, tp_pos, 1020, ".tmp")
+    }
+    let tmp_n = i64_get(tp_pos, 0)
+
+    let cmd = __mem_alloc(8192)
+    let cp = __mem_alloc(8)
+    i64_set(cp, 0, 0)
+    if hos == 0 {
+        ob_put_str(cmd, cp, 8190, "cmd /c \"\"")
+        ob_put_bytes(cmd, cp, 8190, exe_p, exe_n)
+        ob_put_str(cmd, cp, 8190, "\" ")
+        ob_put_bytes(cmd, cp, 8190, args_p, args_n)
+        ob_put_str(cmd, cp, 8190, " > \"")
+        ob_put_bytes(cmd, cp, 8190, tmp_p, tmp_n)
+        ob_put_str(cmd, cp, 8190, "\" 2>&1\"")
+    } else {
+        ob_put_str(cmd, cp, 8190, "\"")
+        ob_put_bytes(cmd, cp, 8190, exe_p, exe_n)
+        ob_put_str(cmd, cp, 8190, "\" ")
+        ob_put_bytes(cmd, cp, 8190, args_p, args_n)
+        ob_put_str(cmd, cp, 8190, " > \"")
+        ob_put_bytes(cmd, cp, 8190, tmp_p, tmp_n)
+        ob_put_str(cmd, cp, 8190, "\" 2>&1")
+    }
+    let rc = __run_exe(cmd, i64_get(cp, 0))
+    let rn = __file_read(tmp_p, tmp_n, out_buf, out_cap)
+    __file_delete(tmp_p, tmp_n)
+    if rn > 0 { i64_set(out_len_p, 0, rn) }
+    else { i64_set(out_len_p, 0, 0) }
+    return rc
+}
+
+pub fn cmd_mcp() {
+    let hos = host_detect_os()
+    let line = __mem_alloc(131072)
+    let id_buf = __mem_alloc(256)
+    let meth = __mem_alloc(256)
+    let tname = __mem_alloc(256)
+    let arg_f = __mem_alloc(2048)
+    let arg_o = __mem_alloc(2048)
+    let arg_t = __mem_alloc(256)
+    let cargs = __mem_alloc(4096)
+    let cap_p = __mem_alloc(8)
+    let child_out = __mem_alloc(262144)
+    let child_len_p = __mem_alloc(8)
+    let out_cap = 524288
+    let out = __mem_alloc(out_cap)
+    let pos_p = __mem_alloc(8)
+    mut seq: i64 = 0
+
+    loop {
+        let n = __stdin_read_line(line, 131070)
+        if n < 0 { break }
+        let start = json_skip_ws(line, n, 0)
+        if start >= n { continue }
+        if !mcp_validate_json_obj(line, n, start) {
+            mcp_send_err(0, 0, -32700, "Parse error")
+            continue
+        }
+        let id_n = mcp_extract_id_raw(line, n, start, id_buf, 250)
+        let mp = mcp_find_obj_key(line, n, start, "method")
+        mut m_n: i64 = -1
+        if mp >= 0 { m_n = json_read_str_at(line, n, mp, meth, 250) }
+        if m_n < 0 {
+            if id_n >= 0 { mcp_send_err(id_buf, id_n, -32600, "Invalid Request") }
+            continue
+        }
+        // Notifications have no 'id' -> emit no response
+        if id_n < 0 { continue }
+
+        if str_eq_buf(meth, m_n, "initialize") {
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_bytes(out, pos_p, out_cap, id_buf, id_n)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"avon-mcp\",\"version\":\"2.4.0-alpha.1\"}}}\n")
+            __print_buf(0, out, i64_get(pos_p, 0))
+            continue
+        }
+        if str_eq_buf(meth, m_n, "ping") {
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_bytes(out, pos_p, out_cap, id_buf, id_n)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{}}\n")
+            __print_buf(0, out, i64_get(pos_p, 0))
+            continue
+        }
+        if str_eq_buf(meth, m_n, "tools/list") {
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_bytes(out, pos_p, out_cap, id_buf, id_n)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"tools\":[")
+            ob_put_str(out, pos_p, out_cap, "{\"name\":\"avon_check\",\"description\":\"Type-check and borrow-check an AVON (.av) source file with structured JSON diagnostics and actionable hints.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"file\":{\"type\":\"string\"},\"deny_warnings\":{\"type\":\"boolean\"},\"no_cache\":{\"type\":\"boolean\"}},\"required\":[\"file\"]}},")
+            ob_put_str(out, pos_p, out_cap, "{\"name\":\"avon_build\",\"description\":\"Compile an AVON (.av) source file to a native binary or Wasm module.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"file\":{\"type\":\"string\"},\"output\":{\"type\":\"string\"},\"release\":{\"type\":\"boolean\"},\"target\":{\"type\":\"string\"},\"freestanding\":{\"type\":\"boolean\"},\"no_cache\":{\"type\":\"boolean\"}},\"required\":[\"file\"]}},")
+            ob_put_str(out, pos_p, out_cap, "{\"name\":\"avon_test\",\"description\":\"Run AVON test file(s) or directories and return JSON pass/fail summary.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"release\":{\"type\":\"boolean\"}},\"required\":[]}},")
+            ob_put_str(out, pos_p, out_cap, "{\"name\":\"avon_inspect\",\"description\":\"Inspect structs, enums, traits, functions, imports, and unsafe regions in an AVON (.av) file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"file\":{\"type\":\"string\"},\"unsafe_only\":{\"type\":\"boolean\"}},\"required\":[\"file\"]}},")
+            ob_put_str(out, pos_p, out_cap, "{\"name\":\"avon_guide\",\"description\":\"Return concise AVON language/CLI reference for a topic (syntax, memory, errors, ffi, targets, cli, gotchas, all).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\"}},\"required\":[\"topic\"]}},")
+            ob_put_str(out, pos_p, out_cap, "{\"name\":\"avon_doctor\",\"description\":\"Inspect AVON host toolchain, stdlib discovery, av.toml, and av.lock health.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"required\":[]}}")
+            ob_put_str(out, pos_p, out_cap, "]}}\n")
+            __print_buf(0, out, i64_get(pos_p, 0))
+            continue
+        }
+        if str_eq_buf(meth, m_n, "tools/call") {
+            let ppos = mcp_find_obj_key(line, n, start, "params")
+            if ppos < 0 {
+                mcp_send_err(id_buf, id_n, -32602, "Invalid params")
+                continue
+            }
+            let tn_n = mcp_get_obj_str(line, n, ppos, "name", tname, 250)
+            if tn_n <= 0 {
+                mcp_send_err(id_buf, id_n, -32602, "Missing tool name")
+                continue
+            }
+            let apos = mcp_find_obj_key(line, n, ppos, "arguments")
+            i64_set(cap_p, 0, 0)
+            if str_eq_buf(tname, tn_n, "avon_check") {
+                if apos < 0 { mcp_send_err(id_buf, id_n, -32602, "Missing arguments"); continue }
+                let fn_n = mcp_get_obj_str(line, n, apos, "file", arg_f, 2000)
+                if fn_n <= 0 || !mcp_is_safe_arg(arg_f, fn_n) { mcp_send_err(id_buf, id_n, -32602, "Missing or invalid 'file' parameter"); continue }
+                ob_put_str(cargs, cap_p, 4090, "check --json ")
+                if mcp_get_obj_bool(line, n, apos, "deny_warnings") { ob_put_str(cargs, cap_p, 4090, "--deny-warnings ") }
+                if mcp_get_obj_bool(line, n, apos, "no_cache") { ob_put_str(cargs, cap_p, 4090, "--no-cache ") }
+                ob_put_str(cargs, cap_p, 4090, "\"")
+                ob_put_bytes(cargs, cap_p, 4090, arg_f, fn_n)
+                ob_put_str(cargs, cap_p, 4090, "\"")
+            } else if str_eq_buf(tname, tn_n, "avon_build") {
+                if apos < 0 { mcp_send_err(id_buf, id_n, -32602, "Missing arguments"); continue }
+                let fn_n = mcp_get_obj_str(line, n, apos, "file", arg_f, 2000)
+                if fn_n <= 0 || !mcp_is_safe_arg(arg_f, fn_n) { mcp_send_err(id_buf, id_n, -32602, "Missing or invalid 'file' parameter"); continue }
+                ob_put_str(cargs, cap_p, 4090, "build --json ")
+                let on_n = mcp_get_obj_str(line, n, apos, "output", arg_o, 2000)
+                if on_n > 0 {
+                    if !mcp_is_safe_arg(arg_o, on_n) { mcp_send_err(id_buf, id_n, -32602, "Invalid 'output' parameter"); continue }
+                    ob_put_str(cargs, cap_p, 4090, "-o \"")
+                    ob_put_bytes(cargs, cap_p, 4090, arg_o, on_n)
+                    ob_put_str(cargs, cap_p, 4090, "\" ")
+                }
+                let tg_n = mcp_get_obj_str(line, n, apos, "target", arg_t, 250)
+                if tg_n > 0 {
+                    if !mcp_is_safe_arg(arg_t, tg_n) { mcp_send_err(id_buf, id_n, -32602, "Invalid 'target' parameter"); continue }
+                    ob_put_str(cargs, cap_p, 4090, "--target ")
+                    ob_put_bytes(cargs, cap_p, 4090, arg_t, tg_n)
+                    ob_put_str(cargs, cap_p, 4090, " ")
+                }
+                if mcp_get_obj_bool(line, n, apos, "release") { ob_put_str(cargs, cap_p, 4090, "--release ") }
+                if mcp_get_obj_bool(line, n, apos, "freestanding") { ob_put_str(cargs, cap_p, 4090, "--freestanding ") }
+                if mcp_get_obj_bool(line, n, apos, "no_cache") { ob_put_str(cargs, cap_p, 4090, "--no-cache ") }
+                ob_put_str(cargs, cap_p, 4090, "\"")
+                ob_put_bytes(cargs, cap_p, 4090, arg_f, fn_n)
+                ob_put_str(cargs, cap_p, 4090, "\"")
+            } else if str_eq_buf(tname, tn_n, "avon_test") {
+                ob_put_str(cargs, cap_p, 4090, "test --json")
+                if apos >= 0 {
+                    if mcp_get_obj_bool(line, n, apos, "release") { ob_put_str(cargs, cap_p, 4090, " --release") }
+                    let pn_n = mcp_get_obj_str(line, n, apos, "path", arg_f, 2000)
+                    if pn_n > 0 {
+                        if !mcp_is_safe_arg(arg_f, pn_n) { mcp_send_err(id_buf, id_n, -32602, "Invalid 'path' parameter"); continue }
+                        ob_put_str(cargs, cap_p, 4090, " \"")
+                        ob_put_bytes(cargs, cap_p, 4090, arg_f, pn_n)
+                        ob_put_str(cargs, cap_p, 4090, "\"")
+                    }
+                }
+            } else if str_eq_buf(tname, tn_n, "avon_inspect") {
+                if apos < 0 { mcp_send_err(id_buf, id_n, -32602, "Missing arguments"); continue }
+                let fn_n = mcp_get_obj_str(line, n, apos, "file", arg_f, 2000)
+                if fn_n <= 0 || !mcp_is_safe_arg(arg_f, fn_n) { mcp_send_err(id_buf, id_n, -32602, "Missing or invalid 'file' parameter"); continue }
+                ob_put_str(cargs, cap_p, 4090, "inspect --json ")
+                if mcp_get_obj_bool(line, n, apos, "unsafe_only") { ob_put_str(cargs, cap_p, 4090, "--unsafe ") }
+                ob_put_str(cargs, cap_p, 4090, "\"")
+                ob_put_bytes(cargs, cap_p, 4090, arg_f, fn_n)
+                ob_put_str(cargs, cap_p, 4090, "\"")
+            } else if str_eq_buf(tname, tn_n, "avon_guide") {
+                if apos < 0 { mcp_send_err(id_buf, id_n, -32602, "Missing arguments"); continue }
+                let tp_n = mcp_get_obj_str(line, n, apos, "topic", arg_t, 250)
+                if tp_n <= 0 || !mcp_is_safe_arg(arg_t, tp_n) { mcp_send_err(id_buf, id_n, -32602, "Missing or invalid 'topic' parameter"); continue }
+                ob_put_str(cargs, cap_p, 4090, "guide ")
+                ob_put_bytes(cargs, cap_p, 4090, arg_t, tp_n)
+                ob_put_str(cargs, cap_p, 4090, " --json")
+            } else if str_eq_buf(tname, tn_n, "avon_doctor") {
+                ob_put_str(cargs, cap_p, 4090, "doctor --json")
+            } else {
+                mcp_send_err(id_buf, id_n, -32602, "Unknown tool")
+                continue
+            }
+
+            seq = seq + 1
+            let rc = mcp_run_self(hos, seq, cargs, i64_get(cap_p, 0), child_out, 262140, child_len_p)
+            i64_set(pos_p, 0, 0)
+            ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
+            ob_put_bytes(out, pos_p, out_cap, id_buf, id_n)
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+            ob_put_json_str(out, pos_p, out_cap, child_out, i64_get(child_len_p, 0))
+            ob_put_str(out, pos_p, out_cap, "}],\"isError\":")
+            if rc != 0 { ob_put_str(out, pos_p, out_cap, "true") } else { ob_put_str(out, pos_p, out_cap, "false") }
+            ob_put_str(out, pos_p, out_cap, "}}\n")
+            __print_buf(0, out, i64_get(pos_p, 0))
+            continue
+        }
+
+        mcp_send_err(id_buf, id_n, -32601, "Method not found")
+    }
+}
+
 fn fail_exit(s: i64) {
     if gget(s, 1776) == 2 {
         emit_json_diags(s, false, false)
@@ -707,31 +2565,212 @@ fn fail_exit(s: i64) {
     __exit(1)
 }
 
+pub fn parse_build_check_run_args(s: i64, argc: i64) -> bool {
+    let tmp = gget(s, 768)
+    if gget(s, 736) == 0 {
+        mut pj: i64 = 2
+        while pj < argc {
+            let plen = __arg_copy(pj, tmp, 1020)
+            if str_eq_buf(tmp, plen, "--json") {
+                gset(s, 1776, 2)
+            } else if str_eq_buf(tmp, plen, "--format") && pj + 1 < argc {
+                let flen = __arg_copy(pj + 1, tmp, 1020)
+                if str_eq_buf(tmp, flen, "json") { gset(s, 1776, 2) }
+            }
+            pj = pj + 1
+        }
+    }
+
+    mut has_out = false
+    mut has_cli_tgt = false
+    let prof_buf = __mem_alloc(256)
+    mut prof_len: i64 = 0
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--deny-warnings") { gset(s, 1880, 1); i = i + 1; continue }
+        if gget(s, 736) == 0 {
+            if str_eq_buf(tmp, alen, "--no-cache") { gset(s, ST_NO_CACHE(), 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--json") { gset(s, 1776, 2); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--format") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing format name after '--format' (supported: json)")
+                    fail_exit(s)
+                }
+                let flen = __arg_copy(i, tmp, 1020)
+                if !str_eq_buf(tmp, flen, "json") {
+                    diag_err(s, "E001", "unsupported --format value (supported: json)")
+                    fail_exit(s)
+                }
+                gset(s, 1776, 2)
+                i = i + 1
+                continue
+            }
+        }
+        if str_eq_buf(tmp, alen, "--freestanding") {
+            if gget(s, 736) != 0 {
+                diag_err(s, "E001", "'--freestanding' binaries have no OS runtime and cannot be launched with 'av run'; use 'av build --freestanding'")
+                fail_exit(s)
+            }
+            gset(s, 1920, 1)
+            i = i + 1
+            continue
+        }
+        if str_eq_buf(tmp, alen, "--profile") {
+            i = i + 1
+            if i >= argc {
+                diag_err(s, "E001", "missing profile name after '--profile'")
+                fail_exit(s)
+            }
+            prof_len = __arg_copy(i, prof_buf, 250)
+            i = i + 1
+            continue
+        }
+        if gget(s, 728) == 0 && gget(s, 736) == 0 {
+            if str_eq_buf(tmp, alen, "-o") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing output path after '-o'")
+                    fail_exit(s)
+                }
+                let olen = __arg_copy(i, gget(s, 448), 1020)
+                gset(s, 456, olen)
+                has_out = true
+                i = i + 1
+                continue
+            }
+            if str_eq_buf(tmp, alen, "--target") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64)")
+                    fail_exit(s)
+                }
+                let tlen = __arg_copy(i, tmp, 1020)
+                let tid = parse_target_str(tmp, tlen)
+                if tid < 0 {
+                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64, thumbv7m-none-eabi, wasm32)")
+                    fail_exit(s)
+                }
+                gset(s, 1536, tid)
+                if tid == 5 { gset(s, 1920, 1) }
+                has_cli_tgt = true
+                i = i + 1
+                continue
+            }
+            if str_eq_buf(tmp, alen, "--release") { gset(s, 1240, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-tokens") { gset(s, 704, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-ast") { gset(s, 712, 1); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--emit-ir") { gset(s, 720, 1); i = i + 1; continue }
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            diag_err(s, "E001", "unknown flag passed to compiler command")
+            fail_exit(s)
+        }
+        if gget(s, 440) != 0 {
+            diag_err(s, "E001", "only one input .av file is accepted")
+            fail_exit(s)
+        }
+        __mem_copy(gget(s, 432), tmp, alen)
+        gset(s, 440, alen)
+        i = i + 1
+    }
+
+    if gget(s, 440) == 0 {
+        if !parse_av_toml_prof(s, has_out, true, has_cli_tgt, prof_buf, prof_len) {
+            diag_err(s, "E001", "missing input .av source file (and no av.toml found)")
+            fail_exit(s)
+        }
+        if gget(s, 456) != 0 { has_out = true }
+    } else {
+        parse_av_toml_prof(s, true, false, has_cli_tgt, prof_buf, prof_len)
+    }
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "input file must have the '.av' extension")
+        fail_exit(s)
+    }
+    if gget(s, 736) != 0 {
+        if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
+            let rt = "./av_run_tmp"
+            __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+            gset(s, 456, __str_len(rt))
+        } else {
+            let rt = "av_run_tmp.exe"
+            __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+            gset(s, 456, __str_len(rt))
+        }
+    } else if gget(s, 728) == 0 && !has_out {
+        make_default_out(s)
+    }
+    return true
+}
+
 fn main() {
-    let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v2.3.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|target|doctor|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v2.4.0-alpha.1 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|target|doctor|inspect|guide|mcp|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
-    let tmp = gget(s, 768)
-    let c1len = __arg_copy(1, tmp, 1020)
-    if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
-        if gget(s, 1536) == 2 {
-            put_str(0, "avon 2.3.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
-        } else if gget(s, 1536) == 1 {
-            put_str(0, "avon 2.3.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+    let ctmp = __mem_alloc(1024)
+    let c1len = __arg_copy(1, ctmp, 1020)
+    if str_eq_buf(ctmp, c1len, "--version") || str_eq_buf(ctmp, c1len, "version") {
+        let hos = host_detect_os()
+        if hos == 2 {
+            put_str(0, "avon 2.4.0-alpha.1 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
+        } else if hos == 1 {
+            put_str(0, "avon 2.4.0-alpha.1 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 2.3.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.4.0-alpha.1 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
-    if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v2.3.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--json]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+    if str_eq_buf(ctmp, c1len, "--help") || str_eq_buf(ctmp, c1len, "-h") || str_eq_buf(ctmp, c1len, "help") {
+        put_str(0, "AVON Compiler v2.4.0-alpha.1 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--no-cache] [--json]\n  av test    [--release] [--json] [<file.av | dir> ...]\n  av inspect [--unsafe] [--json] <file.av>\n  av guide   [<topic>] [--json]  (syntax|memory|errors|ffi|targets|cli|gotchas|all)\n  av mcp     (start native stdio JSON-RPC 2.0 MCP server)\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  [--json]  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
-    if str_eq_buf(tmp, c1len, "doctor") {
-        if !cmd_doctor(s) { __exit(1) }
+    if str_eq_buf(ctmp, c1len, "guide") {
+        if !cmd_guide(argc) { __exit(1) }
+        return
+    }
+    if str_eq_buf(ctmp, c1len, "mcp") {
+        cmd_mcp()
+        return
+    }
+    if str_eq_buf(ctmp, c1len, "doctor") {
+        let ds = cache_light_init()
+        mut doc_json = false
+        mut di: i64 = 2
+        while di < argc {
+            let dlen = __arg_copy(di, ctmp, 1020)
+            if str_eq_buf(ctmp, dlen, "--json") { doc_json = true }
+            else if str_eq_buf(ctmp, dlen, "--format") && di + 1 < argc {
+                di = di + 1
+                let flen = __arg_copy(di, ctmp, 1020)
+                if str_eq_buf(ctmp, flen, "json") { doc_json = true }
+            }
+            di = di + 1
+        }
+        if !cmd_doctor(ds, doc_json) { __exit(1) }
+        return
+    }
+    if str_eq_buf(ctmp, c1len, "check") || str_eq_buf(ctmp, c1len, "build") {
+        let cs = cache_light_init()
+        if str_eq_buf(ctmp, c1len, "check") { gset(cs, 728, 1) }
+        parse_build_check_run_args(cs, argc)
+        if gget(cs, ST_NO_CACHE()) == 0 && gget(cs, 704) == 0 && gget(cs, 712) == 0 && gget(cs, 720) == 0 && gget(cs, 440) > 0 {
+            let cfg_hex_fast = __mem_alloc(64)
+            if cache_compute_cfg_hex(cs, cfg_hex_fast) {
+                if cache_try_idx_hit(cs, cfg_hex_fast) { return }
+            }
+        }
+    }
+
+    let s = state_init()
+    gset(s, ST_NO_CACHE(), 0)
+    let tmp = gget(s, 768)
+    __mem_copy(tmp, ctmp, c1len)
+    if str_eq_buf(tmp, c1len, "inspect") {
+        if !cmd_inspect(s, argc) { __exit(1) }
         return
     }
     if str_eq_buf(tmp, c1len, "target") {
@@ -849,36 +2888,85 @@ fn main() {
     if str_eq_buf(tmp, c1len, "test") {
         let passed_p = __mem_alloc(8)
         let total_p = __mem_alloc(8)
+        let trec = __mem_alloc(16384)
+        let tpaths = __mem_alloc(65536)
+        let tused_p = __mem_alloc(8)
         i64_set(passed_p, 0, 0)
         i64_set(total_p, 0, 0)
+        i64_set(tused_p, 0, 0)
         mut rel_mode = false
+        mut json_mode = false
         mut has_target = false
         mut ti: i64 = 2
         while ti < argc {
             let tlen = __arg_copy(ti, tmp, 1020)
             if str_eq_buf(tmp, tlen, "--release") {
                 rel_mode = true
+            } else if str_eq_buf(tmp, tlen, "--json") {
+                json_mode = true
+            } else if str_eq_buf(tmp, tlen, "--format") {
+                ti = ti + 1
+                if ti < argc {
+                    let flen = __arg_copy(ti, tmp, 1020)
+                    if str_eq_buf(tmp, flen, "json") { json_mode = true }
+                }
             } else {
                 has_target = true
-                test_walk(tmp, tlen, rel_mode, passed_p, total_p)
+                test_walk_ex(tmp, tlen, rel_mode, json_mode, passed_p, total_p, trec, tpaths, tused_p)
             }
             ti = ti + 1
         }
         if !has_target {
             if !parse_av_toml(s, false) {
+                if json_mode { gset(s, 1776, 2); diag_err(s, "E001", "missing test .av file (and no av.toml found)"); fail_exit(s) }
                 diag_err(s, "E001", "missing test .av file (and no av.toml found)")
                 __exit(1)
             }
-            i64_set(total_p, 0, 1)
-            if run_one_test(gget(s, 432), gget(s, 440), rel_mode) { i64_set(passed_p, 0, 1) }
+            let rc_p = __mem_alloc(8)
+            let ms_p = __mem_alloc(8)
+            let ok = run_one_test_ex(gget(s, 432), gget(s, 440), rel_mode, json_mode, rc_p, ms_p)
+            test_record(trec, tpaths, tused_p, total_p, passed_p, gget(s, 432), gget(s, 440), ok, i64_get(rc_p, 0), i64_get(ms_p, 0))
         }
         let passed = i64_get(passed_p, 0)
         let total = i64_get(total_p, 0)
-        put_str(0, "Passed ")
-        put_u64(s, 0, passed)
-        put_str(0, "/")
-        put_u64(s, 0, total)
-        put_nl(0)
+        if json_mode {
+            put_str(0, "{\"ok\":")
+            if passed == total { put_str(0, "true") } else { put_str(0, "false") }
+            put_str(0, ",\"version\":\"2.4.0-alpha.1\",\"passed\":")
+            put_u64(s, 0, passed)
+            put_str(0, ",\"failed\":")
+            put_u64(s, 0, total - passed)
+            put_str(0, ",\"total\":")
+            put_u64(s, 0, total)
+            put_str(0, ",\"tests\":[")
+            mut cnt = total
+            if cnt > 512 { cnt = 512 }
+            mut rj: i64 = 0
+            while rj < cnt {
+                if rj > 0 { put_str(0, ",") }
+                let rp = trec + __bit_shl(rj, 5)
+                let meta = i64_get(rp, 24)
+                let rc = __bit_and(meta, 4294967295)
+                let ms = __bit_shr(meta, 32)
+                put_str(0, "{\"file\":")
+                put_json_str(s, tpaths + i64_get(rp, 0), i64_get(rp, 8))
+                put_str(0, ",\"ok\":")
+                if i64_get(rp, 16) != 0 { put_str(0, "true") } else { put_str(0, "false") }
+                put_str(0, ",\"exit_code\":")
+                put_u64(s, 0, rc)
+                put_str(0, ",\"duration_ms\":")
+                put_u64(s, 0, ms)
+                put_str(0, "}")
+                rj = rj + 1
+            }
+            put_str(0, "]}\n")
+        } else {
+            put_str(0, "Passed ")
+            put_u64(s, 0, passed)
+            put_str(0, "/")
+            put_u64(s, 0, total)
+            put_nl(0)
+        }
         if passed != total { __exit(1) }
         return
     }
@@ -889,139 +2977,22 @@ fn main() {
         __exit(1)
     }
 
-    if gget(s, 736) == 0 {
-        mut pj: i64 = 2
-        while pj < argc {
-            let plen = __arg_copy(pj, tmp, 1020)
-            if str_eq_buf(tmp, plen, "--json") {
-                gset(s, 1776, 2)
-            } else if str_eq_buf(tmp, plen, "--format") && pj + 1 < argc {
-                let flen = __arg_copy(pj + 1, tmp, 1020)
-                if str_eq_buf(tmp, flen, "json") { gset(s, 1776, 2) }
-            }
-            pj = pj + 1
-        }
-    }
+    parse_build_check_run_args(s, argc)
 
-    mut has_out = false
-    mut has_cli_tgt = false
-    let prof_buf = __mem_alloc(256)
-    mut prof_len: i64 = 0
-    mut i: i64 = 2
-    while i < argc {
-        let alen = __arg_copy(i, tmp, 1020)
-        if str_eq_buf(tmp, alen, "--deny-warnings") { gset(s, 1880, 1); i = i + 1; continue }
-        if gget(s, 736) == 0 {
-            if str_eq_buf(tmp, alen, "--json") { gset(s, 1776, 2); i = i + 1; continue }
-            if str_eq_buf(tmp, alen, "--format") {
-                i = i + 1
-                if i >= argc {
-                    diag_err(s, "E001", "missing format name after '--format' (supported: json)")
-                    fail_exit(s)
-                }
-                let flen = __arg_copy(i, tmp, 1020)
-                if !str_eq_buf(tmp, flen, "json") {
-                    diag_err(s, "E001", "unsupported --format value (supported: json)")
-                    fail_exit(s)
-                }
-                gset(s, 1776, 2)
-                i = i + 1
-                continue
-            }
+    let cache_hex = __mem_alloc(64)
+    let cfg_hex = __mem_alloc(64)
+    let idx_buf = __mem_alloc(65536)
+    let idx_len_p = __mem_alloc(8)
+    i64_set(idx_len_p, 0, 0)
+    mut have_cfg_hex = false
+    mut use_cache = gget(s, 736) == 0 && gget(s, ST_NO_CACHE()) == 0 && gget(s, 704) == 0 && gget(s, 712) == 0 && gget(s, 720) == 0 && gget(s, 440) > 0
+    if use_cache {
+        have_cfg_hex = cache_compute_cfg_hex(s, cfg_hex)
+        use_cache = cache_compute_key(s, cache_hex, idx_buf, idx_len_p)
+        if use_cache && cache_try_hit(s, cache_hex) {
+            if have_cfg_hex { cache_write_idx(cfg_hex, idx_buf, i64_get(idx_len_p, 0)) }
+            return
         }
-        if str_eq_buf(tmp, alen, "--freestanding") {
-            if gget(s, 736) != 0 {
-                diag_err(s, "E001", "'--freestanding' binaries have no OS runtime and cannot be launched with 'av run'; use 'av build --freestanding'")
-                fail_exit(s)
-            }
-            gset(s, 1920, 1)
-            i = i + 1
-            continue
-        }
-        if str_eq_buf(tmp, alen, "--profile") {
-            i = i + 1
-            if i >= argc {
-                diag_err(s, "E001", "missing profile name after '--profile'")
-                fail_exit(s)
-            }
-            prof_len = __arg_copy(i, prof_buf, 250)
-            i = i + 1
-            continue
-        }
-        if gget(s, 728) == 0 && gget(s, 736) == 0 {
-            if str_eq_buf(tmp, alen, "-o") {
-                i = i + 1
-                if i >= argc {
-                    diag_err(s, "E001", "missing output path after '-o'")
-                    fail_exit(s)
-                }
-                let olen = __arg_copy(i, gget(s, 448), 1020)
-                gset(s, 456, olen)
-                has_out = true
-                i = i + 1
-                continue
-            }
-            if str_eq_buf(tmp, alen, "--target") {
-                i = i + 1
-                if i >= argc {
-                    diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64)")
-                    fail_exit(s)
-                }
-                let tlen = __arg_copy(i, tmp, 1020)
-                let tid = parse_target_str(tmp, tlen)
-                if tid < 0 {
-                    diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64, thumbv7m-none-eabi, wasm32)")
-                    fail_exit(s)
-                }
-                gset(s, 1536, tid)
-                if tid == 5 { gset(s, 1920, 1) }
-                has_cli_tgt = true
-                i = i + 1
-                continue
-            }
-            if str_eq_buf(tmp, alen, "--release") { gset(s, 1240, 1); i = i + 1; continue }
-            if str_eq_buf(tmp, alen, "--emit-tokens") { gset(s, 704, 1); i = i + 1; continue }
-            if str_eq_buf(tmp, alen, "--emit-ast") { gset(s, 712, 1); i = i + 1; continue }
-            if str_eq_buf(tmp, alen, "--emit-ir") { gset(s, 720, 1); i = i + 1; continue }
-        }
-        if alen > 0 && u8_get(tmp, 0) == 45 {
-            diag_err(s, "E001", "unknown flag passed to compiler command")
-            fail_exit(s)
-        }
-        if gget(s, 440) != 0 {
-            diag_err(s, "E001", "only one input .av file is accepted")
-            fail_exit(s)
-        }
-        __mem_copy(gget(s, 432), tmp, alen)
-        gset(s, 440, alen)
-        i = i + 1
-    }
-
-    if gget(s, 440) == 0 {
-        if !parse_av_toml_prof(s, has_out, true, has_cli_tgt, prof_buf, prof_len) {
-            diag_err(s, "E001", "missing input .av source file (and no av.toml found)")
-            fail_exit(s)
-        }
-        if gget(s, 456) != 0 { has_out = true }
-    } else {
-        parse_av_toml_prof(s, true, false, has_cli_tgt, prof_buf, prof_len)
-    }
-    if !has_av_ext(gget(s, 432), gget(s, 440)) {
-        diag_err(s, "E001", "input file must have the '.av' extension")
-        fail_exit(s)
-    }
-    if gget(s, 736) != 0 {
-        if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
-            let rt = "./av_run_tmp"
-            __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
-            gset(s, 456, __str_len(rt))
-        } else {
-            let rt = "av_run_tmp.exe"
-            __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
-            gset(s, 456, __str_len(rt))
-        }
-    } else if gget(s, 728) == 0 && !has_out {
-        make_default_out(s)
     }
 
     if !parse_program(s) { fail_exit(s) }
@@ -1033,6 +3004,12 @@ fn main() {
     }
 
     if gget(s, 728) != 0 {
+        if use_cache {
+            cache_store(s, cache_hex)
+            if have_cfg_hex && gget(s, 464) == 0 && gget(s, 1872) == 0 {
+                cache_write_idx(cfg_hex, idx_buf, i64_get(idx_len_p, 0))
+            }
+        }
         if gget(s, 1776) == 2 {
             emit_json_diags(s, true, false)
             return
@@ -1083,6 +3060,11 @@ fn main() {
             __exit(1)
         }
         __exit(rc)
+    }
+
+    if use_cache {
+        cache_store(s, cache_hex)
+        if have_cfg_hex { cache_write_idx(cfg_hex, idx_buf, i64_get(idx_len_p, 0)) }
     }
 
     if gget(s, 1776) == 2 {

@@ -2567,6 +2567,7 @@ pub fn parse_fn_after_name(s: i64, mid: i64, is_pub: i64, impl_ty: i64, foff: i6
     i64_set(fp, 112, impl_ty)
     i64_set(fp, 120, self_mode)
     gset(s, 112, fid + 1)
+    fn_ht_insert(s, fid)
     return fid
 }
 
@@ -2717,6 +2718,7 @@ pub fn parse_struct_body(s: i64, soff: i64, slen: i64, sln: i64, scl: i64, mid: 
     i64_set(sp, 48, sln)
     i64_set(sp, 56, scl)
     i64_set(gget(s, 1248), __bit_shl(sid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
+    if pre_sid < 0 { struct_ht_insert(s, sid) }
     return sid
 }
 
@@ -2804,6 +2806,7 @@ pub fn parse_enum_body(s: i64, eoff: i64, elen: i64, eln: i64, ecl: i64, mid: i6
     i64_set(ep, 48, eln)
     i64_set(ep, 56, ecl)
     i64_set(gget(s, 1256), __bit_shl(eid, 3), __bit_or(mid, __bit_shl(is_pub, 32)))
+    if pre_eid < 0 { enum_ht_insert(s, eid) }
     return eid
 }
 
@@ -3021,13 +3024,65 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             }
             continue
         }
+        mut is_repr_c: i64 = 0
+        mut attr_ln: i64 = 0
+        mut attr_cl: i64 = 0
+        if cur_kind(s) == 81 {
+            let at0 = cur_tok(s)
+            attr_ln = i64_get(at0, 8)
+            attr_cl = i64_get(at0, 16)
+            tok_adv(s)
+            if cur_kind(s) != 47 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected '[' after '#' in attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let at = cur_tok(s)
+            let src_p = gget(s, 0)
+            if i64_get(at, 0) != 1 || !str_eq_buf(src_p + i64_get(at, 32), i64_get(at, 24), "repr") {
+                diag_at(s, "E005", "unknown attribute (only #[repr(C)] is supported)", i64_get(at, 8), i64_get(at, 16))
+                return false
+            }
+            tok_adv(s)
+            if cur_kind(s) != 4 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected '(' after 'repr' in attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let ct = cur_tok(s)
+            if i64_get(ct, 0) != 1 || !str_eq_buf(src_p + i64_get(ct, 32), i64_get(ct, 24), "C") {
+                diag_at(s, "E005", "unknown repr argument (only #[repr(C)] is supported)", i64_get(ct, 8), i64_get(ct, 16))
+                return false
+            }
+            tok_adv(s)
+            if cur_kind(s) != 5 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ')' after 'C' in #[repr(C)]", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            if cur_kind(s) != 48 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ']' to close attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            skip_nl(s)
+            is_repr_c = 1
+        }
         mut is_pub: i64 = 0
-        if i64_get(t, 0) == 63 {
+        if cur_kind(s) == 63 {
             is_pub = 1
             tok_adv(s)
             skip_nl(s)
         }
         let td = cur_tok(s)
+        if is_repr_c != 0 && i64_get(td, 0) != 56 {
+            diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", attr_ln, attr_cl)
+            return false
+        }
         if i64_get(td, 0) == 56 {
             // struct Name [<T, ...>] { field: Type, ... }
             tok_adv(s)
@@ -3042,6 +3097,10 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             let soff = i64_get(nt, 32)
             tok_adv(s)
             if cur_kind(s) == 25 {
+                if is_repr_c != 0 {
+                    diag_at(s, "E005", "#[repr(C)] is not supported on generic structs", attr_ln, attr_cl)
+                    return false
+                }
                 let cnt_p = __mem_alloc(8)
                 let tps = parse_tparam_list(s, cnt_p)
                 if tps < 0 { return false }
@@ -3064,7 +3123,12 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 continue
             }
             skip_nl(s)
-            if parse_struct_body(s, soff, slen, sln, scl, mid, is_pub, -1) < 0 { return false }
+            let nsid = parse_struct_body(s, soff, slen, sln, scl, mid, is_pub, -1)
+            if nsid < 0 { return false }
+            if is_repr_c != 0 {
+                let sv_off = __bit_shl(nsid, 3)
+                i64_set(gget(s, 1248), sv_off, __bit_or(i64_get(gget(s, 1248), sv_off), __bit_shl(1, 33)))
+            }
             continue
         }
         if i64_get(td, 0) == 57 {
@@ -3565,6 +3629,7 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                     i64_set(elp, 8, lib_len)
                     gset(s, 1912, 1)
                     gset(s, 112, fid + 1)
+                    fn_ht_insert(s, fid)
                 }
                 continue
             }
@@ -3662,5 +3727,6 @@ pub fn parse_program(s: i64) -> bool {
     gset(s, 1512, 0)
     mem_zero(gget(s, 1520), 8192)
     mem_zero(gget(s, 1528), 8192)
+    ht_reset_all(s)
     return load_and_parse_mod(s, gget(s, 432), gget(s, 440), 1, 1) >= 0
 }

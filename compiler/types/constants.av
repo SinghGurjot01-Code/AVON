@@ -53,6 +53,16 @@ pub fn ST_SRC_MOD() -> i64 { return 1968 }
 pub fn ST_PSITES() -> i64 { return 1976 }
 pub fn ST_PSITE_CNT() -> i64 { return 1984 }
 pub fn ST_PSITE_OFFS() -> i64 { return 1992 }
+pub fn ST_FN_HT() -> i64 { return 2000 }
+pub fn ST_STRUCT_HT() -> i64 { return 2008 }
+pub fn ST_ENUM_HT() -> i64 { return 2016 }
+pub fn ST_SYM_HT() -> i64 { return 2024 }
+pub fn ST_SYM_PREV() -> i64 { return 2032 }
+pub fn ST_FN_HT_NEXT() -> i64 { return 2040 }
+pub fn ST_STRUCT_HT_NEXT() -> i64 { return 2048 }
+pub fn ST_ENUM_HT_NEXT() -> i64 { return 2056 }
+pub fn ST_NO_CACHE() -> i64 { return 2064 }
+pub fn ST_STRUCT_ALIGN() -> i64 { return 2072 }
 
 // ---- A-IR Opcodes (1..54) ----
 pub fn IR_FN_BEGIN() -> i64 { return 1 }

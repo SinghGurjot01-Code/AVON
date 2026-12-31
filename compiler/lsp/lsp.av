@@ -1262,7 +1262,7 @@ pub fn run_lsp() {
             i64_set(pos_p, 0, 0)
             ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
             ob_put_int(out, pos_p, out_cap, req_id)
-            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"2.3.0\"}}}")
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"avon-lsp\",\"version\":\"2.4.0-alpha.1\"}}}")
             lsp_send_json(out, i64_get(pos_p, 0))
         } else if str_eq_buf(meth, m_n, "initialized") {
             // notification: no response

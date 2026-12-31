@@ -230,7 +230,7 @@ pub fn t_emit_intr_stubs(s: i64) {
     let need = gget(s, 672)
     let offs = gget(s, 680)
     mut id: i64 = 1
-    while id <= 63 {
+    while id <= 65 {
         if i64_get(need, __bit_shl(id, 3)) != 0 {
             let b = gget(s, 400)
             if id == 2 { t_ldrb_reg(s, 0, 0, 1); t_bx_lr(s) }         // __mem_load_u8(p, off)
@@ -334,7 +334,7 @@ pub fn codegen_thumb(s: i64) -> bool {
     gset(s, 848, 0)
     gset(s, 1128, 0)
     gset(s, 1152, 0)
-    mem_zero(gget(s, 672), 512)
+    mem_zero(gget(s, 672), 1024)
 
     let ir = gget(s, 232)
     let icnt = gget(s, 240)

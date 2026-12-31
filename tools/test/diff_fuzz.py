@@ -12,8 +12,9 @@ Covers:
   - vec_loop     : Vec<i64> push/index/loop summation & mutation
   - drop_raii    : impl Drop for T deterministic drop counts across scopes/returns
   - fn_ptr       : fn(i64)->i64 function pointers & non-capturing lambdas
-  - trap_safety  : intentional overflow, div-by-zero, bounds, unwrap (must exit 101 in Debug & Release)
-  - multi_fn     : multi-function call chains & leaf inlining
+  - trap_safety    : intentional overflow, div-by-zero, bounds, unwrap (must exit 101 in Debug & Release)
+  - multi_fn       : multi-function call chains & leaf inlining
+  - repr_c_structs : #[repr(C)] packed structs, mixed sub-64/64-bit fields, nested structs, fixed arrays & copies
 
 Asserts exact stdout & exit-code equality across:
   - Windows Debug (av build) vs Release (av build --release)
@@ -44,6 +45,7 @@ ALL_ARCHS = [
     "fn_ptr",
     "trap_safety",
     "multi_fn",
+    "repr_c_structs",
 ]
 
 
@@ -402,6 +404,180 @@ def gen_program(rng: random.Random) -> tuple[str, bool, str, bool]:
                 "    print(r.unwrap())",
                 "}",
             ]
+
+    elif arch == "repr_c_structs":
+        wasm_safe = True
+        sub64_types = ["i8", "u8", "i16", "u16", "i32", "u32", "bool"]
+        all_scalar_types = sub64_types + ["i64", "u64"]
+
+        def rand_val(ty: str) -> str:
+            if ty == "i8":
+                return str(rng.randint(-127, -1) if rng.random() < 0.5 else rng.randint(0, 127))
+            if ty == "u8":
+                return str(rng.randint(128, 255) if rng.random() < 0.5 else rng.randint(0, 127))
+            if ty == "i16":
+                return str(rng.randint(-32767, -1) if rng.random() < 0.5 else rng.randint(0, 32767))
+            if ty == "u16":
+                return str(rng.randint(32768, 65535) if rng.random() < 0.5 else rng.randint(0, 32767))
+            if ty == "i32":
+                return str(rng.randint(-2147483647, -1) if rng.random() < 0.5 else rng.randint(0, 2147483647))
+            if ty == "u32":
+                return str(rng.randint(2147483648, 4294967295) if rng.random() < 0.5 else rng.randint(0, 2147483647))
+            if ty == "bool":
+                return "true" if rng.random() < 0.5 else "false"
+            if ty == "i64":
+                return str(rng.randint(-4000000000000000, 4000000000000000))
+            return str(rng.randint(0, 8000000000000000))
+
+        # Inner #[repr(C)] struct: 2..5 fields, at least 1 sub-64-bit field
+        n_in = rng.randint(2, 5)
+        in_fields: list[tuple[str, str]] = [("a0", rng.choice(sub64_types))]
+        for fi in range(1, n_in):
+            in_fields.append((f"a{fi}", rng.choice(all_scalar_types)))
+
+        def gen_inner_lit() -> str:
+            parts = [f"{fn}: {rand_val(ft)}" for fn, ft in in_fields]
+            return "Inner { " + ", ".join(parts) + " }"
+
+        # Outer #[repr(C)] struct: scalar fields + nested Inner + fixed arrays
+        n_sc = rng.randint(3, 6)
+        outer_scalars: list[tuple[str, str]] = [
+            ("f0", rng.choice(sub64_types)),
+            ("f1", rng.choice(["i8", "u8", "i16", "u16"])),
+        ]
+        for fi in range(2, n_sc):
+            outer_scalars.append((f"f{fi}", rng.choice(all_scalar_types)))
+
+        arr_elem_ty = rng.choice(["i8", "u8", "i16", "u16", "i32", "u32", "bool", "i64", "Inner"])
+        arr_len = rng.randint(2, 4)
+        arr2_elem_ty = rng.choice(["i8", "u8", "i16", "u32"])
+        arr2_len = rng.randint(2, 5)
+
+        def gen_arr_lit(ety: str, alen: int) -> str:
+            if ety == "Inner":
+                return "[" + ", ".join(gen_inner_lit() for _ in range(alen)) + "]"
+            return "[" + ", ".join(rand_val(ety) for _ in range(alen)) + "]"
+
+        lines += [
+            "#[repr(C)]",
+            "struct Inner {",
+        ]
+        for fn, ft in in_fields:
+            lines.append(f"    {fn}: {ft},")
+        lines += [
+            "}",
+            "#[repr(C)]",
+            "struct Outer {",
+        ]
+        for fn, ft in outer_scalars:
+            lines.append(f"    {fn}: {ft},")
+        lines += [
+            "    inn: Inner,",
+            f"    arr: [{arr_elem_ty}; {arr_len}],",
+            f"    tail_arr: [{arr2_elem_ty}; {arr2_len}],",
+            "}",
+        ]
+
+        # Helper: pass & return Inner by value (tests small/odd-byte struct copy & return)
+        in_mut_idx = rng.randrange(len(in_fields))
+        in_mut_name, in_mut_ty = in_fields[in_mut_idx]
+        lines += [
+            "fn tweak_inner(x: Inner) -> Inner {",
+            "    mut c = x",
+            f"    c.{in_mut_name} = {rand_val(in_mut_ty)}",
+            "    return c",
+            "}",
+        ]
+
+        # Helper: mutate Outer via &mut (tests exact-width stores without neighbor clobber)
+        mut_indices = rng.sample(range(len(outer_scalars)), k=min(3, len(outer_scalars)))
+        arr_mut_idx = rng.randrange(arr_len)
+        arr2_mut_idx = rng.randrange(arr2_len)
+        lines += [
+            "fn mutate_outer(o: &mut Outer) {",
+        ]
+        for mi in mut_indices:
+            mname, mty = outer_scalars[mi]
+            lines.append(f"    o.{mname} = {rand_val(mty)}")
+        lines.append(f"    o.inn.{in_fields[0][0]} = {rand_val(in_fields[0][1])}")
+        if arr_elem_ty == "Inner":
+            lines.append(f"    o.arr[{arr_mut_idx}].{in_fields[0][0]} = {rand_val(in_fields[0][1])}")
+        else:
+            lines.append(f"    o.arr[{arr_mut_idx}] = {rand_val(arr_elem_ty)}")
+        lines.append(f"    o.tail_arr[{arr2_mut_idx}] = {rand_val(arr2_elem_ty)}")
+        lines.append("}")
+
+        # Helper: pass & return Outer by value
+        rt_name, rt_ty = outer_scalars[rng.randrange(len(outer_scalars))]
+        lines += [
+            "fn roundtrip_outer(o: Outer) -> Outer {",
+            "    mut copy = o",
+            f"    copy.{rt_name} = {rand_val(rt_ty)}",
+            "    copy.inn = tweak_inner(copy.inn)",
+            "    return copy",
+            "}",
+        ]
+
+        def emit_fold(var: str, weight_base: int) -> list[str]:
+            out: list[str] = []
+            w = weight_base
+
+            def add_scalar_expr(expr: str, ty: str, wt: int) -> None:
+                if ty == "bool":
+                    out.append(f"    if {expr} {{ xh = xh ^ {wt}; os = (os + {wt}) & 2147483647 }} else {{ xh = xh ^ {wt + 100}; os = (os + {wt + 3}) & 2147483647 }}")
+                else:
+                    val_expr = expr if ty == "i64" else f"({expr} as i64)"
+                    out.append(f"    xh = xh ^ {val_expr}")
+                    out.append(f"    os = (os + ({val_expr} & 65535) * {((wt - 1) % 13) + 1}) & 2147483647")
+
+            for fn, ft in outer_scalars:
+                add_scalar_expr(f"{var}.{fn}", ft, w)
+                w += 1
+            for fn, ft in in_fields:
+                add_scalar_expr(f"{var}.inn.{fn}", ft, w)
+                w += 1
+            for ai in range(arr_len):
+                if arr_elem_ty == "Inner":
+                    for fn, ft in in_fields:
+                        add_scalar_expr(f"{var}.arr[{ai}].{fn}", ft, w)
+                        w += 1
+                else:
+                    add_scalar_expr(f"{var}.arr[{ai}]", arr_elem_ty, w)
+                    w += 1
+            for ai in range(arr2_len):
+                add_scalar_expr(f"{var}.tail_arr[{ai}]", arr2_elem_ty, w)
+                w += 1
+            return out
+
+        lines += [
+            "fn main() {",
+            "    mut o0 = Outer {",
+        ]
+        for fn, ft in outer_scalars:
+            lines.append(f"        {fn}: {rand_val(ft)},")
+        lines += [
+            f"        inn: {gen_inner_lit()},",
+            f"        arr: {gen_arr_lit(arr_elem_ty, arr_len)},",
+            f"        tail_arr: {gen_arr_lit(arr2_elem_ty, arr2_len)},",
+            "    }",
+            "    let o_snap = o0",
+            "    mutate_outer(&mut o0)",
+            "    let o1 = roundtrip_outer(o0)",
+            "    mut xh: i64 = 0",
+            "    mut os: i64 = 0",
+        ]
+        lines += emit_fold("o_snap", 1)
+        lines += emit_fold("o0", 31)
+        lines += emit_fold("o1", 61)
+        lines += [
+            "    print(xh)",
+            "    print(os)",
+        ]
+        if outer_scalars[0][1] != "bool":
+            lines.append(f"    print(o1.{outer_scalars[0][0]} as i64)")
+        else:
+            lines.append(f"    if o1.{outer_scalars[0][0]} {{ print(1) }} else {{ print(0) }}")
+        lines.append("}")
 
     else:
         a = rng.randint(1, 20)

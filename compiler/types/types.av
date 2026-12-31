@@ -44,6 +44,55 @@ pub fn mem_zero(p: i64, n: i64) {
     }
 }
 
+pub fn mem_fill_neg1(p: i64, qcnt: i64) {
+    mut i: i64 = 0
+    while i + 8 <= qcnt {
+        let off = __bit_shl(i, 3)
+        __mem_store_i64(p, off, -1)
+        __mem_store_i64(p, off + 8, -1)
+        __mem_store_i64(p, off + 16, -1)
+        __mem_store_i64(p, off + 24, -1)
+        __mem_store_i64(p, off + 32, -1)
+        __mem_store_i64(p, off + 40, -1)
+        __mem_store_i64(p, off + 48, -1)
+        __mem_store_i64(p, off + 56, -1)
+        i = i + 8
+    }
+    while i < qcnt {
+        __mem_store_i64(p, __bit_shl(i, 3), -1)
+        i = i + 1
+    }
+}
+
+pub fn fn_hash_bytes(buf: i64, len: i64) -> i64 {
+    mut h: i64 = 5381
+    mut i: i64 = 0
+    while i < len {
+        let c = __mem_load_u8(buf, i)
+        let h33 = __bit_and(__bit_shl(h, 5) + h, 2147483647)
+        h = __bit_xor(h33, c)
+        i = i + 1
+    }
+    return __bit_and(h, 2147483647)
+}
+
+pub fn ht_reset_all(s: i64) {
+    mem_fill_neg1(gget(s, 2000), 4096)
+    mem_fill_neg1(gget(s, 2008), 2048)
+    mem_fill_neg1(gget(s, 2016), 2048)
+    mem_fill_neg1(gget(s, 2024), 4096)
+    mem_fill_neg1(gget(s, 2032), 16384)
+    mem_fill_neg1(gget(s, 2040), 2048)
+    mem_fill_neg1(gget(s, 2048), 1024)
+    mem_fill_neg1(gget(s, 2056), 1024)
+    let sa = gget(s, 2072)
+    mut sai: i64 = 0
+    while sai < 1024 {
+        i64_set(sa, __bit_shl(sai, 3), 8)
+        sai = sai + 1
+    }
+}
+
 pub fn mem_eq(p1: i64, p2: i64, n: i64) -> bool {
     mut i: i64 = 0
     while i < n {
@@ -175,8 +224,8 @@ pub fn state_init() -> i64 {
     gset(s, 416, __mem_alloc(4194304))    // pe 4 MiB
     gset(s, 432, __mem_alloc(1024))       // in_path
     gset(s, 448, __mem_alloc(1024))       // out_path
-    gset(s, 672, __mem_alloc(512))        // intr_need (64 * 8B)
-    gset(s, 680, __mem_alloc(512))        // intr_offs (64 * 8B)
+    gset(s, 672, __mem_alloc(1024))       // intr_need (128 * 8B)
+    gset(s, 680, __mem_alloc(1024))       // intr_offs (128 * 8B)
     gset(s, 744, __mem_alloc(512))        // caret buf
     gset(s, 768, __mem_alloc(1024))       // tmp_path
     gset(s, 792, __mem_alloc(131072))     // type_buf (4096 * 32B)
@@ -263,16 +312,11 @@ pub fn state_init() -> i64 {
     gset(s, 1704, 0)                      // off_rt_char_str
     gset(s, 1712, 0)                      // unsafe_depth
     gset(s, 1720, __mem_alloc(16384))     // ptr_fn_unsafe (2048 * 8B)
-    mem_zero(gget(s, 1720), 16384)
     gset(s, 1728, __mem_alloc(32768))     // ptr_drop_fn (4096 * 8B): ty -> drop_fid + 1
-    mem_zero(gget(s, 1728), 32768)
     gset(s, 1736, __mem_alloc(65536))     // ptr_drop_flag (8192 * 8B): drop stack runtime flag temp
-    mem_zero(gget(s, 1736), 65536)
     gset(s, 1744, 0)                      // lambda_counter
     gset(s, 1752, __mem_alloc(16384))     // ptr_fn_checked (2048 * 8B)
-    mem_zero(gget(s, 1752), 16384)
     gset(s, 1760, __mem_alloc(16384))     // ptr_fn_is_lam (2048 * 8B)
-    mem_zero(gget(s, 1760), 16384)
     gset(s, 1768, 0)                      // flag_ext_sys (CreateThread/LoadLibraryA/GetProcAddress)
     gset(s, 1776, 0)                      // lsp_mode (0=CLI stderr, 1=LSP in-memory capture)
     gset(s, 1784, __mem_alloc(32768))     // ptr_lsp_diags (512 * 64B)
@@ -289,11 +333,8 @@ pub fn state_init() -> i64 {
     gset(s, 1872, 0)                      // warn_count
     gset(s, 1880, 0)                      // deny_warnings (--deny-warnings)
     gset(s, 1888, __mem_alloc(131072))    // ptr_sym_flags (16384 * 8B: 1=read, 2=mut, 4=nowarn)
-    mem_zero(gget(s, 1888), 131072)
     gset(s, 1896, 0)                      // opt_inlined (Pass 0 leaf inlining idempotency flag)
-    let ext_lib = __mem_alloc(32768)
-    mem_zero(ext_lib, 32768)
-    gset(s, 1904, ext_lib)                // ptr_extern_lib (2048 * 16B: [0]=raw_off, [8]=len)
+    gset(s, 1904, __mem_alloc(32768))     // ptr_extern_lib (2048 * 16B: [0]=raw_off, [8]=len)
     gset(s, 1912, 0)                      // flag_has_extern (extern "C" "<lib>" imports present)
     gset(s, 1920, 0)                      // flag_freestanding (0=hosted, 1=--freestanding zero-OS mode)
     gset(s, 1928, 0)                      // opt_licm_done (loop-invariant code motion idempotency flag)
@@ -302,13 +343,19 @@ pub fn state_init() -> i64 {
     gset(s, 1952, 0)                      // cur_src_line (for IR source-mapped panics)
     gset(s, 1960, 0)                      // cur_src_col
     gset(s, 1968, 0)                      // cur_src_mod
-    let psites = __mem_alloc(16384)
-    mem_zero(psites, 16384)
-    gset(s, 1976, psites)                 // ptr_psites (512 * 32B: [0]=kind, [8]=mod, [16]=line, [24]=col)
+    gset(s, 1976, __mem_alloc(16384))     // ptr_psites (512 * 32B: [0]=kind, [8]=mod, [16]=line, [24]=col)
     gset(s, 1984, 0)                      // psite_count
-    let psite_offs = __mem_alloc(4096)
-    mem_zero(psite_offs, 4096)
-    gset(s, 1992, psite_offs)             // ptr_psite_offs (512 * 8B: code offset of cold panic stub)
+    gset(s, 1992, __mem_alloc(4096))      // ptr_psite_offs (512 * 8B: code offset of cold panic stub)
+    gset(s, 2000, __mem_alloc(32768))     // ptr_fn_ht (4096 * 8B)
+    gset(s, 2008, __mem_alloc(16384))     // ptr_struct_ht (2048 * 8B)
+    gset(s, 2016, __mem_alloc(16384))     // ptr_enum_ht (2048 * 8B)
+    gset(s, 2024, __mem_alloc(32768))     // ptr_sym_ht (4096 * 8B)
+    gset(s, 2032, __mem_alloc(131072))    // ptr_sym_prev (16384 * 8B)
+    gset(s, 2040, __mem_alloc(16384))     // ptr_fn_ht_next (2048 * 8B)
+    gset(s, 2048, __mem_alloc(8192))      // ptr_struct_ht_next (1024 * 8B)
+    gset(s, 2056, __mem_alloc(8192))      // ptr_enum_ht_next (1024 * 8B)
+    gset(s, 2072, __mem_alloc(8192))      // ptr_struct_align (1024 * 8B)
+    ht_reset_all(s)
     return s
 }
 
@@ -457,6 +504,34 @@ pub fn put_json_str(s: i64, p: i64, n: i64) {
     put_str(0, "\"")
 }
 
+pub fn diag_hint_for_code(cp: i64, cn: i64) -> str {
+    if str_eq_buf(cp, cn, "E021") {
+        return "AVON only implicitly widens same-signedness integers; add an explicit 'as <type>' cast or check the expected type"
+    }
+    if str_eq_buf(cp, cn, "E022") {
+        return "Rename the duplicate binding; for ignored return values in the same scope, use distinct names like 'let _w1' and 'let _w2'"
+    }
+    if str_eq_buf(cp, cn, "E076") {
+        return "Statement-form 'match' arms can end with 'return', while expression-form 'let x = match ...' requires every arm to yield a value"
+    }
+    if str_eq_buf(cp, cn, "E080") {
+        return "Value was moved earlier; pass or borrow '&x' instead of moving ownership, or clone/rebind before reuse"
+    }
+    if str_eq_buf(cp, cn, "E091") || str_eq_buf(cp, cn, "E092") {
+        return "End or limit the scope of the conflicting '&mut' or '&' borrow before accessing or moving the value again"
+    }
+    if str_eq_buf(cp, cn, "E100") {
+        return "Implement all required methods declared by the trait inside this 'impl <Trait> for <Type>' block"
+    }
+    if str_eq_buf(cp, cn, "E110") {
+        return "Wrap raw pointer operations and 'unsafe fn' calls inside an explicit 'unsafe { ... }' block"
+    }
+    if str_eq_buf(cp, cn, "E115") {
+        return "OS virtual-memory Mmap/hosted OS features are unsupported on '--freestanding', 'thumbv7m', and 'wasm32' targets"
+    }
+    return ""
+}
+
 pub fn emit_json_diags(s: i64, ok: bool, out_set: bool) {
     let cnt = gget(s, 1792)
     let base = gget(s, 1784)
@@ -471,7 +546,7 @@ pub fn emit_json_diags(s: i64, ok: bool, out_set: bool) {
     }
     put_str(0, "{\"ok\":")
     if ok { put_str(0, "true") } else { put_str(0, "false") }
-    put_str(0, ",\"version\":\"2.3.0\",\"file\":")
+    put_str(0, ",\"version\":\"2.4.0-alpha.1\",\"file\":")
     put_json_str(s, gget(s, 432), gget(s, 440))
     if out_set {
         put_str(0, ",\"output\":")
@@ -495,6 +570,11 @@ pub fn emit_json_diags(s: i64, ok: bool, out_set: bool) {
         put_json_str(s, i64_get(ep, 0), i64_get(ep, 8))
         put_str(0, ",\"message\":")
         put_json_str(s, i64_get(ep, 16), i64_get(ep, 24))
+        let hstr = diag_hint_for_code(i64_get(ep, 0), i64_get(ep, 8))
+        if __str_len(hstr) > 0 {
+            put_str(0, ",\"hint\":")
+            put_json_str(s, __str_ptr(hstr), __str_len(hstr))
+        }
         put_str(0, ",\"file\":")
         let mid = i64_get(ep, 48)
         if gget(s, 1192) > 0 && mid >= 0 && mid < gget(s, 1192) {
@@ -1024,17 +1104,56 @@ pub fn ty_arr_len(s: i64, t: i64) -> i64 {
     return i64_get(gget(s, 792) + __bit_shl(t, 5), 16)
 }
 
+pub fn ty_c_align(s: i64, t: i64) -> i64 {
+    if t == 2 || t == 7 || t == 12 { return 1 }
+    if t == 3 || t == 8 { return 2 }
+    if t == 4 || t == 9 || t == 13 || t == 15 { return 4 }
+    if t < 17 { return 8 }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 1 { return ty_c_align(s, i64_get(p, 8)) }
+    if k == 3 {
+        let sid = i64_get(p, 8)
+        if struct_is_repr_c(s, sid) != 0 { return struct_align(s, sid) }
+        return 8
+    }
+    return 8
+}
+
+pub fn ty_c_size(s: i64, t: i64) -> i64 {
+    if t == 2 || t == 7 || t == 12 { return 1 }
+    if t == 3 || t == 8 { return 2 }
+    if t == 4 || t == 9 || t == 13 || t == 15 { return 4 }
+    if t == 14 { return 16 }
+    if t < 17 { return 8 }
+    let p = gget(s, 792) + __bit_shl(t, 5)
+    let k = i64_get(p, 0)
+    if k == 1 { return i64_get(p, 16) * ty_c_size(s, i64_get(p, 8)) }
+    if k == 2 { return 16 }
+    if k == 3 {
+        let sid = i64_get(p, 8)
+        if struct_is_repr_c(s, sid) != 0 { return i64_get(struct_at(s, sid), 40) }
+        return ty_size(s, t)
+    }
+    return ty_size(s, t)
+}
+
 pub fn ty_size(s: i64, t: i64) -> i64 {
     if ty_is_pair(s, t) { return 16 }
     if t < 17 { return 8 }
     let p = gget(s, 792) + __bit_shl(t, 5)
     let k = i64_get(p, 0)
     if k == 1 {
-        let sz = i64_get(p, 16) * ty_size(s, i64_get(p, 8))
+        return i64_get(p, 16) * ty_c_size(s, i64_get(p, 8))
+    }
+    if k == 3 {
+        let sid = i64_get(p, 8)
+        if struct_is_repr_c(s, sid) != 0 { return i64_get(p, 16) }
+        let sz = i64_get(p, 16)
         if sz < 8 { return 8 }
         return sz
     }
-    if k == 3 || k == 4 || k == 5 {
+    if k == 4 || k == 5 {
         let sz = i64_get(p, 16)
         if sz < 8 { return 8 }
         return sz
@@ -1054,7 +1173,7 @@ pub fn ty_size(s: i64, t: i64) -> i64 {
 }
 
 pub fn ty_elem_stride(s: i64, elem_ty: i64) -> i64 {
-    return ty_size(s, elem_ty)
+    return ty_c_size(s, elem_ty)
 }
 
 pub fn struct_at(s: i64, id: i64) -> i64 { return gget(s, 928) + __bit_shl(id, 6) }
@@ -1203,56 +1322,108 @@ pub fn mod_imports(s: i64, mid: i64, target: i64) -> bool {
 
 pub fn struct_owner(s: i64, sid: i64) -> i64 { return __bit_and(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 65535) }
 
-pub fn struct_is_pub(s: i64, sid: i64) -> i64 { return __bit_shr(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 32) }
+pub fn struct_is_pub(s: i64, sid: i64) -> i64 { return __bit_and(__bit_shr(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 32), 1) }
+
+pub fn struct_is_repr_c(s: i64, sid: i64) -> i64 { return __bit_and(__bit_shr(i64_get(gget(s, 1248), __bit_shl(sid, 3)), 33), 1) }
+
+pub fn struct_align(s: i64, sid: i64) -> i64 { return i64_get(gget(s, 2072), __bit_shl(sid, 3)) }
 
 pub fn enum_owner(s: i64, eid: i64) -> i64 { return __bit_and(i64_get(gget(s, 1256), __bit_shl(eid, 3)), 65535) }
 
 pub fn enum_is_pub(s: i64, eid: i64) -> i64 { return __bit_shr(i64_get(gget(s, 1256), __bit_shl(eid, 3)), 32) }
 
+pub fn fn_ht_insert(s: i64, fid: i64) {
+    let fp = gget(s, 104) + __bit_shl(fid, 7)
+    let foff = i64_get(fp, 0)
+    let flen = i64_get(fp, 8)
+    if flen <= 0 { return }
+    let h = __bit_and(fn_hash_bytes(gget(s, 0) + foff, flen), 4095)
+    let ht = gget(s, 2000)
+    let nxt = gget(s, 2040)
+    let h_off = __bit_shl(h, 3)
+    let f_off = __bit_shl(fid, 3)
+    i64_set(nxt, f_off, i64_get(ht, h_off))
+    i64_set(ht, h_off, fid)
+}
+
+pub fn struct_ht_insert(s: i64, sid: i64) {
+    let sp = struct_at(s, sid)
+    let soff = i64_get(sp, 0)
+    let slen = i64_get(sp, 8)
+    let h = __bit_and(fn_hash_bytes(gget(s, 0) + soff, slen), 2047)
+    let ht = gget(s, 2008)
+    let nxt = gget(s, 2048)
+    let h_off = __bit_shl(h, 3)
+    let s_off = __bit_shl(sid, 3)
+    i64_set(nxt, s_off, i64_get(ht, h_off))
+    i64_set(ht, h_off, sid)
+}
+
+pub fn enum_ht_insert(s: i64, eid: i64) {
+    let ep = enum_at(s, eid)
+    let eoff = i64_get(ep, 0)
+    let elen = i64_get(ep, 8)
+    let h = __bit_and(fn_hash_bytes(gget(s, 0) + eoff, elen), 2047)
+    let ht = gget(s, 2016)
+    let nxt = gget(s, 2056)
+    let h_off = __bit_shl(h, 3)
+    let e_off = __bit_shl(eid, 3)
+    i64_set(nxt, e_off, i64_get(ht, h_off))
+    i64_set(ht, h_off, eid)
+}
+
 pub fn struct_lookup(s: i64, off: i64, len: i64) -> i64 {
     let src = gget(s, 0)
-    let cnt = gget(s, 936)
     let cm = gget(s, 1232)
-    mut i: i64 = 0
-    while i < cnt {
-        let p = struct_at(s, i)
-        if struct_owner(s, i) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
-        i = i + 1
-    }
+    let h = __bit_and(fn_hash_bytes(src + off, len), 2047)
+    let nxt = gget(s, 2048)
+    mut i = i64_get(gget(s, 2008), __bit_shl(h, 3))
+    mut imp_pub: i64 = -1
     mut saw_priv = false
-    i = 0
-    while i < cnt {
+    while i >= 0 {
         let p = struct_at(s, i)
-        if mod_imports(s, cm, struct_owner(s, i)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
-            if struct_is_pub(s, i) != 0 { return i }
-            saw_priv = true
+        if i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            let own = struct_owner(s, i)
+            if own == cm { return i }
+            if mod_imports(s, cm, own) {
+                if struct_is_pub(s, i) != 0 {
+                    if imp_pub < 0 || i < imp_pub { imp_pub = i }
+                } else {
+                    saw_priv = true
+                }
+            }
         }
-        i = i + 1
+        i = i64_get(nxt, __bit_shl(i, 3))
     }
+    if imp_pub >= 0 { return imp_pub }
     if saw_priv { return -2 }
     return -1
 }
 
 pub fn enum_lookup(s: i64, off: i64, len: i64) -> i64 {
     let src = gget(s, 0)
-    let cnt = gget(s, 968)
     let cm = gget(s, 1232)
-    mut i: i64 = 0
-    while i < cnt {
-        let p = enum_at(s, i)
-        if enum_owner(s, i) == cm && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) { return i }
-        i = i + 1
-    }
+    let h = __bit_and(fn_hash_bytes(src + off, len), 2047)
+    let nxt = gget(s, 2056)
+    mut i = i64_get(gget(s, 2016), __bit_shl(h, 3))
+    mut imp_pub: i64 = -1
     mut saw_priv = false
-    i = 0
-    while i < cnt {
+    while i >= 0 {
         let p = enum_at(s, i)
-        if mod_imports(s, cm, enum_owner(s, i)) && i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
-            if enum_is_pub(s, i) != 0 { return i }
-            saw_priv = true
+        if i64_get(p, 8) == len && mem_eq(src + i64_get(p, 0), src + off, len) {
+            let own = enum_owner(s, i)
+            if own == cm { return i }
+            if mod_imports(s, cm, own) {
+                if enum_is_pub(s, i) != 0 {
+                    if imp_pub < 0 || i < imp_pub { imp_pub = i }
+                } else {
+                    saw_priv = true
+                }
+            }
         }
-        i = i + 1
+        i = i64_get(nxt, __bit_shl(i, 3))
     }
+    if imp_pub >= 0 { return imp_pub }
     if saw_priv { return -2 }
     return -1
 }
@@ -1579,13 +1750,15 @@ pub fn intr_lookup(p: i64, n: i64) -> i64 {
     if str_eq_buf(p, n, "__mmio_read_u8") { return 61 }
     if str_eq_buf(p, n, "__mmio_write_u8") { return 62 }
     if str_eq_buf(p, n, "__cpu_halt") { return 63 }
+    if str_eq_buf(p, n, "__mmap_file") { return 64 }
+    if str_eq_buf(p, n, "__munmap_file") { return 65 }
     return 0
 }
 
 pub fn intr_argc(id: i64) -> i64 {
     if id == 14 || id == 32 || id == 63 { return 0 }
     if id == 1 || id == 7 || id == 8 || id == 15 || id == 22 || id == 33 || id == 34 || id == 36 || id == 40 || id == 42 || id == 46 || id == 50 || id == 53 || id == 58 || id == 59 || id == 61 { return 1 }
-    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 || id == 37 || id == 38 || id == 39 || id == 41 || id == 43 || id == 47 || id == 51 || id == 60 || id == 62 { return 2 }
+    if id == 2 || id == 4 || (id >= 9 && id <= 13) || id == 19 || id == 21 || id == 23 || id == 24 || id == 25 || id == 27 || id == 28 || id == 29 || id == 31 || id == 37 || id == 38 || id == 39 || id == 41 || id == 43 || id == 47 || id == 51 || id == 60 || id == 62 || id == 65 { return 2 }
     if id == 17 || id == 18 || id == 26 || id == 30 || id == 48 || id == 49 || id == 55 { return 4 }
     return 3
 }
@@ -1602,11 +1775,11 @@ pub fn intr_param_ty(id: i64, idx: i64) -> i64 {
 }
 
 pub fn intr_is_sys(id: i64) -> bool {
-    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34) || (id >= 39 && id <= 58)
+    return id == 1 || (id >= 14 && id <= 27) || (id >= 29 && id <= 34) || (id >= 39 && id <= 58) || id == 64 || id == 65
 }
 
 pub fn intr_is_ext_sys(id: i64) -> bool {
-    return id >= 39 && id <= 53
+    return (id >= 39 && id <= 53) || id == 64 || id == 65
 }
 
 pub fn intr_is_arg(id: i64) -> bool {

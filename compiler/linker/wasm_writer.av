@@ -134,6 +134,23 @@ pub fn w_store_slot_pop(b: i64, p: i64, idx_fp: i64, idx_t0: i64, d: i64) {
     w_store_slot_t0(b, p, idx_fp, idx_t0, d)
 }
 
+pub fn w_i64_load_ty(b: i64, p: i64, ty: i64, off: i64) {
+    if ty == 2 { wb(b, p, 48); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 7 || ty == 12 { wb(b, p, 49); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 3 { wb(b, p, 50); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 8 { wb(b, p, 51); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 4 { wb(b, p, 52); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 9 || ty == 13 || ty == 15 { wb(b, p, 53); wb(b, p, 0); wuleb(b, p, off) }
+    else { wb(b, p, 41); wb(b, p, 0); wuleb(b, p, off) }
+}
+
+pub fn w_i64_store_ty(b: i64, p: i64, ty: i64, off: i64) {
+    if ty == 2 || ty == 7 || ty == 12 { wb(b, p, 60); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 3 || ty == 8 { wb(b, p, 61); wb(b, p, 0); wuleb(b, p, off) }
+    else if ty == 4 || ty == 9 || ty == 13 || ty == 15 { wb(b, p, 62); wb(b, p, 0); wuleb(b, p, off) }
+    else { wb(b, p, 55); wb(b, p, 0); wuleb(b, p, off) }
+}
+
 pub fn w_copy_agg(b: i64, p: i64, idx_t1: i64, idx_t2: i64, nbytes: i64) {
     // src i32 in t1, dst i32 in t2
     mut off: i64 = 0
@@ -143,6 +160,20 @@ pub fn w_copy_agg(b: i64, p: i64, idx_t1: i64, idx_t2: i64, nbytes: i64) {
         w_i64_load(b, p, off)
         w_i64_store(b, p, off)
         off = off + 8
+    }
+    if off + 4 <= nbytes {
+        w_lget(b, p, idx_t2)
+        w_lget(b, p, idx_t1)
+        wb(b, p, 40); wb(b, p, 0); wuleb(b, p, off)
+        wb(b, p, 54); wb(b, p, 0); wuleb(b, p, off)
+        off = off + 4
+    }
+    while off < nbytes {
+        w_lget(b, p, idx_t2)
+        w_lget(b, p, idx_t1)
+        w_i64_load8u(b, p, off)
+        w_i64_store8(b, p, off)
+        off = off + 1
     }
 }
 
@@ -779,16 +810,14 @@ pub fn wasm_build(s: i64) -> bool {
                     w_if_void(body, bp); w_unreach(body, bp); w_end(body, bp)
                     w_load_slot(body, bp, idx_fp, poff); w_lget(body, bp, idx_t3); w_i64_const(body, bp, stride); wb(body, bp, 126); wb(body, bp, 124)
                     w_wrap_i32(body, bp); w_lset(body, bp, idx_t1)
-                    if stride == 1 {
-                        w_lget(body, bp, idx_t1); w_i64_load8u(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
-                    } else if ty_is_agg(s, ety) {
+                    if ty_is_agg(s, ety) {
                         w_lea_i32(body, bp, idx_fp, doff); w_lset(body, bp, idx_t2)
                         w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, ety))
                     } else if ty_is_pair(s, ety) {
                         w_lget(body, bp, idx_t1); w_i64_load(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
                         w_lget(body, bp, idx_t1); w_i64_load(body, bp, 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
                     } else {
-                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_lget(body, bp, idx_t1); w_i64_load_ty(body, bp, ety, 0); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
                     }
                 } else if op == 31 {
                     let meta = i64_get(p, 8)
@@ -805,13 +834,11 @@ pub fn wasm_build(s: i64) -> bool {
                     if ty_is_agg(s, ety) {
                         w_lea_i32(body, bp, idx_fp, voff); w_lset(body, bp, idx_t1)
                         w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, ety))
-                    } else if stride == 1 {
-                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store8(body, bp, 0)
-                    } else {
+                    } else if ty_is_pair(s, ety) {
                         w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store(body, bp, 0)
-                        if ty_is_pair(s, ety) {
-                            w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff - 8); w_i64_store(body, bp, 8)
-                        }
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff - 8); w_i64_store(body, bp, 8)
+                    } else {
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store_ty(body, bp, ety, 0)
                     }
                 } else if op == 32 {
                     w_load_slot(body, bp, idx_fp, loc_off(s, i64_get(p, 16)) - 8)
@@ -905,7 +932,7 @@ pub fn wasm_build(s: i64) -> bool {
                         w_lget(body, bp, idx_t1); w_i64_load(body, bp, boff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
                         w_lget(body, bp, idx_t1); w_i64_load(body, bp, boff + 8); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff - 8)
                     } else {
-                        w_lget(body, bp, idx_t1); w_i64_load(body, bp, boff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
+                        w_lget(body, bp, idx_t1); w_i64_load_ty(body, bp, vty, boff); w_store_slot_pop(body, bp, idx_fp, idx_t0, doff)
                     }
                 } else if op == 39 {
                     let vty = i64_get(p, 8)
@@ -918,11 +945,11 @@ pub fn wasm_build(s: i64) -> bool {
                         w_lget(body, bp, idx_t2); w_i32_const(body, bp, boff); wb(body, bp, 106); w_lset(body, bp, idx_t2)
                         w_lea_i32(body, bp, idx_fp, voff); w_lset(body, bp, idx_t1)
                         w_copy_agg(body, bp, idx_t1, idx_t2, ty_size(s, vty))
-                    } else {
+                    } else if ty_is_pair(s, vty) {
                         w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store(body, bp, boff)
-                        if ty_is_pair(s, vty) {
-                            w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff - 8); w_i64_store(body, bp, boff + 8)
-                        }
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff - 8); w_i64_store(body, bp, boff + 8)
+                    } else {
+                        w_lget(body, bp, idx_t2); w_load_slot(body, bp, idx_fp, voff); w_i64_store_ty(body, bp, vty, boff)
                     }
                 } else if op == 43 {
                     let doff = loc_off(s, i64_get(p, 8))

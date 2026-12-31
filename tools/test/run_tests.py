@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V230 = "avon 2.3." in _ver_out
+    IS_V240 = "avon 2.4." in _ver_out
+    IS_V230 = IS_V240 or ("avon 2.3." in _ver_out)
     IS_V220 = IS_V230 or ("avon 2.2." in _ver_out)
     IS_V210 = IS_V220 or ("avon 2.1." in _ver_out)
     IS_V200 = IS_V210 or ("avon 2.0." in _ver_out)
@@ -206,7 +207,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V230:
+        if IS_V240:
+            exp_ver = "avon 2.4."
+        elif IS_V230:
             exp_ver = "avon 2.3."
         elif IS_V220:
             exp_ver = "avon 2.2."
@@ -5155,7 +5158,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))))
+                                                        exp_lsp = '2.4.0-alpha.1' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')))))))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5413,7 +5416,7 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        exp_doc = "avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")))
+                                                        exp_doc = "avon 2.4.0-alpha.1" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0"))))
                                                         assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
@@ -5558,15 +5561,21 @@ deny_warnings = true
                                                         return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
 
                                                     def t_v200_version_sync_docs_and_fuzz():
-                                                        exp_sync = "2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0"))
+                                                        exp_sync = "2.4.0-alpha.1" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0")))
+                                                        pkg_sync = "2.3.0" if IS_V240 else exp_sync
                                                         for rel in [
                                                             "dist/npm/package.json",
                                                             "editors/vscode/package.json",
                                                             "installer/avon_setup.iss",
                                                             "tools/scripts/install.ps1",
                                                             "tools/build/package_release.ps1",
+                                                        ]:
+                                                            txt = open(os.path.join(ROOT, rel), "r", encoding="utf-8").read()
+                                                            assert pkg_sync in txt, f"missing {pkg_sync} in {rel}"
+                                                        for rel in [
                                                             "compiler/main.av",
                                                             "compiler/lsp/lsp.av",
+                                                            "compiler/types/types.av",
                                                         ]:
                                                             txt = open(os.path.join(ROOT, rel), "r", encoding="utf-8").read()
                                                             assert exp_sync in txt, f"missing {exp_sync} in {rel}"
@@ -5833,6 +5842,122 @@ deny_warnings = true
                                                         assert d5["ok"] is True and d5["bytes"] > 0 and os.path.isfile(out_exe), d5
                                                         return "av check/build --json & --format json (ok/W001/W000/E021/bytes) ok"
 
+                                                    def t_v240_repr_c_and_exact_width():
+                                                        # 1. Packed #[repr(C)] mutation & non-8-multiple copy without clobbering neighbors
+                                                        src = os.path.join(OUT_DIR, "v240_repr_c.av")
+                                                        exe = os.path.join(OUT_DIR, "v240_repr_c.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "#[repr(C)]\n"
+                                                                "struct Tiny { a: i8, b: u8, c: i16 }\n"
+                                                                "#[repr(C)]\n"
+                                                                "struct Mix { flag: bool, tag: u8, port: u16, seq: i32, big: i64 }\n"
+                                                                "fn copy_tiny(t: Tiny) -> Tiny { return t }\n"
+                                                                "fn main() {\n"
+                                                                "    mut t = Tiny { a: -5 as i8, b: 250 as u8, c: -1000 as i16 }\n"
+                                                                "    t.b = 200 as u8\n"
+                                                                "    let t2 = copy_tiny(t)\n"
+                                                                "    print(f\"{t2.a}:{t2.b}:{t2.c}\")\n"
+                                                                "    mut m = Mix { flag: true, tag: 7 as u8, port: 8080 as u16, seq: -12345, big: 9000000000 }\n"
+                                                                "    m.tag = 9 as u8\n"
+                                                                "    m.port = 443 as u16\n"
+                                                                "    print(f\"{m.flag}:{m.tag}:{m.port}:{m.seq}:{m.big}\")\n"
+                                                                "}\n"
+                                                            )
+                                                        c = run([AV_EXE, "build", "--release", src, "-o", exe])
+                                                        assert c.returncode == 0, c.stderr
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "-5:200:-1000\ntrue:9:443:-12345:9000000000", (rr.returncode, rr.stdout, rr.stderr)
+                                                        # 2. Reject #[repr(C)] on non-struct (fn)
+                                                        bad = os.path.join(OUT_DIR, "v240_repr_c_bad.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write("#[repr(C)]\nfn f() {}\nfn main() {}\n")
+                                                        rb = run([AV_EXE, "check", "--json", bad])
+                                                        assert rb.returncode == 1 and '"ok":false' in rb.stdout, (rb.returncode, rb.stdout, rb.stderr)
+                                                        return "#[repr(C)] packed Tiny(4B)/Mix(16B) exact-width + non-struct reject ok"
+
+                                                    def t_v240_mmap_and_buf_io():
+                                                        src = os.path.join(OUT_DIR, "v240_io.av")
+                                                        exe = os.path.join(OUT_DIR, "v240_io.exe")
+                                                        data_p = os.path.join(OUT_DIR, "v240_io.dat")
+                                                        empty_p = os.path.join(OUT_DIR, "v240_empty.dat")
+                                                        with open(empty_p, "wb") as f:
+                                                            pass
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "import std.fs\n"
+                                                                "import std.io\n"
+                                                                "fn main() {\n"
+                                                                f"    let dp = \"{data_p.replace(chr(92), '/')}\"\n"
+                                                                f"    let ep = \"{empty_p.replace(chr(92), '/')}\"\n"
+                                                                "    mut bw = BufWriter::create(dp).unwrap()\n"
+                                                                "    let _w1 = bw.write_str(\"hello\\nworld\\n\").unwrap()\n"
+                                                                "    let _c1 = bw.close().unwrap()\n"
+                                                                "    mut br = BufReader::open(dp).unwrap()\n"
+                                                                "    let l1 = br.read_line().unwrap()\n"
+                                                                "    let l2 = br.read_line().unwrap()\n"
+                                                                "    let _c2 = br.close().unwrap()\n"
+                                                                "    let mm = Mmap::open(dp).unwrap()\n"
+                                                                "    let mlen = mm.len()\n"
+                                                                "    let b0 = mm.byte_at(0)\n"
+                                                                "    let em = Mmap::open(ep).unwrap()\n"
+                                                                "    print(f\"{l1}|{l2}|{mlen}|{b0}|{em.len()}\")\n"
+                                                                "}\n"
+                                                            )
+                                                        c = run([AV_EXE, "build", "--release", src, "-o", exe])
+                                                        assert c.returncode == 0, c.stderr
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "hello|world|12|104|0", (rr.returncode, rr.stdout, rr.stderr)
+                                                        # Verify E115 under --freestanding and --target wasm32
+                                                        for flags in (["--freestanding"], ["--target", "wasm32"]):
+                                                            rf = run([AV_EXE, "build", "--no-cache", *flags, src, "-o", os.path.join(OUT_DIR, "v240_io_bad")])
+                                                            assert rf.returncode != 0 and "E115" in rf.stderr, (flags, rf.returncode, rf.stderr)
+                                                        return "BufWriter/BufReader + Mmap (incl. empty file) + E115 freestanding/wasm32 ok"
+
+                                                    def t_v240_agentic_cli_cache_and_mcp():
+                                                        import json as _json
+                                                        # 1. Diagnostic hints in --json
+                                                        er = os.path.join(OUT_DIR, "v240_hint_e021.av")
+                                                        with open(er, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() { let x: i32 = \"bad\" }\n")
+                                                        rh = run([AV_EXE, "check", "--no-cache", "--json", er])
+                                                        dh = _json.loads(rh.stdout)
+                                                        assert rh.returncode == 1 and dh["diagnostics"][0]["code"] == "E021" and "hint" in dh["diagnostics"][0], dh
+                                                        # 2. av doctor --json & av guide --json
+                                                        rd = _json.loads(run([AV_EXE, "doctor", "--json"]).stdout)
+                                                        assert rd["ok"] is True and rd["version"] == "2.4.0-alpha.1", rd
+                                                        rg = _json.loads(run([AV_EXE, "guide", "gotchas", "--json"]).stdout)
+                                                        assert rg["ok"] is True and rg["topic"] == "gotchas" and len(rg["sections"]) >= 1, rg
+                                                        # 3. av inspect --json & --unsafe --json
+                                                        um = os.path.join(ROOT, "examples", "basics", "unsafe_memory_arena_rc.av")
+                                                        ri = _json.loads(run([AV_EXE, "inspect", "--json", um]).stdout)
+                                                        assert ri["ok"] is True and any(f["name"] == "main" for f in ri["functions"]), ri
+                                                        ru = _json.loads(run([AV_EXE, "inspect", "--unsafe", "--json", um]).stdout)
+                                                        assert ru["ok"] is True and len(ru["unsafe_regions"]) >= 1, ru
+                                                        # 4. av test --json
+                                                        tf = os.path.join(OUT_DIR, "v240_t_ok.av")
+                                                        with open(tf, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() { print(1) }\n")
+                                                        rt = run([AV_EXE, "test", "--json", tf])
+                                                        dt = _json.loads(rt.stdout)
+                                                        assert rt.returncode == 0 and dt["ok"] is True and dt["passed"] == 1 and dt["total"] == 1, dt
+                                                        # 5. av mcp stdio JSON-RPC 2.0 round-trip
+                                                        msgs = [
+                                                            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                                                            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                                                            {"jsonrpc": "2.0", "id": "t2", "method": "tools/list"},
+                                                            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "avon_guide", "arguments": {"topic": "syntax"}}},
+                                                            {"jsonrpc": "2.0", "id": 4, "method": "unknown/method"},
+                                                        ]
+                                                        rm = subprocess.run([AV_EXE, "mcp"], cwd=ROOT, input="\n".join(_json.dumps(m) for m in msgs) + "\n", capture_output=True, text=True)
+                                                        mlines = [l for l in rm.stdout.splitlines() if l.strip()]
+                                                        assert rm.returncode == 0 and rm.stderr == "" and len(mlines) == 4, (rm.returncode, rm.stderr, mlines)
+                                                        assert _json.loads(mlines[0])["result"]["serverInfo"]["name"] == "avon-mcp"
+                                                        assert len(_json.loads(mlines[1])["result"]["tools"]) == 6
+                                                        assert _json.loads(mlines[2])["result"]["isError"] is False
+                                                        assert _json.loads(mlines[3])["error"]["code"] == -32601
+                                                        return "hints + doctor/guide/inspect/unsafe/test --json + av mcp (6 tools) ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -5841,6 +5966,10 @@ deny_warnings = true
                                                         test("v230/source_mapped_panics", t_v230_source_mapped_panics)
                                                         test("v230/avon_store_wal_recovery", t_v230_avon_store_wal_recovery)
                                                         test("v230/json_diagnostics", t_v230_json_diagnostics)
+                                                        if IS_V240:
+                                                            test("v240/repr_c_and_exact_width", t_v240_repr_c_and_exact_width)
+                                                            test("v240/mmap_and_buf_io", t_v240_mmap_and_buf_io)
+                                                            test("v240/agentic_cli_cache_and_mcp", t_v240_agentic_cli_cache_and_mcp)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

@@ -1,6 +1,7 @@
 // AVON Stage 3 Modular Compiler — semantic analysis, type/borrow checking & monomorphization
 
 import types.types
+import types.constants
 import lexer.lexer
 import ast.ast
 import parser.parser
@@ -67,95 +68,141 @@ pub fn sym_at(s: i64, sid: i64) -> i64 { return gget(s, 168) + __bit_shl(sid, 6)
 
 pub fn fn_lookup(s: i64, noff: i64, nlen: i64) -> i64 {
     let src = gget(s, 0)
-    let cnt = gget(s, 112)
     let cm = gget(s, 1232)
-    mut i: i64 = 0
-    while i < cnt {
-        let fp = fn_at(s, i)
-        if i64_get(fp, 112) == 0 && i64_get(fp, 96) == cm && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
-            return i
-        }
-        i = i + 1
-    }
+    let h = __bit_and(fn_hash_bytes(src + noff, nlen), 4095)
+    let nxt = gget(s, ST_FN_HT_NEXT())
+    mut i = i64_get(gget(s, ST_FN_HT()), __bit_shl(h, 3))
+    mut local_fid: i64 = -1
+    mut imp_pub: i64 = -1
     mut saw_priv = false
-    i = 0
-    while i < cnt {
+    while i >= 0 {
         let fp = fn_at(s, i)
-        if i64_get(fp, 112) == 0 && mod_imports(s, cm, i64_get(fp, 96)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
-            if i64_get(fp, 104) != 0 { return i }
-            saw_priv = true
+        if i64_get(fp, 112) == 0 && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+            let fm = i64_get(fp, 96)
+            if fm == cm {
+                if local_fid < 0 || i < local_fid { local_fid = i }
+            } else if mod_imports(s, cm, fm) {
+                if i64_get(fp, 104) != 0 {
+                    if imp_pub < 0 || i < imp_pub { imp_pub = i }
+                } else {
+                    saw_priv = true
+                }
+            }
         }
-        i = i + 1
+        i = i64_get(nxt, __bit_shl(i, 3))
     }
+    if local_fid >= 0 { return local_fid }
+    if imp_pub >= 0 { return imp_pub }
     if saw_priv { return -2 }
     return -1
 }
 
 pub fn impl_fn_lookup(s: i64, owner_ty: i64, noff: i64, nlen: i64, want_method: i64) -> i64 {
     let src = gget(s, 0)
-    let cnt = gget(s, 112)
     let cm = gget(s, 1232)
-    mut i: i64 = 0
-    while i < cnt {
-        let fp = fn_at(s, i)
-        let is_m = i64_get(fp, 120) != 0
-        if i64_get(fp, 112) == owner_ty && ((want_method != 0 && is_m) || (want_method == 0 && !is_m)) && i64_get(fp, 96) == cm && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
-            return i
-        }
-        i = i + 1
-    }
+    let h = __bit_and(fn_hash_bytes(src + noff, nlen), 4095)
+    let nxt = gget(s, ST_FN_HT_NEXT())
+    mut i = i64_get(gget(s, ST_FN_HT()), __bit_shl(h, 3))
+    mut local_fid: i64 = -1
+    mut imp_pub: i64 = -1
+    mut timpl_fid: i64 = -1
     mut saw_priv = false
-    i = 0
-    while i < cnt {
+    while i >= 0 {
         let fp = fn_at(s, i)
         let is_m = i64_get(fp, 120) != 0
-        if i64_get(fp, 112) == owner_ty && ((want_method != 0 && is_m) || (want_method == 0 && !is_m)) && mod_imports(s, cm, i64_get(fp, 96)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
-            if i64_get(fp, 104) != 0 { return i }
-            saw_priv = true
+        if i64_get(fp, 112) == owner_ty && ((want_method != 0 && is_m) || (want_method == 0 && !is_m)) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
+            let fm = i64_get(fp, 96)
+            if fm == cm {
+                if local_fid < 0 || i < local_fid { local_fid = i }
+            } else {
+                if mod_imports(s, cm, fm) {
+                    if i64_get(fp, 104) != 0 {
+                        if imp_pub < 0 || i < imp_pub { imp_pub = i }
+                    } else {
+                        saw_priv = true
+                    }
+                }
+                if fn_in_timpl(s, i) {
+                    if timpl_fid < 0 || i < timpl_fid { timpl_fid = i }
+                }
+            }
         }
-        i = i + 1
+        i = i64_get(nxt, __bit_shl(i, 3))
     }
-    i = 0
-    while i < cnt {
-        let fp = fn_at(s, i)
-        let is_m = i64_get(fp, 120) != 0
-        if i64_get(fp, 112) == owner_ty && ((want_method != 0 && is_m) || (want_method == 0 && !is_m)) && fn_in_timpl(s, i) && i64_get(fp, 8) == nlen && mem_eq(src + i64_get(fp, 0), src + noff, nlen) {
-            return i
-        }
-        i = i + 1
-    }
+    if local_fid >= 0 { return local_fid }
+    if imp_pub >= 0 { return imp_pub }
+    if timpl_fid >= 0 { return timpl_fid }
     if saw_priv { return -2 }
     return -1
 }
 
+pub fn sym_bucket(s: i64, sid: i64) -> i64 {
+    let sp = sym_at(s, sid)
+    return __bit_and(fn_hash_bytes(gget(s, 0) + i64_get(sp, 0), i64_get(sp, 8)), 4095)
+}
+
+pub fn sym_pop_to(s: i64, target_act: i64) -> i64 {
+    let sb = gget(s, 184)
+    let ht = gget(s, ST_SYM_HT())
+    let prev_arr = gget(s, ST_SYM_PREV())
+    mut cur = gget(s, 192)
+    while cur > target_act {
+        cur = cur - 1
+        let sid = i64_get(sb, __bit_shl(cur, 3))
+        let h = sym_bucket(s, sid)
+        let prev = i64_get(prev_arr, __bit_shl(sid, 3))
+        i64_set(ht, __bit_shl(h, 3), prev)
+        i64_set(prev_arr, __bit_shl(sid, 3), -1)
+    }
+    gset(s, 192, target_act)
+    return 0
+}
+
+pub fn sym_relink(s: i64, sc_buf: i64, cnt: i64) {
+    let sb = gget(s, 184)
+    let ht = gget(s, ST_SYM_HT())
+    let prev_arr = gget(s, ST_SYM_PREV())
+    mut i: i64 = 0
+    while i < cnt {
+        let sid = i64_get(sc_buf, __bit_shl(i, 3))
+        i64_set(sb, __bit_shl(i, 3), sid)
+        let h = sym_bucket(s, sid)
+        let h_off = __bit_shl(h, 3)
+        i64_set(prev_arr, __bit_shl(sid, 3), i64_get(ht, h_off))
+        i64_set(ht, h_off, sid)
+        i = i + 1
+    }
+    gset(s, 192, cnt)
+}
+
 pub fn sym_lookup_active(s: i64, noff: i64, nlen: i64) -> i64 {
     let src = gget(s, 0)
-    let sb = gget(s, 184)
-    mut i = gget(s, 192)
-    while i > 0 {
-        i = i - 1
-        let sid = i64_get(sb, __bit_shl(i, 3))
+    let h = __bit_and(fn_hash_bytes(src + noff, nlen), 4095)
+    let prev_arr = gget(s, ST_SYM_PREV())
+    mut sid = i64_get(gget(s, ST_SYM_HT()), __bit_shl(h, 3))
+    while sid >= 0 {
         let sp = sym_at(s, sid)
         if i64_get(sp, 8) == nlen && mem_eq(src + i64_get(sp, 0), src + noff, nlen) {
             return sid
         }
+        sid = i64_get(prev_arr, __bit_shl(sid, 3))
     }
     return -1
 }
 
 pub fn sym_lookup_cur_scope(s: i64, noff: i64, nlen: i64) -> i64 {
     let src = gget(s, 0)
-    let sb = gget(s, 184)
     let sd = gget(s, 200)
-    mut i = gget(s, 192)
-    while i > 0 {
-        i = i - 1
-        let sid = i64_get(sb, __bit_shl(i, 3))
+    let h = __bit_and(fn_hash_bytes(src + noff, nlen), 4095)
+    let prev_arr = gget(s, ST_SYM_PREV())
+    mut sid = i64_get(gget(s, ST_SYM_HT()), __bit_shl(h, 3))
+    while sid >= 0 {
         let sp = sym_at(s, sid)
         if i64_get(sp, 56) < sd { return -1 }
         if i64_get(sp, 8) == nlen && mem_eq(src + i64_get(sp, 0), src + noff, nlen) {
             return sid
         }
+        sid = i64_get(prev_arr, __bit_shl(sid, 3))
     }
     return -1
 }
@@ -186,6 +233,11 @@ pub fn sym_add(s: i64, noff: i64, nlen: i64, ty: i64, is_mut: i64, line: i64, co
     i64_set(gget(s, 1304), __bit_shl(sid, 3), 0)
     i64_set(gget(s, 1888), __bit_shl(sid, 3), 0)
     gset(s, 488, lid + 1)
+    let h = __bit_and(fn_hash_bytes(gget(s, 0) + noff, nlen), 4095)
+    let ht = gget(s, ST_SYM_HT())
+    let h_off = __bit_shl(h, 3)
+    i64_set(gget(s, ST_SYM_PREV()), __bit_shl(sid, 3), i64_get(ht, h_off))
+    i64_set(ht, h_off, sid)
     i64_set(gget(s, 184), __bit_shl(act, 3), sid)
     gset(s, 192, act + 1)
     gset(s, 176, sid + 1)
@@ -688,6 +740,10 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
         }
         if gget(s, 1920) != 0 && intr_is_sys(iid) {
             diag_at(s, "E115", "OS/heap intrinsic is not available in '--freestanding' mode", ln, cl)
+            return 0
+        }
+        if (iid == 64 || iid == 65) && (gget(s, 1536) == 5 || gget(s, 1536) == 6) {
+            diag_at(s, "E115", "OS virtual-memory Mmap intrinsics are not available on 'thumbv7m' or 'wasm32' targets", ln, cl)
             return 0
         }
         if argc != intr_argc(iid) {
@@ -2430,7 +2486,9 @@ pub fn compute_struct_layout(s: i64, sid: i64) -> bool {
     let fs = i64_get(sp, 16)
     let fc = i64_get(sp, 24)
     let src = gget(s, 0)
+    let is_rc = struct_is_repr_c(s, sid)
     mut off: i64 = 0
+    mut max_al: i64 = 1
     mut i: i64 = 0
     while i < fc {
         let fp = field_at(s, fs + i)
@@ -2452,11 +2510,26 @@ pub fn compute_struct_layout(s: i64, sid: i64) -> bool {
             return false
         }
         i64_set(fp, 16, rty)
-        i64_set(fp, 24, off)
-        off = off + ty_size(s, rty)
+        if is_rc != 0 {
+            let fa = ty_c_align(s, rty)
+            let fsz = ty_c_size(s, rty)
+            off = align_up(off, fa)
+            i64_set(fp, 24, off)
+            off = off + fsz
+            if fa > max_al { max_al = fa }
+        } else {
+            i64_set(fp, 24, off)
+            off = align_up(off + ty_size(s, rty), 8)
+        }
         i = i + 1
     }
-    if off < 8 { off = 8 }
+    if is_rc != 0 {
+        off = align_up(off, max_al)
+        i64_set(gget(s, 2072), __bit_shl(sid, 3), max_al)
+    } else {
+        if off < 8 { off = 8 }
+        i64_set(gget(s, 2072), __bit_shl(sid, 3), 8)
+    }
     i64_set(sp, 40, off)
     let tid = i64_get(sp, 32)
     i64_set(gget(s, 792) + __bit_shl(tid, 5), 16, off)
@@ -2562,22 +2635,22 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
         if pk == 1 {
             if guard < 0 { has_wild = true }
         } else if pk == 2 {
-            if sty != 12 { diag_at(s, "E076", "boolean pattern requires 'bool' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if sty != 12 { diag_at(s, "E076", "boolean pattern requires 'bool' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
             if guard < 0 { bool_seen = __bit_or(bool_seen, __bit_shl(1, i64_get(ap, 8))) }
         } else if pk == 3 {
-            if !ty_is_int(sty) { diag_at(s, "E076", "integer pattern requires integer scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if !ty_is_int(sty) { diag_at(s, "E076", "integer pattern requires integer scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
             if !int_fits(i64_get(ap, 8), i64_get(ap, 24), sty) {
                 diag_at(s, "E024", "match pattern integer out of range", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
         } else if pk == 4 {
-            if sty != 13 { diag_at(s, "E076", "char pattern requires 'char' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if sty != 13 { diag_at(s, "E076", "char pattern requires 'char' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
         } else if pk == 5 {
-            if sty != 14 { diag_at(s, "E076", "string pattern requires 'str' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if sty != 14 { diag_at(s, "E076", "string pattern requires 'str' scrutinee", pln, pcl); gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
         } else if pk == 6 {
             if !ty_is_enum(s, sty) {
                 diag_at(s, "E076", "enum variant pattern requires enum scrutinee", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             let ep_meta = i64_get(ap, 8)
             let en_off = __bit_and(ep_meta, 4294967295)
@@ -2594,7 +2667,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             }
             if !ename_ok {
                 diag_at(s, "E076", "enum pattern does not match scrutinee enum type", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             let vp_meta = i64_get(ap, 24)
             let vn_off = __bit_and(vp_meta, 4294967295)
@@ -2602,7 +2675,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             let vid = variant_lookup(s, eid, vn_off, vn_len)
             if vid < 0 {
                 diag_at(s, "E072", "unknown enum variant in match pattern", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             let vp = variant_at(s, vid)
             let vtag = i64_get(vp, 32)
@@ -2613,7 +2686,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             let pcnt = i64_get(vp, 24)
             if bcnt != pcnt {
                 diag_at(s, "E074", "wrong number of bindings in enum variant pattern", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             i64_set(ap, 8, vid)
             let pstart = i64_get(vp, 16)
@@ -2623,7 +2696,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
                 if i64_get(bp, 24) == 0 {
                     let bty = i64_get(pay_at(s, pstart + b), 0)
                     let sid = sym_add(s, i64_get(bp, 0), i64_get(bp, 8), bty, 0, pln, pcl)
-                    if sid < 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+                    if sid < 0 { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
                     sym_mark_nowarn(s, sid)
                     i64_set(bp, 16, sid)
                 }
@@ -2632,7 +2705,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
         } else if pk == 7 || pk == 8 {
             if !ty_is_option(s, sty) {
                 diag_at(s, "E076", "Some/None pattern requires Option<T> scrutinee", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             if pk == 8 {
                 if guard < 0 { bool_seen = __bit_or(bool_seen, 1) }
@@ -2642,7 +2715,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
                 let bp = bind_at(s, bstart)
                 if i64_get(bp, 24) == 0 {
                     let sid = sym_add(s, i64_get(bp, 0), i64_get(bp, 8), ty_elem(s, sty), 0, pln, pcl)
-                    if sid < 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+                    if sid < 0 { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
                     sym_mark_nowarn(s, sid)
                     i64_set(bp, 16, sid)
                 }
@@ -2650,7 +2723,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
         } else if pk == 9 || pk == 10 {
             if !ty_is_result(s, sty) {
                 diag_at(s, "E076", "Ok/Error pattern requires Result<T, E> scrutinee", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             mut bty = ty_elem(s, sty)
             if pk == 10 {
@@ -2663,7 +2736,7 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
             let bp = bind_at(s, bstart)
             if i64_get(bp, 24) == 0 {
                 let sid = sym_add(s, i64_get(bp, 0), i64_get(bp, 8), bty, 0, pln, pcl)
-                if sid < 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+                if sid < 0 { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
                 sym_mark_nowarn(s, sid)
                 i64_set(bp, 16, sid)
             }
@@ -2671,10 +2744,10 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
 
         if guard >= 0 {
             let gty = check_expr(s, guard, 12)
-            if gty == 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if gty == 0 { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
             if gty != 12 {
                 diag_type_mismatch(s, pln, pcl, 12, gty)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
         }
 
@@ -2682,20 +2755,20 @@ pub fn check_match_node(s: i64, idx: i64, is_expr: bool, exp: i64) -> i64 {
         if is_expr {
             if is_blk != 0 {
                 diag_at(s, "E076", "match expression arm must evaluate to a value", pln, pcl)
-                gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0
+                gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0
             }
             let aty = check_expr(s, body, res_ty)
-            if aty == 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+            if aty == 0 { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
             if res_ty == 0 { res_ty = aty }
         } else {
             if is_blk != 0 {
-                if !sem_block(s, body) { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+                if !sem_block(s, body) { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
             } else {
-                if check_expr(s, body, 0) == 0 { gset(s, 200, gget(s, 200) - 1); gset(s, 192, saved); return 0 }
+                if check_expr(s, body, 0) == 0 { gset(s, 200, gget(s, 200) - 1); sym_pop_to(s, saved); return 0 }
             }
         }
         gset(s, 200, gget(s, 200) - 1)
-        gset(s, 192, saved)
+        sym_pop_to(s, saved)
         i = i + 1
     }
 
@@ -3557,11 +3630,11 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
             }
 
             if ok_lam {
+                sym_pop_to(s, 0)
                 gset(s, 472, fid)
                 gset(s, 480, i64_get(fp, 32))
                 gset(s, 488, 0)
                 gset(s, 496, 0)
-                gset(s, 192, 0)
                 gset(s, 200, 1)
                 gset(s, 208, 0)
                 gset(s, 1712, 0)
@@ -3601,12 +3674,13 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
                 i64_set(fp, 88, gget(s, 496))
             }
 
-            if s_act > 0 { __mem_copy(gget(s, 184), saved_sc, __bit_shl(s_act, 3)) }
+            sym_pop_to(s, 0)
+            if s_act > 0 { sym_relink(s, saved_sc, s_act) }
+            else { gset(s, 192, 0) }
             gset(s, 472, s_fn)
             gset(s, 480, s_ret)
             gset(s, 488, s_loc)
             gset(s, 496, s_maxa)
-            gset(s, 192, s_act)
             gset(s, 200, s_dep)
             gset(s, 208, s_loop)
             gset(s, 1712, s_uns)
@@ -3943,7 +4017,7 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
                     gset(s, 208, gget(s, 208) - 1)
                 }
                 gset(s, 200, gget(s, 200) - 1)
-                gset(s, 192, saved)
+                sym_pop_to(s, saved)
             }
         } else if k == 19 || k == 20 {
             if gget(s, 208) == 0 {
@@ -3986,7 +4060,7 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
     release_borrows_from(s, act0)
     if is_uns_blk != 0 { gset(s, 1712, gget(s, 1712) - 1) }
     gset(s, 200, gget(s, 200) - 1)
-    gset(s, 192, act0)
+    sym_pop_to(s, act0)
     return ok
 }
 
@@ -3994,8 +4068,8 @@ pub fn sem_check(s: i64) -> bool {
     gset(s, 1872, 0)
     gset(s, 512, 0)
     gset(s, 504, 0)
+    sym_pop_to(s, 0)
     gset(s, 176, 0)
-    gset(s, 192, 0)
     let fcnt = gget(s, 112)
     let src = gget(s, 0)
     let scnt = gget(s, 936)
@@ -4235,7 +4309,7 @@ pub fn sem_check(s: i64) -> bool {
         gset(s, 480, i64_get(fp, 32))
         gset(s, 488, 0)
         gset(s, 496, 0)
-        gset(s, 192, 0)
+        sym_pop_to(s, 0)
         gset(s, 200, 1)
         gset(s, 208, 0)
         gset(s, 1712, i64_get(gget(s, 1720), __bit_shl(i, 3)))

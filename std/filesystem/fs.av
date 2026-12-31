@@ -147,3 +147,72 @@ pub fn list_dir(path: str) -> Result<Vec<str>, str> {
 pub fn read_dir(path: str) -> Result<Vec<str>, str> {
     return list_dir(path)
 }
+
+pub struct Mmap {
+    ptr: i64,
+    len: i64,
+    valid: bool,
+}
+
+impl Mmap {
+    pub fn open(path: str) -> Result<Mmap, str> {
+        let a = __file_attrs(__str_ptr(path), __str_len(path))
+        if a < 0 || (a & 16) != 0 {
+            return Error("failed to open mmap file")
+        }
+        let sz = __file_size(__str_ptr(path), __str_len(path))
+        if sz < 0 {
+            return Error("failed to stat mmap file")
+        }
+        if sz == 0 {
+            return Ok(Mmap { ptr: 0, len: 0, valid: true })
+        }
+        let len_box = __mem_alloc(8)
+        if len_box == 0 {
+            return Error("out of memory while mapping file")
+        }
+        __mem_store_i64(len_box, 0, 0)
+        let mapped = __mmap_file(__str_ptr(path), __str_len(path), len_box)
+        let mlen = __mem_load_i64(len_box, 0)
+        __mem_free(len_box)
+        if mapped == 0 || mlen <= 0 {
+            return Error("failed to map file")
+        }
+        return Ok(Mmap { ptr: mapped, len: mlen, valid: true })
+    }
+
+    pub fn len(&self) -> i64 {
+        return self.len
+    }
+
+    pub fn as_ptr(&self) -> i64 {
+        return self.ptr
+    }
+
+    pub fn byte_at(&self, idx: i64) -> u8 {
+        assert(self.valid && idx >= 0 && idx < self.len, "Mmap::byte_at index out of bounds")
+        return __mem_load_u8(self.ptr, idx) as u8
+    }
+
+    pub fn as_bytes(&self) -> str {
+        if !self.valid || self.ptr == 0 || self.len <= 0 {
+            return ""
+        }
+        return __str_from_parts(self.ptr, self.len)
+    }
+
+    pub fn close(&mut self) {
+        if self.valid && self.ptr != 0 && self.len > 0 {
+            let _rc = __munmap_file(self.ptr, self.len)
+        }
+        self.ptr = 0
+        self.len = 0
+        self.valid = false
+    }
+}
+
+impl Drop for Mmap {
+    fn drop(&mut self) {
+        self.close()
+    }
+}

@@ -1,35 +1,40 @@
-# AGENTS.md — AI Coding Agent Guide for AVON (`v2.3.0`)
+# AGENTS.md — AI Coding Agent Guide for AVON (`v2.4.0-alpha.1`)
 
-This file gives coding agents and LLMs the exact rules, commands, and language gotchas needed to write, check, and build valid **AVON** (`.av`) code on the first try.
+This file gives coding agents and LLMs the exact rules, commands, and language gotchas needed to write, check, and build valid **AVON** (`.av`) code on the first try. See also `skills/avon/SKILL.md` for the agent skill reference.
 
 ---
 
 ## 1. Project Identity
-- **Language:** AVON (`v2.3.0`, by LaRoft / `SinghGurjot01-Code/AVON`), dual-licensed `MIT OR Apache-2.0`.
-- **Compiler:** 22-module pure-AVON Stage 3 self-hosted native compiler (`av` / `av.exe`), zero LLVM, zero CRT/libc, verified byte-for-byte SHA-256 fixpoint (`gen2 == gen3`).
+- **Language:** AVON (`v2.4.0-alpha.1`, pre-release on `v2.4.0`, by LaRoft / `SinghGurjot01-Code/AVON`), dual-licensed `MIT OR Apache-2.0`.
+- **Compiler:** 22-module pure-AVON Stage 3 self-hosted native compiler (`av` / `av.exe`), zero LLVM, zero CRT/libc, verified byte-for-byte SHA-256 fixpoint (`gen2 == gen3`), with `.av-cache/` SHA-256 incremental caching (`--no-cache` to bypass).
 - **Website:** https://avon.laroft.site/ · **CLI:** `av` · **WinGet:** `LaRoft.AVON` · **npm:** `avon-lang` · **VS Code:** `LaRoft.avon-lang`.
 
 ---
 
 ## 2. Fast Agent Verification Loop
 
-AVON compiles and checks files in ~18 ms. Prefer `--json` (or `--format json`) for machine-readable diagnostics:
+AVON compiles and checks files in ~18 ms (and warms `.av-cache/` in `< 20 ms`). Prefer `--json` (or `--format json`) for machine-readable diagnostics:
 
 ```powershell
-av check --json file.av                 # Structured JSON diagnostics on stdout (0 stderr noise)
+av check --json file.av                 # Structured JSON diagnostics + "hint" on stdout (0 stderr noise)
 av check --json --deny-warnings file.av # Fail on warnings (W001–W003 -> W000)
 av build --json --release file.av -o app.exe
+av build --no-cache --release file.av -o app.exe # Bypass .av-cache/
 av run file.av                          # Compile & execute immediately
-av test --release                       # Run test suite
+av test --json                          # Run test suite with structured JSON results
 av fmt --check file.av                  # Verify canonical formatting
-av doctor                               # Inspect host, stdlib sentinels, av.toml, av.lock
+av doctor --json                        # Inspect host, stdlib sentinels, av.toml, av.lock
+av inspect --json file.av               # Fast AST/types/layout/imports JSON (< 20 ms)
+av inspect --unsafe --json file.av      # Audit all unsafe blocks/fns/casts/derefs/externs
+av guide all --json                     # Instant topic reference (syntax|memory|errors|ffi|targets|cli|gotchas|all)
+av mcp                                  # Native stdio JSON-RPC 2.0 MCP server (6 tools)
 ```
 
 JSON output schema (`av check --json` / `av build --json`):
 ```json
-{"ok":false,"version":"2.3.0","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","file":"bad.av","line":3,"col":12}]}
+{"ok":false,"version":"2.4.0-alpha.1","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","file":"bad.av","line":3,"col":12,"hint":"..."}]}
 ```
-On `av build --json` success, `"output"` and `"bytes"` are also included.
+On `av build --json` success, `"output"` and `"bytes"` are also included (and `"cached":true` on `.av-cache/` hit).
 
 ---
 
@@ -47,14 +52,14 @@ AVON looks clean and Rust-adjacent, **not** identical to Rust. Avoid these commo
 6. **Pointer casts from references:** Cast `&T` to an integer address via `(&x as *const T) as i64`, not `&x as *const u8`.
 7. **Integer & float widening:** Only lossless same-signedness widening is implicit (`E021` otherwise); use explicit `as` casts.
 8. **Safety stays ON in `--release`:** Checked integer overflow, division by zero, bounds checks, and `unwrap()` traps stay active in `--release`, exiting with code `101` and a source-mapped message: `runtime panic: <kind> at <file>:<line>:<col>` (minimal `ud2`/`brk #1` in `--freestanding`).
-9. **C ABI struct layout:** Scalar struct fields currently use uniform **8-byte slots**. All 64-bit (`i64`/`u64`/`f64`/pointer) and nested 64-bit structs match Clang byte-for-byte (`tools/test/c_abi_parity.py`, 8/8). Sub-64-bit fields (`i8`/`i16`/`i32`/`u8`/`u16`/`u32`/`f32`/`bool`) do **not** match packed C struct offsets until `#[repr(C)]` is added.
+9. **C ABI struct layout:** Default native structs use uniform 8-byte scalar slots. Add `#[repr(C)]` above a `struct` for true C-ABI natural alignment, field offsets, padding, and tail rounding across sub-64-bit fields (`i8`/`i16`/`i32`/`u8`/`u16`/`u32`/`f32`/`bool`) and nested structs (`tools/test/c_abi_parity.py --strict-sub64`, 18/18).
 10. **No `try`/`catch`, no class inheritance, no `Any`/reflection, no tracing GC.** Use `struct` + `impl` + `trait` + `enum` + `Drop`.
 
 ---
 
 ## 4. 24 Pure-AVON Standard Library Modules (`std/`)
 
-`std.io` · `std.math` · `std.string` · `std.array` · `std.collections` (`Map`, `Set`, `Stack`) · `std.fs` · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex`, `Channel`) · `std.crypto` (OS CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG) · `std.ffi` · `std.alloc` (`BumpBuffer`, `FixedPool`) · `std.gpio` · `std.i2c` · `std.spi` · `std.uart` · `std.hal` (`Lm3sUart0`, `SysTick`) · `std.json` (`JsonValue`, `JsonDoc`).
+`std.io` (`BufReader`, `BufWriter`) · `std.math` · `std.string` · `std.array` · `std.collections` (`Map`, `Set`, `Stack`) · `std.fs` (`Mmap`) · `std.path` · `std.env` · `std.time` · `std.memory` (`Arena`, `Rc`) · `std.process` · `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`) · `std.http` (`http_get`, `http_post`, `HttpServer`) · `std.thread` (`spawn`, `JoinHandle`) · `std.sync` (`AtomicI64`, `Mutex`, `Channel`) · `std.crypto` (OS CNG / `getrandom`+`AF_ALG` SHA-256, HMAC, CSPRNG) · `std.ffi` · `std.alloc` (`BumpBuffer`, `FixedPool`) · `std.gpio` · `std.i2c` · `std.spi` · `std.uart` · `std.hal` (`Lm3sUart0`, `SysTick`) · `std.json` (`JsonValue`, `JsonDoc`).
 
 ---
 
@@ -82,5 +87,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/build_stage3.ps1
 build/compiler/av.exe check --deny-warnings compiler/main.av
 $env:AV_COMPILER=(Resolve-Path build/compiler/av.exe).Path; python tools/test/run_tests.py
 python tools/test/diff_fuzz.py --av build/compiler/av.exe --iters 300 --jobs 6 --wasm
-python tools/test/c_abi_parity.py --av build/compiler/av.exe
+python tools/test/c_abi_parity.py --av build/compiler/av.exe --strict-sub64
 ```
