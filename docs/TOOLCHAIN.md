@@ -1,4 +1,4 @@
-# AVON Toolchain & Ecosystem Guide (`v2.2.0`)
+# AVON Toolchain & Ecosystem Guide (`v2.3.0`)
 
 AVON ships as a single self-hosted compiler executable (`av`) with all **7 native backends** built in — no external assembler, linker, LLVM, or downloadable target SDK required.
 
@@ -37,12 +37,24 @@ Per AVON's permanent design decisions (no `try`/`catch`, no class inheritance, n
 
 ---
 
-## 4. Compiler Fuzz Testing
+## 4. Machine-Readable JSON Diagnostics & AI-Agent Workflow
 
-Run the deterministic seeded fuzz harness to verify `av` never crashes or hangs on malformed inputs:
+Pass `--json` (or `--format json`) to `av check` or `av build` to emit a single RFC 8259 JSON object on stdout with zero stderr noise — ideal for CI pipelines and AI coding agents (see [AGENTS.md](../AGENTS.md)):
+
+```powershell
+av check --json src/main.av
+av check --format json --deny-warnings src/main.av
+av build --json --release src/main.av -o app.exe
+```
+
+## 5. Compiler & Differential Fuzz Testing
+
+Run the deterministic seeded fuzz harness and the `Debug == Release == Wasm32` differential fuzzer:
 
 ```powershell
 python tools/test/fuzz_compiler.py --av build/compiler/av.exe --iters 200 --seed 19001
+python tools/test/diff_fuzz.py --av build/compiler/av.exe --iters 300 --jobs 6 --wasm
+python tools/test/c_abi_parity.py --av build/compiler/av.exe
 ```
 
 ---

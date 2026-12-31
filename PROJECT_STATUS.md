@@ -1,27 +1,36 @@
-# Project AVON — Status Report (`v2.2.0` — LICM, SysV Linux x64 XMM, Tighter Frames & IQR Benchmarks)
+# Project AVON — Status Report (`v2.3.0` — Hardening, TCO, Source-Mapped Panics & Agentic JSON)
 
-**Date:** 2026-12-28
-**Current Version:** **`v2.2.0` (canonical 21-module Stage 3 self-hosted compiler: 7 native targets, 24 stdlib modules, 3 reference apps)**
+**Date:** 2026-12-31
+**Current Version:** **`v2.3.0` (canonical 22-module Stage 3 self-hosted compiler: 7 native targets, 24 stdlib modules, 3 reference apps)**
 **License:** Dual **`MIT OR Apache-2.0`** ([LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE))
-**Git Status:** `v2.2.0` tagged on `main` (`v2.1.0` tag frozen at `d6f0d5e`, `v2.2.0` tag frozen at `c9713a8`)
+**Git Status:** `v2.3.0` on `main` (`v2.1.0` frozen at `d6f0d5e`, `v2.2.0` frozen at `c9713a8`)
 **Project Root:** Repository root (zero files outside repository root, zero hardcoded local paths)
 
 ---
 
-## 1. Compiler Build Status & Self-Hosting Fixpoint (`v2.2.0`)
+## 1. Compiler Build Status & Self-Hosting Fixpoint (`v2.3.0`)
 
 | Artifact | Built By | Size | SHA-256 | Notes |
 | --- | --- | --- | --- | --- |
 | `build\bootstrap\av.exe` (`av1`) | `asm64.py` | **55,296 B** | `2CA2C000E8AA332F692B74439244D765659F0A96C7613D89C96A4F30FA032AB6` | Stage 1 Intel x86-64 asm seed (`v0.0.5`, untouched) |
 | `build\compiler\av2.exe` | `av1` | **984,576 B** | `7C9AAF7BA5FCF2FD9C61FE763A7E2170CF0099CCF49508118F55ABE9F85C2149` | Stage 2 single-file seed (`524,288` tokens, `262,144` AST nodes) |
-| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,533,888 B** | `1DAE32CA4A7711A3E5E11147EB20E8D08FA01372685D26E34C0FC1BDC4608EEF` | Stage 3 modular compiler (unoptimized `av2` build, 21 modules) |
-| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,529,856 B** | `2A5F5817DC6B6D7B86CE312ED11F27750AEC830222A71CC21F54CE5786CAD03C` | **`gen2 == gen3` exact SHA-256 fixpoint** |
-| `build\compiler\av.exe` | `build_stage3.ps1` | **1,529,856 B** | `2A5F5817DC6B6D7B86CE312ED11F27750AEC830222A71CC21F54CE5786CAD03C` | **Canonical `v2.2.0` Windows self-hosted compiler** |
-| `av_linux_arm64 --release` | `av.exe --target linux-arm64` | **1,755,984 B** | *(CI refresh on tag)* | **`421,148` valid insns Capstone-verified** |
+| `build\compiler\av3_gen1.exe` | `av2.exe` | **2,623,488 B** | `571DA36A785FA665A74B6B761D5E223166DBBF78819BFF7897609E8746C79B9B` | Stage 3 modular compiler (unoptimized `av2` build, 22 modules) |
+| `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,638,912 B** | `F1517C8DA13B18D39DF1964E222045EA08D8874BD25B35B0A5562A2891E1F348` | **`gen2 == gen3` exact SHA-256 fixpoint** |
+| `build\compiler\av.exe` | `build_stage3.ps1` | **1,638,912 B** | `F1517C8DA13B18D39DF1964E222045EA08D8874BD25B35B0A5562A2891E1F348` | **Canonical `v2.3.0` Windows self-hosted compiler** |
+| `av_linux_arm64 --release` | `av.exe --target linux-arm64` | *(CI refresh on tag)* | *(CI refresh on tag)* | **Capstone AArch64-verified** |
 
 ---
 
-## 2. Completed in `v2.2.0` — Loop-Invariant Code Motion, SysV Linux x64 XMM, Tighter Frames & IQR Benchmarks
+## 2. Completed in `v2.3.0` — Hardening, TCO, Source-Mapped Panics & Agentic JSON
+
+- **Self-TCO & Bounded 1-Level Recursive Self-Inlining (`optimizer.av`, slots `1936`/`1944`) + Direct GPR ALU/`lea x3` (`codegen.av`):** `fib35` (`96.41 ms`) now beats `Zig ReleaseSafe` (`101.52 ms`, `0.95×`); `fib40` dropped from `1.60×` → `1.07×`; `arith50m` dropped from `1.89×` → `1.67×`.
+- **Differential Fuzzing (`tools/test/diff_fuzz.py`) & `wasm32` `f32` Fix (`wasm_writer.av`):** 12 valid program families across `Debug == Release == Wasm32` caught and fixed native `wasm32` `f32` IEEE-754 ops/casts/neg (`2,000+` cases, `0` mismatches/crashes).
+- **Source-Mapped Runtime Panics (`types.av`, `ir.av`, `optimizer.av`, `codegen.av`, `codegen_arm64.av`):** Hosted x86-64 & ARM64 emit `runtime panic: <kind> at <file>:<line>:<col>` (preserving location through inlining/TCO); `--freestanding` remains minimal (`ud2`/`brk #1`).
+- **Canonical `compiler/types/constants.av` (22nd module) & Explicit Arena Bounds Guards** (100% Stage 2 `av2.exe` compatible).
+- **C ABI Parity Audit (`tools/test/c_abi_parity.py` vs Clang 21.1.0), `std.crypto` OOM Guards & Hardened WAL `avon_store`:** `8/8` 64-bit struct offsets match Clang byte-for-byte (sub-64-bit 8-byte slots documented honestly until `#[repr(C)]`); `avon_store` upgraded with per-record SHA-256 checksums, escaping, `verify`, `recover`, staged `compact`, `prefix`, and `--self-test`.
+- **AI-Agent Workflow (`av check --json` / `av build --json` / `--format json` + `AGENTS.md`):** Zero-stderr RFC 8259 JSON diagnostics for coding agents and CI pipelines.
+
+## 2a. Completed in `v2.2.0` — Loop-Invariant Code Motion, SysV Linux x64 XMM, Tighter Frames & IQR Benchmarks
 
 - **`opt_licm` (`optimizer.av`, slot `1928`):** Hoists pure loop-invariant float constants, scalar copies, casts, and IEEE-754 float ops (`+ - * /`) out of clean single-entry loops (`mandel400`: all 6 constants + `2.0/size` + `2.5/size` hoisted above both loops). Caught and fixed `1904` (`ptr_extern_lib`) collision and `fn_at` stride bug (`fid * 96` → `__bit_shl(fid, 7)`).
 - **SysV Linux x64 `xmm6–xmm13` (`codegen.av`)** & **ARM64 `prev_d0_id` skip-store (`codegen_arm64.av`)**.
@@ -84,14 +93,15 @@
 
 ## 3. Test Totals & Verification
 
-- **Canonical modular Stage 3 `v2.2.0` (`build\compiler\av.exe`):** **`315/315 passed, 0 failed`**
+- **Canonical modular Stage 3 `v2.3.0` (`build\compiler\av.exe`):** **`319/319 passed, 0 failed`**
 - **Stage 1 seed `v0.0.5` (`build\bootstrap\av.exe`):** **`113/113 passed, 0 failed`**
-- **Combined Automated Suite:** **`428/428 passed, 0 failed`**
+- **Combined Automated Suite:** **`432/432 passed, 0 failed`**
 - **Strict Warning Self-Compile (`av.exe check --deny-warnings compiler/main.av`):** Passed with `0` warnings.
-- **Live WebAssembly (`wasm32`) Execution (`node examples/web/run_wasm.mjs`):** Passed locally on Node.js `v24.13.1` and wired into `ubuntu-latest` CI.
+- **Differential Fuzzing (`tools/test/diff_fuzz.py --wasm`):** `2,300+` valid programs (`Debug == Release == Wasm32`), `0` mismatches, `0` crashes.
+- **C ABI Parity (`tools/test/c_abi_parity.py`):** `8/8` 64-bit & nested struct offsets exact vs Clang 21.1.0.
 
 ---
 
-## 4. Next Milestone (`v2.3.0`)
+## 4. Next Milestone (`v2.4.0`)
 
-Optimizer II, Recursion & Differential Safety: tail-call optimization (TCO), bounded 1-level recursive self-inlining (`fib35`/`fib40`), multi-block CFG liveness + linear-scan regalloc (`arith50m`), sound loop bounds-check hoisting, multi-block constant propagation & DCE, and grammar-aware valid-program differential fuzzing (`Debug == Release == Linux x64 == ARM64 == Wasm32`).
+`#[repr(C)]` sub-64-bit struct packing (`c_abi_parity.py --strict-sub64` 18/18 vs Clang), `#[cfg(...)]` conditional compilation, capturing closures with borrow checking, lightweight `@derive(Eq, Clone, Debug)`, and next-gen compiler scaling / agentic tooling upgrades.

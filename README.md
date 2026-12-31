@@ -20,10 +20,10 @@
 <p align="center">
   <a href="https://avon.laroft.site/"><img alt="Website avon.laroft.site" src="https://img.shields.io/badge/website-avon.laroft.site-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=LaRoft.avon-lang"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-LaRoft.avon--lang-007ACC?style=flat-square"></a>
-  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.2.0"><img alt="Release v2.2.0" src="https://img.shields.io/badge/release-v2.2.0-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.3.0"><img alt="Release v2.3.0" src="https://img.shields.io/badge/release-v2.3.0-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-428%2F428%20passing-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-432%2F432%20passing-2EA043?style=flat-square">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
   <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so%20%7C%20Cortex--M3%20%7C%20wasm32-0D0E12?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
@@ -42,12 +42,12 @@
 
 ## Why AVON?
 
-Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **21 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on Windows x64, Linux x64, and Linux ARM64.
+Most new languages wrap LLVM, transpile to C/JavaScript, or require a heavy runtime. **AVON owns its entire stack** from lexer to machine-code emitter and executable writer — written in **22 pure-AVON modules** that compile themselves to a verified byte-for-byte SHA-256 fixpoint on Windows x64, Linux x64, and Linux ARM64.
 
 - **Clean, readable syntax:** No semicolons required, `let`/`mut` bindings, type inference, `f"..."` interpolation, `struct`/`enum`/exhaustive `match`, traits, generics, `Option<T>`/`Result<T, E>`/`?`, lexical borrowing, and deterministic RAII `Drop`.
 - **Zero LLVM & zero CRT/libc:** Custom x86-64, ARM64 (`aarch64`), ARMv7-M Thumb-2 (Cortex-M3), and WebAssembly (`wasm32`) emitters + native PE32+, ELF64, ELF64 `.so`, ELF32/raw `.bin`, `.wasm`, and Apple Silicon Mach-O writers (with built-in pure-AVON FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
-- **Tiny, instant native binaries:** `2,560 bytes` for Hello World on Windows (`kernel32.dll` only), `8,752 bytes` static zero-libc ELF64 on Linux, compiling in ~17.8 ms (`--release`).
-- **Safety by default:** Static typing, bounds checking, move tracking, lexical borrow checking (including `&mut` parameter reborrowing with `E092` double-borrow rejection), and **checked integer overflow traps in both Debug and `--release` builds** (only omitted in `--release` when mathematically proven impossible by conservative range proofs) — with explicit `unsafe { ... }` and raw pointers when systems control is needed.
+- **Tiny, instant native binaries & AI-agent ready:** `2,560 bytes` for Hello World on Windows (`kernel32.dll` only), `8,752 bytes` static zero-libc ELF64 on Linux, compiling in ~18 ms (`--release`), with machine-readable `av check --json` / `av build --json` diagnostics and [AGENTS.md](AGENTS.md).
+- **Safety by default:** Static typing, bounds checking, move tracking, lexical borrow checking (including `&mut` parameter reborrowing with `E092` double-borrow rejection), and **source-mapped checked overflow/div-by-zero/bounds/unwrap traps in both Debug and `--release` builds** (`runtime panic: <kind> at <file>:<line>:<col>`, exit `101`, only omitted in `--release` when mathematically proven impossible) — with explicit `unsafe { ... }` and raw pointers when systems control is needed.
 
 ---
 
@@ -89,7 +89,7 @@ fn main() {
 ## Installation
 
 ### Windows (Recommended — Official GUI Setup Wizard)
-Download **`avon-v2.2.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.2.0):
+Download **`avon-v2.3.0-windows-x86_64-setup.exe`** from [GitHub Releases](https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.3.0):
 - Installs `av.exe`, 24-module `std/` (including `std.json`, freestanding `std.alloc`, `std.ffi`, `std.hal`, and Linux/Pi `std.gpio`/`i2c`/`spi`/`uart`), docs, and examples (per-user by default, no admin required)
 - Adds `av` to `PATH`, registers `.av` File Explorer icon + double-click editor + `"Run with AVON"` context menu
 - Optional opt-in checkbox to install the official **VS Code extension** (`LaRoft.avon-lang`) via the VS Code CLI (never overwrites existing installs and never requires VS Code)
@@ -105,8 +105,8 @@ npm install -g avon-lang
 
 ```bash
 # Linux x86-64 static zero-libc tarball
-curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v2.2.0/avon-v2.2.0-linux-x86_64.tar.gz
-mkdir -p ~/.local/avon && tar -xzf avon-v2.2.0-linux-x86_64.tar.gz -C ~/.local/avon
+curl -LO https://github.com/SinghGurjot01-Code/AVON/releases/download/v2.3.0/avon-v2.3.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/avon && tar -xzf avon-v2.3.0-linux-x86_64.tar.gz -C ~/.local/avon
 export PATH="$HOME/.local/avon/bin:$PATH"
 ```
 
@@ -128,7 +128,7 @@ Every `av` compiler binary cross-compiles natively to all 7 targets with zero ex
 
 | Target Flag | Format & ABI | Runtime Dependencies | CI Hardware Verification |
 | --- | --- | --- | --- |
-| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on Windows (`315/315` Stage 3 + `113/113` Stage 1 + fixpoint, `7` GPR + `xmm6–xmm13` release regs) |
+| `--target windows-x64` | PE32+ `.exe` (Win64 ABI) | `kernel32.dll` only (zero CRT) | Live on Windows (`319/319` Stage 3 + `113/113` Stage 1 + fixpoint, `7` GPR + `xmm6–xmm13`, TCO + self-inline) |
 | `--target linux-x64` | Static ELF64 (SysV ABI) | **Zero** (direct Linux `syscall`) | Live on `ubuntu-latest` (Linux-on-Linux fixpoint; `5` GPR + `xmm6–xmm13` float regs, LICM, range proofs) |
 | `--target linux-arm64` | Static AArch64 ELF64 (AAPCS64) | **Zero** (direct `svc #0`) | Live on `ubuntu-24.04-arm` (ARM64 fixpoint; `x19–x26` + `d8–d15` + `prev_d0_id` + `NO_TRAP`) |
 | `--target macos-arm64` | Apple Silicon Mach-O + built-in SHA-256 `LC_CODE_SIGNATURE` | `/usr/lib/libSystem.B.dylib` (`dyld`, zero external `codesign`) | Live on `macos-15` Apple Silicon (`8/8` parity binaries; ARM64 Stage C + `prev_d0_id` included) |
@@ -142,28 +142,28 @@ Every `av` compiler binary cross-compiles natively to all 7 targets with zero ex
 
 Full reproducible suite (`python tools/scripts/run_benchmarks.py`) with exact output verification across languages — see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for methodology, compiler versions, and honest engineering analysis.
 
-### Windows 11 x86-64 (Same-Session `v2.2.0` IQR 9-Workload Suite — Ryzen 5 7235HS, strict IEEE-754)
+### Windows 11 x86-64 (Same-Session `v2.3.0` 9-Workload Suite — Ryzen 5 7235HS, strict IEEE-754)
 
-| Workload | **`v2.2.0` `av_rel` med [Q1–Q3]** | `zig_safe` | vs `zig_safe` | `zig_fast` | `c_o2` | `java` | `node` | `py` |
+| Workload | **`v2.3.0` `av_rel`** | `zig_safe` | vs `zig_safe` | `zig_fast` | `c_o2` | `java` | `node` | `py` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `hello` | **15.12 ms** [14.62–15.43] | 15.63 | **0.97×** | 19.06 | 19.29 | 106.30 | 76.27 | 58.03 |
-| `collatz500k` | **179.67 ms** [176.36–181.78] | 167.06 | **1.08×** | 100.89 | 101.86 | 246.98 | 1,328.81 | 16,128.40 |
-| `sieve100k` | **19.66 ms** [18.70–20.34] | 16.76 | **1.17×** | 15.14 | 17.55 | 122.46 | 80.32 | 63.45 |
-| `sieve1m` | **32.70 ms** [32.15–33.27] | 27.42 | **1.19×** | 23.42 | 26.60 | 127.62 | 87.65 | 145.53 |
-| `qsort50k` | **26.00 ms** [25.57–29.75] | 20.11 | **1.29×** | 22.05 | 22.39 | 141.92 | 102.81 | 199.34 |
-| `mandel400` | **77.47 ms** [76.31–77.75] | 59.09 | **1.31×** | 59.50 | 62.02 | 156.36 | 123.74 | 2,392.33 |
-| `fib35` | **117.73 ms** [115.90–121.04] | 75.43 | 1.56× | 54.87 | 59.10 | 153.05 | 232.33 | 2,225.24 |
-| `fib40` | **1,159.43 ms** [1,147.78–1,168.85] | 722.81 | 1.60× | 431.66 | 473.11 | 648.73 | 1,760.09 | — |
-| `arith50m` | **80.34 ms** [79.72–81.22] | 42.52 | 1.89× | 45.42 | 41.00 | 158.36 | 131.20 | 9,923.36 |
+| `hello` | **15.42 ms** | 16.39 | **0.94×** | 14.98 | 16.86 | 99.10 | 81.83 | 59.34 |
+| `fib35` | **96.41 ms** | 101.52 | **0.95×** | 68.21 | 74.68 | 193.09 | 293.44 | 2,796.90 |
+| `sieve100k` | **21.12 ms** | 21.31 | **0.99×** | 23.09 | 28.25 | 154.68 | 116.34 | 82.49 |
+| `collatz500k` | **176.12 ms** | 169.85 | **1.04×** | 99.55 | 98.22 | 246.16 | 1,325.14 | 13,541.12 |
+| `fib40` | **926.82 ms** | 869.58 | **1.07×** | 553.64 | 594.59 | 824.78 | 2,247.30 | — |
+| `qsort50k` | **25.01 ms** | 19.36 | **1.29×** | 20.46 | 21.61 | 138.99 | 106.81 | 203.69 |
+| `mandel400` | **76.17 ms** | 58.14 | **1.31×** | 58.99 | 62.45 | 154.34 | 128.98 | 2,416.88 |
+| `sieve1m` | **45.33 ms** | 33.06 | 1.37× | 26.01 | 32.68 | 163.91 | 119.42 | 186.34 |
+| `arith50m` | **88.43 ms** | 53.03 | 1.67× | 55.40 | 48.40 | 200.38 | 178.13 | 12,004.54 |
 
 - **`hello` standalone binary size:** **`2,560 B`** (`c_o2` `189,952 B`, `zig_fast` `805,888 B`, `zig_safe` `879,104 B` — **343× smaller** than `zig_safe`).
-- **Self-compile (`av build compiler/main.av --release`):** `2,785.6 ms` (`1,468,928 B`).
+- **Self-compile (`av build compiler/main.av --release`):** `3,170.9 ms` (`1,564,160 B`).
 
-> **Transparency note:** In `v2.2.0`, AVON keeps **checked overflow & bounds traps ON by default** (omitting `jo` in `--release` only when mathematically proven impossible), adds loop-invariant code motion (`opt_licm`), SysV Linux x64 `xmm6–xmm13`, ARM64 `prev_d0_id` skip-store, `tighten_fn_frame`, and `4×` local register priority. **6 of 9 workloads are within `0.97×–1.31×` of `Zig ReleaseSafe`** with zero LLVM. Remaining gaps (`fib35/40`, `arith50m`) are primary `v2.3.0` targets. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+> **Transparency note:** In `v2.3.0`, AVON keeps **source-mapped checked overflow & bounds traps ON by default**, adds self-TCO (`opt_tco`), 1-level recursive self-inlining (`opt_self_inline_once`), direct home-reg ALU/`lea x3`, native `wasm32` `f32` IEEE-754 ops (caught & verified by 2,000-case `diff_fuzz.py`), `c_abi_parity.py`, `av check --json` / `av build --json`, and [AGENTS.md](AGENTS.md). **7 of 9 workloads are within `0.94×–1.31×` of `Zig ReleaseSafe`** (beating `Zig ReleaseSafe` on `hello`, `fib35`, and `sieve100k`) with zero LLVM. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ---
 
-## Language, Standard Library & Toolchain (`v2.2.0`)
+## Language, Standard Library & Toolchain (`v2.3.0`)
 
 ### Core Language Features
 - **Types:** `i8..i64`, `u8..u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `char`, `str`, `void`, arrays `[T; N]`, slices `[T]`, tuples, `struct`, payload `enum`, `Option<T>`, `Result<T, E>`, `Box<T>`, `Vec<T>`, `&T`/`&mut T`, `*const T`/`*mut T`, `fn(A) -> B`.

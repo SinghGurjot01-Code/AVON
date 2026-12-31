@@ -35,3 +35,6 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local experimental WebView2 profile data
+apps/avon_browser/avon_browser_data/

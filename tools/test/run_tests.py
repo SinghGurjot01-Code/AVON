@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V220 = "avon 2.2." in _ver_out
+    IS_V230 = "avon 2.3." in _ver_out
+    IS_V220 = IS_V230 or ("avon 2.2." in _ver_out)
     IS_V210 = IS_V220 or ("avon 2.1." in _ver_out)
     IS_V200 = IS_V210 or ("avon 2.0." in _ver_out)
     IS_V190 = IS_V200 or ("avon 1.9." in _ver_out)
@@ -205,7 +206,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V220:
+        if IS_V230:
+            exp_ver = "avon 2.3."
+        elif IS_V220:
             exp_ver = "avon 2.2."
         elif IS_V210:
             exp_ver = "avon 2.1."
@@ -5152,7 +5155,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')))))
+                                                        exp_lsp = '2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5410,7 +5413,7 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        exp_doc = "avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0"))
+                                                        exp_doc = "avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")))
                                                         assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
@@ -5555,7 +5558,7 @@ deny_warnings = true
                                                         return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
 
                                                     def t_v200_version_sync_docs_and_fuzz():
-                                                        exp_sync = "2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0")
+                                                        exp_sync = "2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0"))
                                                         for rel in [
                                                             "dist/npm/package.json",
                                                             "editors/vscode/package.json",
@@ -5792,6 +5795,44 @@ deny_warnings = true
                                                             os.remove(db)
                                                         return "avon_store WAL SHA-256 --self-test + verify/recover/prefix ok"
 
+                                                    def t_v230_json_diagnostics():
+                                                        import json as _json
+                                                        # 1. Clean check --json
+                                                        ok_src = os.path.join(OUT_DIR, "v230_json_ok.av")
+                                                        with open(ok_src, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    print(42)\n}\n")
+                                                        r1 = run([AV_EXE, "check", "--json", ok_src])
+                                                        assert r1.returncode == 0 and r1.stderr == "", (r1.returncode, r1.stdout, r1.stderr)
+                                                        d1 = _json.loads(r1.stdout)
+                                                        assert d1["ok"] is True and d1["errors"] == 0 and d1["warnings"] == 0 and d1["diagnostics"] == [], d1
+                                                        # 2. Warning check --format json + --deny-warnings
+                                                        wn_src = os.path.join(OUT_DIR, "v230_json_warn.av")
+                                                        with open(wn_src, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let unused_x = 7\n    print(1)\n}\n")
+                                                        r2 = run([AV_EXE, "check", "--format", "json", wn_src])
+                                                        assert r2.returncode == 0 and r2.stderr == "", (r2.returncode, r2.stdout, r2.stderr)
+                                                        d2 = _json.loads(r2.stdout)
+                                                        assert d2["ok"] is True and d2["warnings"] >= 1 and any(x["severity"] == "warning" and x["code"] == "W001" and x["line"] == 2 for x in d2["diagnostics"]), d2
+                                                        r3 = run([AV_EXE, "check", "--json", "--deny-warnings", wn_src])
+                                                        assert r3.returncode == 1 and r3.stderr == "", (r3.returncode, r3.stdout, r3.stderr)
+                                                        d3 = _json.loads(r3.stdout)
+                                                        assert d3["ok"] is False and d3["errors"] >= 1 and any(x["code"] == "W000" for x in d3["diagnostics"]), d3
+                                                        # 3. Type error check --json (zero stderr)
+                                                        er_src = os.path.join(OUT_DIR, "v230_json_err.av")
+                                                        with open(er_src, "w", encoding="utf-8") as f:
+                                                            f.write("fn main() {\n    let x: i32 = \"oops\"\n    print(x)\n}\n")
+                                                        r4 = run([AV_EXE, "check", "--json", er_src])
+                                                        assert r4.returncode == 1 and r4.stderr == "", (r4.returncode, r4.stdout, r4.stderr)
+                                                        d4 = _json.loads(r4.stdout)
+                                                        assert d4["ok"] is False and d4["errors"] >= 1 and any(x["severity"] == "error" and x["code"] == "E021" and x["line"] == 2 for x in d4["diagnostics"]), d4
+                                                        # 4. Build --json
+                                                        out_exe = os.path.join(OUT_DIR, "v230_json_ok.exe")
+                                                        r5 = run([AV_EXE, "build", "--json", ok_src, "-o", out_exe])
+                                                        assert r5.returncode == 0 and r5.stderr == "", (r5.returncode, r5.stdout, r5.stderr)
+                                                        d5 = _json.loads(r5.stdout)
+                                                        assert d5["ok"] is True and d5["bytes"] > 0 and os.path.isfile(out_exe), d5
+                                                        return "av check/build --json & --format json (ok/W001/W000/E021/bytes) ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -5799,6 +5840,7 @@ deny_warnings = true
                                                         test("v230/tco_selfinl_and_wasm_f32", t_v230_tco_selfinl_and_wasm_f32)
                                                         test("v230/source_mapped_panics", t_v230_source_mapped_panics)
                                                         test("v230/avon_store_wal_recovery", t_v230_avon_store_wal_recovery)
+                                                        test("v230/json_diagnostics", t_v230_json_diagnostics)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

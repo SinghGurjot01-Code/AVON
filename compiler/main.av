@@ -213,9 +213,9 @@ pub fn file_exists_str(path: str) -> bool {
 }
 
 pub fn cmd_doctor(s: i64) -> bool {
-    put_str(0, "AVON Toolchain Doctor (v2.2.0)\n")
+    put_str(0, "AVON Toolchain Doctor (v2.3.0)\n")
     put_str(0, "------------------------------\n")
-    put_str(0, "[ok] compiler:   avon 2.2.0 (stage3-modular-self-hosted, 21 modules, custom native backends)\n")
+    put_str(0, "[ok] compiler:   avon 2.3.0 (stage3-modular-self-hosted, 22 modules, custom native backends)\n")
     if gget(s, 1536) == 2 {
         put_str(0, "[ok] host:       linux-arm64 (aarch64-linux-elf64)\n")
     } else if gget(s, 1536) == 1 {
@@ -700,27 +700,34 @@ pub fn cmd_new(name_p: i64, name_len: i64) -> bool {
     return cmd_new_tpl(name_p, name_len, 0)
 }
 
+fn fail_exit(s: i64) {
+    if gget(s, 1776) == 2 {
+        emit_json_diags(s, false, false)
+    }
+    __exit(1)
+}
+
 fn main() {
     let s = state_init()
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v2.2.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|target|doctor|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v2.3.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|target|doctor|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let tmp = gget(s, 768)
     let c1len = __arg_copy(1, tmp, 1020)
     if str_eq_buf(tmp, c1len, "--version") || str_eq_buf(tmp, c1len, "version") {
         if gget(s, 1536) == 2 {
-            put_str(0, "avon 2.2.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.3.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
         } else if gget(s, 1536) == 1 {
-            put_str(0, "avon 2.2.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.3.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 2.2.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.3.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(tmp, c1len, "--help") || str_eq_buf(tmp, c1len, "-h") || str_eq_buf(tmp, c1len, "help") {
-        put_str(0, "AVON Compiler v2.2.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v2.3.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--json]\n  av test    [--release] [<file.av | dir> ...]\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(tmp, c1len, "doctor") {
@@ -882,6 +889,20 @@ fn main() {
         __exit(1)
     }
 
+    if gget(s, 736) == 0 {
+        mut pj: i64 = 2
+        while pj < argc {
+            let plen = __arg_copy(pj, tmp, 1020)
+            if str_eq_buf(tmp, plen, "--json") {
+                gset(s, 1776, 2)
+            } else if str_eq_buf(tmp, plen, "--format") && pj + 1 < argc {
+                let flen = __arg_copy(pj + 1, tmp, 1020)
+                if str_eq_buf(tmp, flen, "json") { gset(s, 1776, 2) }
+            }
+            pj = pj + 1
+        }
+    }
+
     mut has_out = false
     mut has_cli_tgt = false
     let prof_buf = __mem_alloc(256)
@@ -890,10 +911,28 @@ fn main() {
     while i < argc {
         let alen = __arg_copy(i, tmp, 1020)
         if str_eq_buf(tmp, alen, "--deny-warnings") { gset(s, 1880, 1); i = i + 1; continue }
+        if gget(s, 736) == 0 {
+            if str_eq_buf(tmp, alen, "--json") { gset(s, 1776, 2); i = i + 1; continue }
+            if str_eq_buf(tmp, alen, "--format") {
+                i = i + 1
+                if i >= argc {
+                    diag_err(s, "E001", "missing format name after '--format' (supported: json)")
+                    fail_exit(s)
+                }
+                let flen = __arg_copy(i, tmp, 1020)
+                if !str_eq_buf(tmp, flen, "json") {
+                    diag_err(s, "E001", "unsupported --format value (supported: json)")
+                    fail_exit(s)
+                }
+                gset(s, 1776, 2)
+                i = i + 1
+                continue
+            }
+        }
         if str_eq_buf(tmp, alen, "--freestanding") {
             if gget(s, 736) != 0 {
                 diag_err(s, "E001", "'--freestanding' binaries have no OS runtime and cannot be launched with 'av run'; use 'av build --freestanding'")
-                __exit(1)
+                fail_exit(s)
             }
             gset(s, 1920, 1)
             i = i + 1
@@ -903,7 +942,7 @@ fn main() {
             i = i + 1
             if i >= argc {
                 diag_err(s, "E001", "missing profile name after '--profile'")
-                __exit(1)
+                fail_exit(s)
             }
             prof_len = __arg_copy(i, prof_buf, 250)
             i = i + 1
@@ -914,7 +953,7 @@ fn main() {
                 i = i + 1
                 if i >= argc {
                     diag_err(s, "E001", "missing output path after '-o'")
-                    __exit(1)
+                    fail_exit(s)
                 }
                 let olen = __arg_copy(i, gget(s, 448), 1020)
                 gset(s, 456, olen)
@@ -926,13 +965,13 @@ fn main() {
                 i = i + 1
                 if i >= argc {
                     diag_err(s, "E001", "missing target name after '--target' (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64)")
-                    __exit(1)
+                    fail_exit(s)
                 }
                 let tlen = __arg_copy(i, tmp, 1020)
                 let tid = parse_target_str(tmp, tlen)
                 if tid < 0 {
                     diag_err(s, "E001", "unsupported target (supported: windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64, thumbv7m-none-eabi, wasm32)")
-                    __exit(1)
+                    fail_exit(s)
                 }
                 gset(s, 1536, tid)
                 if tid == 5 { gset(s, 1920, 1) }
@@ -947,11 +986,11 @@ fn main() {
         }
         if alen > 0 && u8_get(tmp, 0) == 45 {
             diag_err(s, "E001", "unknown flag passed to compiler command")
-            __exit(1)
+            fail_exit(s)
         }
         if gget(s, 440) != 0 {
             diag_err(s, "E001", "only one input .av file is accepted")
-            __exit(1)
+            fail_exit(s)
         }
         __mem_copy(gget(s, 432), tmp, alen)
         gset(s, 440, alen)
@@ -961,7 +1000,7 @@ fn main() {
     if gget(s, 440) == 0 {
         if !parse_av_toml_prof(s, has_out, true, has_cli_tgt, prof_buf, prof_len) {
             diag_err(s, "E001", "missing input .av source file (and no av.toml found)")
-            __exit(1)
+            fail_exit(s)
         }
         if gget(s, 456) != 0 { has_out = true }
     } else {
@@ -969,7 +1008,7 @@ fn main() {
     }
     if !has_av_ext(gget(s, 432), gget(s, 440)) {
         diag_err(s, "E001", "input file must have the '.av' extension")
-        __exit(1)
+        fail_exit(s)
     }
     if gget(s, 736) != 0 {
         if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
@@ -985,51 +1024,55 @@ fn main() {
         make_default_out(s)
     }
 
-    if !parse_program(s) { __exit(1) }
+    if !parse_program(s) { fail_exit(s) }
     if gget(s, 712) != 0 { emit_ast(s) }
-    if !sem_check(s) { __exit(1) }
+    if !sem_check(s) { fail_exit(s) }
     if gget(s, 1880) != 0 && gget(s, 1872) > 0 {
         diag_err(s, "W000", "aborting due to warnings (--deny-warnings)")
-        __exit(1)
+        fail_exit(s)
     }
 
     if gget(s, 728) != 0 {
+        if gget(s, 1776) == 2 {
+            emit_json_diags(s, true, false)
+            return
+        }
         put_str(0, "Checked ")
         put_bytes(0, gget(s, 432), gget(s, 440))
         put_str(0, " (OK)\n")
         return
     }
 
-    if !ir_lower(s) { __exit(1) }
-    if !opt_run(s) { __exit(1) }
+    if !ir_lower(s) { fail_exit(s) }
+    if !opt_run(s) { fail_exit(s) }
     if gget(s, 720) != 0 { emit_ir(s) }
     let tos = gget(s, 1536)
     if tos == 6 {
-        if !wasm_build(s) { __exit(1) }
+        if !wasm_build(s) { fail_exit(s) }
     } else if tos == 5 {
-        if !codegen_thumb(s) { __exit(1) }
-        if !elf_arm_build(s) { __exit(1) }
+        if !codegen_thumb(s) { fail_exit(s) }
+        if !elf_arm_build(s) { fail_exit(s) }
     } else if tos >= 2 {
-        if !codegen_arm64(s) { __exit(1) }
+        if !codegen_arm64(s) { fail_exit(s) }
         if tos == 2 {
-            if !elf_arm64_build(s) { __exit(1) }
+            if !elf_arm64_build(s) { fail_exit(s) }
         } else if tos == 3 {
-            if !macho_arm64_build(s) { __exit(1) }
+            if !macho_arm64_build(s) { fail_exit(s) }
         } else {
-            if !elf_arm64_so_build(s) { __exit(1) }
+            if !elf_arm64_so_build(s) { fail_exit(s) }
         }
     } else {
-        if !codegen_x64(s) { __exit(1) }
+        if !codegen_x64(s) { fail_exit(s) }
         if tos == 1 {
-            if !elf_build(s) { __exit(1) }
+            if !elf_build(s) { fail_exit(s) }
         } else {
-            if !pe_build(s) { __exit(1) }
+            if !pe_build(s) { fail_exit(s) }
         }
     }
 
     if __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
         diag_err(s, "E009", "unable to write output executable")
-        __exit(1)
+        fail_exit(s)
     }
 
     if gget(s, 736) != 0 {
@@ -1042,6 +1085,10 @@ fn main() {
         __exit(rc)
     }
 
+    if gget(s, 1776) == 2 {
+        emit_json_diags(s, true, true)
+        return
+    }
     put_str(0, "Compiled ")
     put_bytes(0, gget(s, 432), gget(s, 440))
     put_str(0, " -> ")

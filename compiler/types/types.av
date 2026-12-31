@@ -437,6 +437,82 @@ pub fn lsp_record_diag(s: i64, code: str, msg: str, line: i64, col: i64) {
     lsp_record_diag_sev(s, code, msg, line, col, 1)
 }
 
+pub fn put_json_str(s: i64, p: i64, n: i64) {
+    put_str(0, "\"")
+    let b = gget(s, 408)
+    mut i: i64 = 0
+    while i < n {
+        let ch = u8_get(p, i)
+        if ch == 34 { put_str(0, "\\\"") }
+        else if ch == 92 { put_str(0, "\\\\") }
+        else if ch == 10 { put_str(0, "\\n") }
+        else if ch == 13 { put_str(0, "\\r") }
+        else if ch == 9 { put_str(0, "\\t") }
+        else if ch >= 32 {
+            u8_set(b, 0, ch)
+            __print_buf(0, b, 1)
+        }
+        i = i + 1
+    }
+    put_str(0, "\"")
+}
+
+pub fn emit_json_diags(s: i64, ok: bool, out_set: bool) {
+    let cnt = gget(s, 1792)
+    let base = gget(s, 1784)
+    mut err_cnt: i64 = 0
+    mut warn_cnt: i64 = 0
+    mut i: i64 = 0
+    while i < cnt {
+        let ep = base + __bit_shl(i, 6)
+        if i64_get(ep, 56) == 2 { warn_cnt = warn_cnt + 1 }
+        else { err_cnt = err_cnt + 1 }
+        i = i + 1
+    }
+    put_str(0, "{\"ok\":")
+    if ok { put_str(0, "true") } else { put_str(0, "false") }
+    put_str(0, ",\"version\":\"2.3.0\",\"file\":")
+    put_json_str(s, gget(s, 432), gget(s, 440))
+    if out_set {
+        put_str(0, ",\"output\":")
+        put_json_str(s, gget(s, 448), gget(s, 456))
+        put_str(0, ",\"bytes\":")
+        put_u64(s, 0, gget(s, 424))
+    }
+    put_str(0, ",\"errors\":")
+    put_u64(s, 0, err_cnt)
+    put_str(0, ",\"warnings\":")
+    put_u64(s, 0, warn_cnt)
+    put_str(0, ",\"diagnostics\":[")
+    i = 0
+    while i < cnt {
+        if i > 0 { put_str(0, ",") }
+        let ep = base + __bit_shl(i, 6)
+        let sev = i64_get(ep, 56)
+        put_str(0, "{\"severity\":")
+        if sev == 2 { put_str(0, "\"warning\"") } else { put_str(0, "\"error\"") }
+        put_str(0, ",\"code\":")
+        put_json_str(s, i64_get(ep, 0), i64_get(ep, 8))
+        put_str(0, ",\"message\":")
+        put_json_str(s, i64_get(ep, 16), i64_get(ep, 24))
+        put_str(0, ",\"file\":")
+        let mid = i64_get(ep, 48)
+        if gget(s, 1192) > 0 && mid >= 0 && mid < gget(s, 1192) {
+            let mp = gget(s, 1184) + __bit_shl(mid, 6)
+            put_json_str(s, gget(s, 1216) + i64_get(mp, 0), i64_get(mp, 8))
+        } else {
+            put_json_str(s, gget(s, 432), gget(s, 440))
+        }
+        put_str(0, ",\"line\":")
+        put_u64(s, 0, i64_get(ep, 32))
+        put_str(0, ",\"col\":")
+        put_u64(s, 0, i64_get(ep, 40))
+        put_str(0, "}")
+        i = i + 1
+    }
+    put_str(0, "]}\n")
+}
+
 pub fn diag_err(s: i64, code: str, msg: str) {
     gset(s, 464, 1)
     if gget(s, 1776) != 0 {
