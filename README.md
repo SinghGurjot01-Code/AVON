@@ -20,10 +20,10 @@
 <p align="center">
   <a href="https://avon.laroft.site/"><img alt="Website avon.laroft.site" src="https://img.shields.io/badge/website-avon.laroft.site-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=LaRoft.avon-lang"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-LaRoft.avon--lang-007ACC?style=flat-square"></a>
-  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.3.0"><img alt="Release v2.3.0" src="https://img.shields.io/badge/release-v2.3.0-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
+  <a href="https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.4.0"><img alt="Release v2.4.0" src="https://img.shields.io/badge/release-v2.4.0-d4fb2f?style=flat-square&labelColor=0D0E12"></a>
   <a href="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/SinghGurjot01-Code/AVON/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Self-Hosted" src="https://img.shields.io/badge/compiler-100%25%20self--hosted%20in%20AVON-2EA043?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-432%2F432%20passing-2EA043?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-436%2F436%20passing-2EA043?style=flat-square">
   <img alt="LLVM" src="https://img.shields.io/badge/LLVM-zero-111111?style=flat-square">
   <img alt="Targets" src="https://img.shields.io/badge/targets-Win64%20%7C%20Linux%20x64%2FARM64%20%7C%20macOS%20ARM64%20%7C%20Android%20.so%20%7C%20Cortex--M3%20%7C%20wasm32-0D0E12?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>

@@ -3,7 +3,7 @@ name: avon
 description: Write, inspect, check, test, and build AVON (.av) native programs using the v2.4.0 agentic CLI (av inspect, av check --json, av build --json, av guide, av mcp), syntax rules, #[repr(C)] packed structs, zero-copy Mmap, buffered I/O, and Stage 2 compiler bootstrap rules.
 ---
 
-# AVON (`v2.4.0-alpha.1`) Agent Skill
+# AVON (`v2.4.0`) Agent Skill
 
 AVON is a pure-native compiled language (`.av`) with a self-hosted Stage 3 compiler (`av` / `av.exe`), zero LLVM, zero CRT/libc, and sub-20 ms agentic tooling.
 
@@ -29,7 +29,7 @@ av mcp                                      # Native stdio JSON-RPC 2.0 MCP serv
 ### Key JSON Schemas & Capabilities
 - **`av check --json` / `av build --json`:**
   ```json
-  {"ok":false,"version":"2.4.0-alpha.1","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","hint":"...","file":"bad.av","line":3,"col":12}]}
+  {"ok":false,"version":"2.4.0","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","hint":"...","file":"bad.av","line":3,"col":12}]}
   ```
   - Diagnostic `"hint"` guidance is emitted for common errors (`E021`, `E022`, `E076`, `E080`, `E092`, `E100`, `E110`, `E115`).
   - `av build --json` adds `"output"` and `"bytes"` on success.

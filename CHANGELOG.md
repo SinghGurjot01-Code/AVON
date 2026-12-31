@@ -3,9 +3,9 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
-## [2.4.0-alpha.1] — 2026-12-31 (Pre-Release: O(1) Hash Tables, `.av-cache/`, `#[repr(C)]` 18/18, `#[cfg(...)]`, `Mmap`/`BufIO`, ARM64 `IR_TO_STR` & Agentic CLI/MCP)
+## [2.4.0] — 2026-12-31 (O(1) Hash Tables, `.av-cache/`, `#[repr(C)]` 18/18, `#[cfg(...)]`, `Mmap`/`BufIO`, ARM64 `IR_TO_STR` & Agentic CLI/MCP)
 
-> **Pre-release notice:** `v2.4.0-alpha.1` is published on GitHub as a pre-release; `v2.3.0` remains Latest stable (`npm`, VS Code Marketplace, and WinGet stay on `2.3.0`).
+> **Packaging note:** npm (`avon-lang`) and VS Code Marketplace (`LaRoft.avon-lang`) remain held at `2.3.0` until after `v2.5.0`.
 
 ### Added
 - **Conditional Compilation (`#[cfg(...)]`, [compiler/parser/parser.av](compiler/parser/parser.av)):** Target-aware `#[cfg(target_os = "...")]`, `target_arch = "..."`, `freestanding`, `unix`, `not(...)`, `all(...)`, `any(...)` across top-level `import`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `fn`, `extern "C"` blocks, stacked `#[cfg(...)]` + `#[repr(C)]`, and `impl` methods (verified across `windows-x64`, `linux-x64`, `linux-arm64`, `thumbv7m-none-eabi`, `wasm32`, plus `E005` negative test).

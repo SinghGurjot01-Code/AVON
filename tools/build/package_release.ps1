@@ -1,7 +1,7 @@
 ﻿# AVON Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 param(
-    [string]$Version = "2.3.0"
+    [string]$Version = "2.4.0"
 )
 $ErrorActionPreference = "Stop"
 
@@ -85,21 +85,22 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 ) | Set-Content -Encoding ASCII $SumsPath
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
-if ($Version -like "2.4.0-*") {
+if ($Version -like "2.4.0*") {
     @'
-# AVON v__VERSION__ — Pre-Release (Compiler Scale, C ABI, Streaming I/O & Agentic CLI/MCP)
-
-> **Pre-release notice:** This is an alpha pre-release (`v__VERSION__`). `v2.3.0` remains the latest stable release; npm (`avon-lang`), VS Code Marketplace (`LaRoft.avon-lang`), WinGet (`LaRoft.AVON`), and the website remain on `2.3.0` until a stable release.
+# AVON v__VERSION__ — Scale, Packed C ABI, Conditional Compilation, Fast I/O & Agentic CLI/MCP
 
 **AVON** (*"Simple to write. Fast to run. Powerful when needed."*) by **LaRoft** — 22-module pure-AVON Stage 3 self-hosted compiler, zero LLVM, zero CRT/libc, verified uncached byte-for-byte SHA-256 fixpoints (`--no-cache`) on Windows x86-64, Linux x86-64, and Linux ARM64.
 
 ## Highlights
-- **Compiler Scale & Caching:** O(1) hash tables across compiler lookups and `.av-cache/` SHA-256 incremental caching (`--no-cache` to bypass). Solo 11,285-line (`20` modules, `461` fns) benchmark: cold `av build --release` `780.32 -> 636.08 ms` (`1.23x` faster), warm `av check` `19.57 ms` (`3.41 MB` RSS), warm `av build --release` `22.90 ms` (`4.65 MB` RSS).
+- **Compiler Scale & Caching:** O(1) FNV-1a hash tables across compiler lookups and `.av-cache/` SHA-256 incremental caching (`--no-cache` to bypass). Solo 11,285-line (`20` modules, `461` fns) benchmark: cold `av build --release` `780.32 -> 636.08 ms` (`1.23x` faster), warm `av check` `19.57 ms` (`3.41 MB` RSS), warm `av build --release` `22.90 ms` (`4.65 MB` RSS).
 - **True C ABI Struct Layout (`#[repr(C)]`):** Natural alignment, field offsets, padding, and tail rounding for sub-64-bit scalars (`i8`/`i16`/`i32`/`u8`/`u16`/`u32`/`f32`/`bool`) and nested structs (`c_abi_parity.py --strict-sub64`: `18/18` match, `0` diffs vs Clang 21.1.0).
+- **Conditional Compilation (`#[cfg(...)]`):** Target-aware `target_os`, `target_arch`, `freestanding`, `unix`, `not(...)`, `all(...)`, and `any(...)` across top-level `import`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `fn`, `unsafe fn`, `extern "C"` blocks, stacked `#[cfg(...)]` + `#[repr(C)]`, and `impl` methods.
 - **High-Throughput I/O (`std.fs` & `std.io`):** Added `Mmap`, `BufReader`, and `BufWriter` (50 MiB benchmark checksum parity: `BufWriter 64 KiB` `1,600.0 MB/s`, `__mem_copy` `7,672.6 MB/s`, `Mmap` scan `587.2 MB/s`).
 - **AArch64 Parity & Fixes:** Implemented AArch64 `IR_TO_STR` (`op == 52`) for `f"{...}"` string interpolation on ARM64, fixed 4-byte copy tail, `__mem_copy` 1-byte tail, 4 KiB stack-probe branch target, and Linux ARM64 `__mmap_file` `struct stat` overlap.
-- **Agentic Tooling & MCP:** Added `av inspect --json` / `--unsafe`, `av guide <topic> --json`, and native stdio JSON-RPC 2.0 `av mcp` server (6 tools), plus `skills/avon/SKILL.md`.
-- **Verification:** Uncached `gen2 == gen3` fixpoints across Windows, Linux x64, and Linux ARM64; `av check --deny-warnings compiler/main.av` (`0` errors, `0` warnings); `322/322` automated tests; `1,000/1,000` diff-fuzz iterations (`wasm_ok=847`, `0` mismatches/crashes); live `ubuntu-24.04-arm` & `macos-15` CI.
+- **Agentic Tooling & MCP:** Added `av inspect --json` / `--unsafe`, `av guide <topic> --json`, `av test --json`, `av doctor --json`, diagnostic `"hint"` fields, and native stdio JSON-RPC 2.0 `av mcp` server (6 tools), plus `skills/avon/SKILL.md`.
+- **Verification:** Uncached `gen2 == gen3` fixpoints across Windows, Linux x64, and Linux ARM64; `av check --deny-warnings compiler/main.av` (`0` errors, `0` warnings); `436/436` combined automated tests (`323/323` Stage 3 + `113/113` Stage 1); `1,000/1,000` diff-fuzz iterations (`wasm_ok=847`, `0` mismatches/crashes); live `ubuntu-24.04-arm` & `macos-15` CI.
+
+> **Note:** npm (`avon-lang`) and VS Code Marketplace (`LaRoft.avon-lang`) remain held at `2.3.0` until after `v2.5.0`.
 
 ## Verified Windows Checksums (SHA-256)
 - `__SETUP_NAME__` (__SETUP_SIZE__ bytes): `__SETUP_HASH__`

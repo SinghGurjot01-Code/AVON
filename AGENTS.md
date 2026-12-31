@@ -1,11 +1,11 @@
-# AGENTS.md — AI Coding Agent Guide for AVON (`v2.4.0-alpha.1`)
+# AGENTS.md — AI Coding Agent Guide for AVON (`v2.4.0`)
 
 This file gives coding agents and LLMs the exact rules, commands, and language gotchas needed to write, check, and build valid **AVON** (`.av`) code on the first try. See also `skills/avon/SKILL.md` for the agent skill reference.
 
 ---
 
 ## 1. Project Identity
-- **Language:** AVON (`v2.4.0-alpha.1`, pre-release on `v2.4.0`, by LaRoft / `SinghGurjot01-Code/AVON`), dual-licensed `MIT OR Apache-2.0`.
+- **Language:** AVON (`v2.4.0`, by LaRoft / `SinghGurjot01-Code/AVON`), dual-licensed `MIT OR Apache-2.0`.
 - **Compiler:** 22-module pure-AVON Stage 3 self-hosted native compiler (`av` / `av.exe`), zero LLVM, zero CRT/libc, verified byte-for-byte SHA-256 fixpoint (`gen2 == gen3`), with `.av-cache/` SHA-256 incremental caching (`--no-cache` to bypass).
 - **Website:** https://avon.laroft.site/ · **CLI:** `av` · **WinGet:** `LaRoft.AVON` · **npm:** `avon-lang` · **VS Code:** `LaRoft.avon-lang`.
 
@@ -32,7 +32,7 @@ av mcp                                  # Native stdio JSON-RPC 2.0 MCP server (
 
 JSON output schema (`av check --json` / `av build --json`):
 ```json
-{"ok":false,"version":"2.4.0-alpha.1","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","file":"bad.av","line":3,"col":12,"hint":"..."}]}
+{"ok":false,"version":"2.4.0","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","file":"bad.av","line":3,"col":12,"hint":"..."}]}
 ```
 On `av build --json` success, `"output"` and `"bytes"` are also included (and `"cached":true` on `.av-cache/` hit).
 
