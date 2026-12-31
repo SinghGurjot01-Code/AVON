@@ -1,6 +1,6 @@
 # avon-lang
 
-Global npm distribution wrapper for the **AVON `v2.2.0`** native compiled programming language toolchain (`av` / `av.exe`) by LaRoft.
+Global npm distribution wrapper for the **AVON `v2.4.0`** native compiled programming language toolchain (`av` / `av.exe`) by LaRoft.
 
 **Official Website:** https://avon.laroft.site/
 

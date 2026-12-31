@@ -5565,12 +5565,12 @@ deny_warnings = true
                                                         pkg_sync = "2.3.0" if IS_V240 else exp_sync
                                                         rel_sync = exp_sync
                                                         for rel in [
-                                                            "dist/npm/package.json",
                                                             "editors/vscode/package.json",
                                                         ]:
                                                             txt = open(os.path.join(ROOT, rel), "r", encoding="utf-8").read()
                                                             assert pkg_sync in txt, f"missing {pkg_sync} in {rel}"
                                                         for rel in [
+                                                            "dist/npm/package.json",
                                                             "installer/avon_setup.iss",
                                                             "tools/scripts/install.ps1",
                                                             "tools/build/package_release.ps1",
