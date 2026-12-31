@@ -5958,6 +5958,70 @@ deny_warnings = true
                                                         assert _json.loads(mlines[3])["error"]["code"] == -32601
                                                         return "hints + doctor/guide/inspect/unsafe/test --json + av mcp (6 tools) ok"
 
+                                                    def t_v240_cfg_conditional_compilation():
+                                                        src = os.path.join(OUT_DIR, "v240_cfg_test.av")
+                                                        exe = os.path.join(OUT_DIR, "v240_cfg_test.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                '#[cfg(target_os = "windows")]\n'
+                                                                'const PLAT: i64 = 1\n'
+                                                                '#[cfg(target_os = "linux")]\n'
+                                                                'const PLAT: i64 = 2\n'
+                                                                '#[cfg(target_os = "none")]\n'
+                                                                'const PLAT: i64 = 5\n'
+                                                                '#[cfg(target_os = "wasm")]\n'
+                                                                'const PLAT: i64 = 6\n'
+                                                                '#[cfg(target_os = "nonexistent")]\n'
+                                                                'import does.not.exist\n'
+                                                                '#[cfg(target_os = "nonexistent")]\n'
+                                                                '#[repr(C)]\n'
+                                                                'struct SkipMe { a: u8, b: u16 }\n'
+                                                                '#[cfg(not(target_os = "nonexistent"))]\n'
+                                                                '#[repr(C)]\n'
+                                                                'struct Kept { a: u8, b: u16 }\n'
+                                                                '#[cfg(target_os = "windows")]\n'
+                                                                'fn arch_tag() -> str { return "win64" }\n'
+                                                                '#[cfg(all(unix, target_arch = "x86_64"))]\n'
+                                                                'fn arch_tag() -> str { return "lin64" }\n'
+                                                                '#[cfg(any(target_arch = "aarch64", target_arch = "thumbv7m", target_arch = "wasm32"))]\n'
+                                                                'fn arch_tag() -> str { return "other" }\n'
+                                                                'struct Boxed { v: i64 }\n'
+                                                                'impl Boxed {\n'
+                                                                '    #[cfg(not(freestanding))]\n'
+                                                                '    fn mode(&self) -> i64 { return self.v + 10 }\n'
+                                                                '    #[cfg(freestanding)]\n'
+                                                                '    fn mode(&self) -> i64 { return self.v + 99 }\n'
+                                                                '}\n'
+                                                                '#[cfg(not(freestanding))]\n'
+                                                                'fn emit_out(p: i64, a: str, m: i64, kb: u16) { print(f"{p}|{a}|{m}|{kb}") }\n'
+                                                                '#[cfg(freestanding)]\n'
+                                                                'fn emit_out(p: i64, a: str, m: i64, kb: u16) { let _u = p + m + (kb as i64) + (a.len() as i64) }\n'
+                                                                'fn main() {\n'
+                                                                '    let k = Kept { a: 1, b: 2 }\n'
+                                                                '    let bx = Boxed { v: PLAT }\n'
+                                                                '    emit_out(PLAT, arch_tag(), bx.mode(), k.b)\n'
+                                                                '}\n'
+                                                            )
+                                                        rb = run([AV_EXE, "build", "--no-cache", src, "-o", exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "1|win64|11|2", (rr.returncode, rr.stdout, rr.stderr)
+                                                        for tgt, extra in [
+                                                            ("linux-x64", []),
+                                                            ("linux-arm64", []),
+                                                            ("thumbv7m-none-eabi", ["--freestanding"]),
+                                                            ("wasm32", ["--freestanding"]),
+                                                        ]:
+                                                            out_t = os.path.join(OUT_DIR, f"v240_cfg_{tgt}")
+                                                            rc = run([AV_EXE, "build", "--no-cache", "--target", tgt, *extra, src, "-o", out_t])
+                                                            assert rc.returncode == 0, (tgt, rc.returncode, rc.stdout, rc.stderr)
+                                                        bad = os.path.join(OUT_DIR, "v240_cfg_bad.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write('#[cfg(bogus_pred)]\nfn main() {}\n')
+                                                        re_bad = run([AV_EXE, "check", "--no-cache", bad])
+                                                        assert re_bad.returncode != 0 and "E005" in re_bad.stderr, (re_bad.returncode, re_bad.stderr)
+                                                        return "target_os/arch/unix/freestanding/not/all/any + stacked + impl + 4 cross-targets + E005 ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -5970,6 +6034,7 @@ deny_warnings = true
                                                             test("v240/repr_c_and_exact_width", t_v240_repr_c_and_exact_width)
                                                             test("v240/mmap_and_buf_io", t_v240_mmap_and_buf_io)
                                                             test("v240/agentic_cli_cache_and_mcp", t_v240_agentic_cli_cache_and_mcp)
+                                                            test("v240/cfg_conditional_compilation", t_v240_cfg_conditional_compilation)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

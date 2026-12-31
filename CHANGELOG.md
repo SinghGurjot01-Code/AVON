@@ -3,6 +3,37 @@
 All notable changes to Project AVON are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [2.4.0-alpha.1] — 2026-12-31 (Pre-Release: O(1) Hash Tables, `.av-cache/`, `#[repr(C)]` 18/18, `#[cfg(...)]`, `Mmap`/`BufIO`, ARM64 `IR_TO_STR` & Agentic CLI/MCP)
+
+> **Pre-release notice:** `v2.4.0-alpha.1` is published on GitHub as a pre-release; `v2.3.0` remains Latest stable (`npm`, VS Code Marketplace, and WinGet stay on `2.3.0`).
+
+### Added
+- **Conditional Compilation (`#[cfg(...)]`, [compiler/parser/parser.av](compiler/parser/parser.av)):** Target-aware `#[cfg(target_os = "...")]`, `target_arch = "..."`, `freestanding`, `unix`, `not(...)`, `all(...)`, `any(...)` across top-level `import`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `fn`, `extern "C"` blocks, stacked `#[cfg(...)]` + `#[repr(C)]`, and `impl` methods (verified across `windows-x64`, `linux-x64`, `linux-arm64`, `thumbv7m-none-eabi`, `wasm32`, plus `E005` negative test).
+- **O(1) Hash Tables & `.av-cache/` Incremental Caching ([compiler/types/types.av](compiler/types/types.av), [compiler/semantic/semantic.av](compiler/semantic/semantic.av), [compiler/main.av](compiler/main.av)):** Replaced linear lookup scans with FNV-1a open-addressing hash tables and content-hashed `.av-cache/` caching (`--no-cache` to bypass). Solo 11,285-line (`20` modules, `461` fns) benchmark: cold `av build --release` `780.32 -> 636.08 ms` (`1.23x`), warm `av check` `19.57 ms`, warm `av build --release` `22.90 ms`.
+- **True C ABI Struct Layout (`#[repr(C)]`):** Natural alignment, field offsets, padding, and tail rounding for sub-64-bit scalars (`i8`/`i16`/`i32`/`u8`/`u16`/`u32`/`f32`/`bool`) and nested structs (`c_abi_parity.py --strict-sub64`: `18/18` match, `0` diffs vs Clang 21.1.0).
+- **High-Throughput I/O (`std.fs::Mmap`, `std.io::BufReader` / `BufWriter`):** OS virtual-memory mapping (`E115` on `--freestanding`/`thumbv7m`/`wasm32`) and 64 KiB buffered streaming (`BufWriter 64 KiB` `1,600.0 MB/s`, `__mem_copy` `7,672.6 MB/s`).
+- **Agentic Tooling & MCP:** `av inspect --json` / `--unsafe`, `av guide <topic> --json`, `av test --json`, `av doctor --json`, diagnostic `"hint"` fields, native stdio JSON-RPC 2.0 `av mcp` server (6 tools), and [skills/avon/SKILL.md](skills/avon/SKILL.md).
+- **4 KiB Stack-Probe Guard & `repr_c_structs` Diff-Fuzz Family** (`1,000/1,000` ok, `wasm_ok=847`, `0` mismatches/crashes).
+
+### Fixed
+- **AArch64 Parity & Encodings ([compiler/codegen/codegen_arm64.av](compiler/codegen/codegen_arm64.av)):** Implemented `IR_TO_STR` (`op == 52`) for `f"{...}"` on ARM64; fixed 4-byte copy tail, `__mem_copy` `subs #1`, stack-probe `b.lo +12`, and Linux ARM64 `__mmap_file` `struct stat` overlap.
+- **Reproducible Fixpoints:** Passed `--no-cache` on all fixpoint builds (`build_stage3.ps1`, `ci.yml`, `release.yml`, `t_repro_av`).
+- **Release Pipeline ([tools/build/package_release.ps1](tools/build/package_release.ps1), [.github/workflows/release.yml](.github/workflows/release.yml)):** Parameterized `-Version` and enabled automatic `--prerelease` for hyphenated tags.
+
+## [2.3.0] — 2026-12-31 (Hardening, Self-TCO, Source-Mapped Panics & Agentic JSON)
+
+### Added
+- **Self-TCO & Bounded 1-Level Recursive Self-Inlining (`optimizer.av`) + Direct GPR ALU/`lea x3` (`codegen.av`):** `fib35` (`96.41 ms` Windows) beats `Zig ReleaseSafe` (`101.52 ms`, `0.95x`); `fib40` `1.60x -> 1.07x`; `arith50m` `1.89x -> 1.67x`.
+- **Differential Fuzzing (`tools/test/diff_fuzz.py`) & `wasm32` `f32` Fix (`wasm_writer.av`):** 12 valid program families across `Debug == Release == Wasm32` (`2,000+` cases, `0` mismatches/crashes).
+- **Source-Mapped Runtime Panics:** Hosted x86-64 & ARM64 emit `runtime panic: <kind> at <file>:<line>:<col>` (`--freestanding` stays minimal `ud2`/`brk #1`).
+- **Canonical `compiler/types/constants.av` (22nd module) & Explicit Arena Bounds Guards.**
+- **C ABI Parity Audit (`tools/test/c_abi_parity.py`), `std.crypto` OOM Guards & Hardened SHA-256 WAL `avon_store`.**
+- **Agentic Workflow (`av check --json` / `av build --json` / `--format json` + [AGENTS.md](AGENTS.md)).**
+
+### Verified Builds & Tests (`v2.3.0`)
+- **Stage 3 (`av.exe`):** `319/319` (`432/432` combined), `1,638,912 B`, SHA-256 `F1517C8DA13B18D39DF1964E222045EA08D8874BD25B35B0A5562A2891E1F348`.
+- **Linux x64 / ARM64 Fixpoints:** `3E32B06CA878B07F42BB9E6F269D69136EB99C292B657CC7314A47357EF4AFE9` / `2928BBC590DA4B90632F1986F9959EA63BD2C1E51CFC0DC93A8043CEF6BC0613`.
+
 ## [2.2.0] — 2026-12-28 (Loop-Invariant Code Motion, SysV Linux x64 XMM Regs, Tighter Frames & IQR Benchmarks)
 
 ### Added

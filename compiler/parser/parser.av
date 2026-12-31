@@ -2810,13 +2810,301 @@ pub fn parse_enum_body(s: i64, eoff: i64, elen: i64, eln: i64, ecl: i64, mid: i6
     return eid
 }
 
+pub fn eval_cfg_pred(s: i64) -> i64 {
+    skip_nl(s)
+    let t = cur_tok(s)
+    let tk = i64_get(t, 0)
+    let src_p = gget(s, 0)
+    let sp_p = gget(s, 40)
+    if tk != 1 {
+        diag_at(s, "E005", "expected predicate identifier inside #[cfg(...)]", i64_get(t, 8), i64_get(t, 16))
+        return -1
+    }
+    let noff = i64_get(t, 32)
+    let nlen = i64_get(t, 24)
+    let tln = i64_get(t, 8)
+    let tcl = i64_get(t, 16)
+    tok_adv(s)
+    skip_nl(s)
+    let tos = gget(s, 1536)
+    if str_eq_buf(src_p + noff, nlen, "not") {
+        if cur_kind(s) != 4 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected '(' after 'not' in #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        let v = eval_cfg_pred(s)
+        if v < 0 { return -1 }
+        skip_nl(s)
+        if cur_kind(s) != 5 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected ')' after cfg(not(...))", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        if v == 0 { return 1 }
+        return 0
+    }
+    if str_eq_buf(src_p + noff, nlen, "all") {
+        if cur_kind(s) != 4 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected '(' after 'all' in #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        mut acc: i64 = 1
+        loop {
+            skip_nl(s)
+            if cur_kind(s) == 5 { tok_adv(s); break }
+            let v = eval_cfg_pred(s)
+            if v < 0 { return -1 }
+            if v == 0 { acc = 0 }
+            skip_nl(s)
+            if cur_kind(s) == 43 { tok_adv(s) }
+            else if cur_kind(s) == 5 { tok_adv(s); break }
+            else {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ',' or ')' inside cfg(all(...))", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+        }
+        return acc
+    }
+    if str_eq_buf(src_p + noff, nlen, "any") {
+        if cur_kind(s) != 4 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected '(' after 'any' in #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        mut acc: i64 = 0
+        loop {
+            skip_nl(s)
+            if cur_kind(s) == 5 { tok_adv(s); break }
+            let v = eval_cfg_pred(s)
+            if v < 0 { return -1 }
+            if v != 0 { acc = 1 }
+            skip_nl(s)
+            if cur_kind(s) == 43 { tok_adv(s) }
+            else if cur_kind(s) == 5 { tok_adv(s); break }
+            else {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ',' or ')' inside cfg(any(...))", i64_get(t2, 8), i64_get(t2, 16))
+                return -1
+            }
+        }
+        return acc
+    }
+    if str_eq_buf(src_p + noff, nlen, "freestanding") {
+        if gget(s, 1920) != 0 || tos == 5 { return 1 }
+        return 0
+    }
+    if str_eq_buf(src_p + noff, nlen, "unix") {
+        if tos >= 1 && tos <= 4 { return 1 }
+        return 0
+    }
+    if str_eq_buf(src_p + noff, nlen, "target_os") {
+        if cur_kind(s) != 17 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected '=' after 'target_os' in #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        skip_nl(s)
+        let vt = cur_tok(s)
+        if i64_get(vt, 0) != 3 {
+            diag_at(s, "E005", "expected string literal after 'target_os =' in #[cfg(...)]", i64_get(vt, 8), i64_get(vt, 16))
+            return -1
+        }
+        let vp = sp_p + i64_get(vt, 32)
+        let vl = i64_get(vt, 24)
+        tok_adv(s)
+        if tos == 0 && str_eq_buf(vp, vl, "windows") { return 1 }
+        if (tos == 1 || tos == 2) && str_eq_buf(vp, vl, "linux") { return 1 }
+        if tos == 3 && str_eq_buf(vp, vl, "macos") { return 1 }
+        if tos == 4 && str_eq_buf(vp, vl, "android") { return 1 }
+        if tos == 5 && str_eq_buf(vp, vl, "none") { return 1 }
+        if tos == 6 && str_eq_buf(vp, vl, "wasm") { return 1 }
+        return 0
+    }
+    if str_eq_buf(src_p + noff, nlen, "target_arch") {
+        if cur_kind(s) != 17 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected '=' after 'target_arch' in #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+            return -1
+        }
+        tok_adv(s)
+        skip_nl(s)
+        let vt = cur_tok(s)
+        if i64_get(vt, 0) != 3 {
+            diag_at(s, "E005", "expected string literal after 'target_arch =' in #[cfg(...)]", i64_get(vt, 8), i64_get(vt, 16))
+            return -1
+        }
+        let vp = sp_p + i64_get(vt, 32)
+        let vl = i64_get(vt, 24)
+        tok_adv(s)
+        if (tos == 0 || tos == 1) && str_eq_buf(vp, vl, "x86_64") { return 1 }
+        if tos >= 2 && tos <= 4 && str_eq_buf(vp, vl, "aarch64") { return 1 }
+        if tos == 5 && str_eq_buf(vp, vl, "thumbv7m") { return 1 }
+        if tos == 6 && str_eq_buf(vp, vl, "wasm32") { return 1 }
+        return 0
+    }
+    diag_at(s, "E005", "unknown cfg predicate (supported: target_os, target_arch, freestanding, unix, not, all, any)", tln, tcl)
+    return -1
+}
+
+pub fn skip_top_level_item(s: i64) -> bool {
+    loop {
+        skip_nl(s)
+        let pk = cur_kind(s)
+        if pk == 63 || pk == 69 { tok_adv(s) } else { break }
+    }
+    let k = cur_kind(s)
+    if k == 62 || k == 65 || k == 66 {
+        mut depth: i64 = 0
+        loop {
+            let ck = cur_kind(s)
+            if ck == 0 { break }
+            if depth == 0 && (ck == 9 || ck == 8) { tok_adv(s); break }
+            if ck == 4 || ck == 47 || ck == 6 { depth = depth + 1 }
+            else if (ck == 5 || ck == 48 || ck == 7) && depth > 0 { depth = depth - 1 }
+            tok_adv(s)
+        }
+        return true
+    }
+    if k == 56 || k == 57 || k == 67 || k == 64 || k == 2 {
+        while cur_kind(s) != 6 && cur_kind(s) != 0 { tok_adv(s) }
+        return skip_balanced_braces(s)
+    }
+    if k == 70 {
+        while cur_kind(s) != 6 && cur_kind(s) != 9 && cur_kind(s) != 8 && cur_kind(s) != 0 { tok_adv(s) }
+        if cur_kind(s) == 6 { return skip_balanced_braces(s) }
+        if cur_kind(s) == 9 || cur_kind(s) == 8 { tok_adv(s) }
+        return true
+    }
+    let t = cur_tok(s)
+    diag_at(s, "E005", "expected declaration after #[cfg(...)]", i64_get(t, 8), i64_get(t, 16))
+    return false
+}
+
+pub fn parse_item_attrs(s: i64, out_repr_c: i64, out_cfg_keep: i64, out_ln: i64, out_cl: i64) -> bool {
+    i64_set(out_repr_c, 0, 0)
+    i64_set(out_cfg_keep, 0, 1)
+    i64_set(out_ln, 0, 0)
+    i64_set(out_cl, 0, 0)
+    while cur_kind(s) == 81 {
+        let at0 = cur_tok(s)
+        let aln = i64_get(at0, 8)
+        let acl = i64_get(at0, 16)
+        tok_adv(s)
+        if cur_kind(s) != 47 {
+            let t2 = cur_tok(s)
+            diag_at(s, "E005", "expected '[' after '#' in attribute", i64_get(t2, 8), i64_get(t2, 16))
+            return false
+        }
+        tok_adv(s)
+        let at = cur_tok(s)
+        let src_p = gget(s, 0)
+        if i64_get(at, 0) == 1 && str_eq_buf(src_p + i64_get(at, 32), i64_get(at, 24), "repr") {
+            tok_adv(s)
+            if cur_kind(s) != 4 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected '(' after 'repr' in attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let ct = cur_tok(s)
+            if i64_get(ct, 0) != 1 || !str_eq_buf(src_p + i64_get(ct, 32), i64_get(ct, 24), "C") {
+                diag_at(s, "E005", "unknown repr argument (only #[repr(C)] is supported)", i64_get(ct, 8), i64_get(ct, 16))
+                return false
+            }
+            tok_adv(s)
+            if cur_kind(s) != 5 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ')' after 'C' in #[repr(C)]", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            if cur_kind(s) != 48 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ']' to close attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            skip_nl(s)
+            i64_set(out_repr_c, 0, 1)
+            i64_set(out_ln, 0, aln)
+            i64_set(out_cl, 0, acl)
+        } else if i64_get(at, 0) == 1 && str_eq_buf(src_p + i64_get(at, 32), i64_get(at, 24), "cfg") {
+            tok_adv(s)
+            if cur_kind(s) != 4 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected '(' after 'cfg' in attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            let cv = eval_cfg_pred(s)
+            if cv < 0 { return false }
+            skip_nl(s)
+            if cur_kind(s) != 5 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ')' to close #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            if cur_kind(s) != 48 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ']' to close #[cfg(...)]", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            skip_nl(s)
+            if cv == 0 { i64_set(out_cfg_keep, 0, 0) }
+        } else {
+            diag_at(s, "E005", "unknown attribute (supported: #[repr(C)], #[cfg(...)])", i64_get(at, 8), i64_get(at, 16))
+            return false
+        }
+    }
+    return true
+}
+
 pub fn parse_module_decls(s: i64, mid: i64) -> bool {
     let local_imps = __mem_alloc(512)
     mut local_icnt: i64 = 0
     loop {
         skip_nl(s)
+        let t0 = cur_tok(s)
+        if i64_get(t0, 0) == 0 { break }
+        mut is_repr_c: i64 = 0
+        mut attr_ln: i64 = 0
+        mut attr_cl: i64 = 0
+        if i64_get(t0, 0) == 81 {
+            let rc_p = __mem_alloc(8)
+            let ck_p = __mem_alloc(8)
+            let ln_p = __mem_alloc(8)
+            let cl_p = __mem_alloc(8)
+            if !parse_item_attrs(s, rc_p, ck_p, ln_p, cl_p) { return false }
+            if i64_get(ck_p, 0) == 0 {
+                if !skip_top_level_item(s) { return false }
+                continue
+            }
+            is_repr_c = i64_get(rc_p, 0)
+            attr_ln = i64_get(ln_p, 0)
+            attr_cl = i64_get(cl_p, 0)
+        }
         let t = cur_tok(s)
-        if i64_get(t, 0) == 0 { break }
+        if i64_get(t, 0) == 0 {
+            if is_repr_c != 0 {
+                diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", attr_ln, attr_cl)
+                return false
+            }
+            break
+        }
+        if is_repr_c != 0 && i64_get(t, 0) == 62 {
+            diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", attr_ln, attr_cl)
+            return false
+        }
         if i64_get(t, 0) == 62 {
             // import seg1[.seg2...]
             let iln = i64_get(t, 8)
@@ -3023,54 +3311,6 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 local_icnt = local_icnt + 1
             }
             continue
-        }
-        mut is_repr_c: i64 = 0
-        mut attr_ln: i64 = 0
-        mut attr_cl: i64 = 0
-        if cur_kind(s) == 81 {
-            let at0 = cur_tok(s)
-            attr_ln = i64_get(at0, 8)
-            attr_cl = i64_get(at0, 16)
-            tok_adv(s)
-            if cur_kind(s) != 47 {
-                let t2 = cur_tok(s)
-                diag_at(s, "E005", "expected '[' after '#' in attribute", i64_get(t2, 8), i64_get(t2, 16))
-                return false
-            }
-            tok_adv(s)
-            let at = cur_tok(s)
-            let src_p = gget(s, 0)
-            if i64_get(at, 0) != 1 || !str_eq_buf(src_p + i64_get(at, 32), i64_get(at, 24), "repr") {
-                diag_at(s, "E005", "unknown attribute (only #[repr(C)] is supported)", i64_get(at, 8), i64_get(at, 16))
-                return false
-            }
-            tok_adv(s)
-            if cur_kind(s) != 4 {
-                let t2 = cur_tok(s)
-                diag_at(s, "E005", "expected '(' after 'repr' in attribute", i64_get(t2, 8), i64_get(t2, 16))
-                return false
-            }
-            tok_adv(s)
-            let ct = cur_tok(s)
-            if i64_get(ct, 0) != 1 || !str_eq_buf(src_p + i64_get(ct, 32), i64_get(ct, 24), "C") {
-                diag_at(s, "E005", "unknown repr argument (only #[repr(C)] is supported)", i64_get(ct, 8), i64_get(ct, 16))
-                return false
-            }
-            tok_adv(s)
-            if cur_kind(s) != 5 {
-                let t2 = cur_tok(s)
-                diag_at(s, "E005", "expected ')' after 'C' in #[repr(C)]", i64_get(t2, 8), i64_get(t2, 16))
-                return false
-            }
-            tok_adv(s)
-            if cur_kind(s) != 48 {
-                let t2 = cur_tok(s)
-                diag_at(s, "E005", "expected ']' to close attribute", i64_get(t2, 8), i64_get(t2, 16))
-                return false
-            }
-            tok_adv(s)
-            skip_nl(s)
-            is_repr_c = 1
         }
         mut is_pub: i64 = 0
         if cur_kind(s) == 63 {
@@ -3434,6 +3674,28 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             let fn_start = gget(s, 112)
             loop {
                 skip_nl(s)
+                if cur_kind(s) == 81 {
+                    let rc_p = __mem_alloc(8)
+                    let ck_p = __mem_alloc(8)
+                    let ln_p = __mem_alloc(8)
+                    let cl_p = __mem_alloc(8)
+                    if !parse_item_attrs(s, rc_p, ck_p, ln_p, cl_p) {
+                        gset(s, 1384, saved_impl)
+                        return false
+                    }
+                    if i64_get(rc_p, 0) != 0 {
+                        gset(s, 1384, saved_impl)
+                        diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", i64_get(ln_p, 0), i64_get(cl_p, 0))
+                        return false
+                    }
+                    if i64_get(ck_p, 0) == 0 {
+                        if !skip_top_level_item(s) {
+                            gset(s, 1384, saved_impl)
+                            return false
+                        }
+                        continue
+                    }
+                }
                 let mt = cur_tok(s)
                 let mk = i64_get(mt, 0)
                 if mk == 7 { tok_adv(s); break }
