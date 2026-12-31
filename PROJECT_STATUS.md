@@ -17,7 +17,8 @@
 | `build\compiler\av3_gen1.exe` | `av2.exe` | **2,623,488 B** | `571DA36A785FA665A74B6B761D5E223166DBBF78819BFF7897609E8746C79B9B` | Stage 3 modular compiler (unoptimized `av2` build, 22 modules) |
 | `build\compiler\av3_gen2.exe` | `av3_gen1.exe` | **1,638,912 B** | `F1517C8DA13B18D39DF1964E222045EA08D8874BD25B35B0A5562A2891E1F348` | **`gen2 == gen3` exact SHA-256 fixpoint** |
 | `build\compiler\av.exe` | `build_stage3.ps1` | **1,638,912 B** | `F1517C8DA13B18D39DF1964E222045EA08D8874BD25B35B0A5562A2891E1F348` | **Canonical `v2.3.0` Windows self-hosted compiler** |
-| `av_linux_arm64 --release` | `av.exe --target linux-arm64` | *(CI refresh on tag)* | *(CI refresh on tag)* | **Capstone AArch64-verified** |
+| `bin/av` (linux-x64) | CI Release `52916350092` | **743,974 B** (tar.gz) | `3E32B06CA878B07F42BB9E6F269D69136EB99C292B657CC7314A47357EF4AFE9` | **Verified Linux-on-Linux fixpoint** |
+| `bin/av` (linux-arm64) | CI Release `52916350092` | **797,468 B** (tar.gz) | `2928BBC590DA4B90632F1986F9959EA63BD2C1E51CFC0DC93A8043CEF6BC0613` | **Verified Linux-ARM64-on-ARM64 fixpoint** |
 
 ---
 

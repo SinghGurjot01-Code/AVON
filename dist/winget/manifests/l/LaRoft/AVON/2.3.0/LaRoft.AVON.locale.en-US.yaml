@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: LaRoft.AVON
+PackageVersion: 2.3.0
+PackageLocale: en-US
+Publisher: LaRoft
+PublisherUrl: https://avon.laroft.site/
+PackageName: AVON
+PackageUrl: https://avon.laroft.site/
+License: MIT OR Apache-2.0
+ShortDescription: Self-hosted v2.3.0 native compiled programming language by LaRoft targeting Windows, Linux x64/ARM64, macOS, Android, Cortex-M3, and WebAssembly.
+Description: AVON v2.3.0 is an open-source, statically typed, ahead-of-time native compiled programming language featuring a 22-module pure-AVON self-hosted compiler with verified SHA-256 self-hosting fixpoints on Windows x86-64, Linux x86-64, and Linux ARM64 (aarch64). v2.3.0 brings self-TCO and bounded 1-level recursive self-inlining (fib35 beats Zig ReleaseSafe at 0.95x), direct GPR ALU/lea fast paths, native wasm32 f32 IEEE-754 parity verified by 2,000+ differential fuzz cases, source-mapped runtime panics (file:line:col) on x86-64 and ARM64, canonical constants.av with arena bounds guards, automated C ABI struct parity checks vs Clang, hardened SHA-256 WAL avon_store, machine-readable av check/build --json diagnostics, and AGENTS.md across windows-x64, linux-x64, linux-arm64, macos-arm64, android-arm64 (.so), thumbv7m-none-eabi, and wasm32.
+ReleaseNotesUrl: https://github.com/SinghGurjot01-Code/AVON/releases/tag/v2.3.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -31,6 +31,24 @@ python tools/scripts/run_benchmarks.py --runs 9 --hello-runs 15
 - **Self-compile (`av build compiler/main.av --release`):** `3,170.9 ms`, `1,564,160 B`.
 - **Major `v2.3.0` wins:** **7 of 9 workloads are within `0.94×–1.31×` of `Zig ReleaseSafe`** — and AVON now **beats `Zig ReleaseSafe` on 3 workloads** (`hello` `0.94×`, `fib35` `0.95×` down from `1.56×` in `v2.2.0`, `sieve100k` `0.99×`), while slashing `fib40` from `1.60×` → **`1.07×`** and `arith50m` from `1.89×` → **`1.67×`**.
 
+### Live Linux x86-64 CI Results (`v2.3.0`, run [`52916523902`](https://github.com/SinghGurjot01-Code/AVON/actions/runs/52916523902))
+
+**Environment:** Linux `x86_64` (`Linux-7.0.0-1024-azure-x86_64-with-glibc2.43`, job `163826590004`, `--runs 5 --hello-runs 15`)
+
+| Workload | **`v2.3.0` `av_rel`** | `av_dbg` | `c_o2` | `java` | `node` | `py` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib35` | **41.16** | 57.00 | 27.77 | 77.58 | 113.46 | 802.71 |
+| `fib40` | **458.59** | 643.84 | 314.72 | 479.36 | 963.44 | — |
+| `sieve100k` | **1.31** | 1.37 | 1.01 | 33.43 | 31.51 | 13.89 |
+| `sieve1m` | **17.43** | 15.75 | 8.02 | 56.66 | 38.84 | 45.80 |
+| `arith50m` | **36.58** | 59.29 | 16.42 | 66.89 | 68.51 | 3,457.35 |
+| `collatz500k` | **133.50** | 190.13 | 75.97 | 154.03 | 644.95 | 5,535.77 |
+| `mandel400` | **69.03** | 91.03 | 30.97 | 68.03 | 62.11 | 778.45 |
+| `qsort50k` | **6.66** | 7.51 | 4.12 | 45.30 | 43.31 | 67.25 |
+| `hello` | **0.16** | 0.15 | 0.43 | 28.40 | 24.84 | 10.59 |
+
+- **Linux `v2.3.0` highlights:** `fib35` **41.16 ms** (**1.87× faster** than `v2.2.0` `76.97 ms`), `fib40` **458.59 ms** (**1.85× faster** than `v2.2.0`, **beats Java 21 JIT** `479.36 ms`), `arith50m` **36.58 ms** (**1.30× faster** than `v2.2.0`), `hello` **0.16 ms** (`8,752 B` vs Clang `-O2` `0.43 ms` / `16,000 B`), self-compile **`1,397.4 ms`** (`1,553,520 B`).
+
 ---
 
 # Historical: AVON `v2.2.0` Benchmarks
