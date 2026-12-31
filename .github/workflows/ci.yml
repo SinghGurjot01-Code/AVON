@@ -171,16 +171,23 @@ jobs:
             '    mut t = Tiny { a: -5 as i8, b: 250 as u8, c: -1000 as i16 }'
             '    t.b = 200 as u8'
             '    let t2 = copy_tiny(t)'
-            '    print(f"{t2.a}:{t2.b}:{t2.c}")'
+            '    print(t2.a)'
+            '    print(t2.b)'
+            '    print(t2.c)'
             '    mut m = Mix { flag: true, tag: 7 as u8, port: 8080 as u16, seq: -12345, big: 9000000000 }'
             '    m.tag = 9 as u8'
-            '    print(f"{m.flag}:{m.tag}:{m.port}:{m.seq}:{m.big}")'
+            '    print(m.flag)'
+            '    print(m.tag)'
+            '    print(m.port)'
+            '    print(m.seq)'
+            '    print(m.big)'
             '    let src = __mem_alloc(16)'
             '    let dst = __mem_alloc(16)'
             '    mut k: i64 = 0'
             '    while k < 13 { __mem_store_u8(src, k, 65 + k); k = k + 1 }'
             '    __mem_copy(dst, src, 13)'
-            '    print(f"{__mem_load_u8(dst, 0)}:{__mem_load_u8(dst, 12)}")'
+            '    print(__mem_load_u8(dst, 0))'
+            '    print(__mem_load_u8(dst, 12))'
             '    print(probe_frame(10))'
             '    let dp = "/tmp/avon_ci_v240.dat"'
             '    mut bw = BufWriter::create(dp).unwrap()'
@@ -191,7 +198,10 @@ jobs:
             '    let l2 = br.read_line().unwrap()'
             '    let _c2 = br.close().unwrap()'
             '    let mm = Mmap::open(dp).unwrap()'
-            '    print(f"{l1}|{l2}|{mm.len()}|{mm.byte_at(0)}")'
+            '    print(l1)'
+            '    print(l2)'
+            '    print(mm.len())'
+            '    print(mm.byte_at(0))'
             '    remove_file(dp).unwrap()'
             '}'
           ) -join "`n" | Set-Content -Encoding UTF8 $v24Av
@@ -353,7 +363,7 @@ jobs:
           echo "[PASS] linux_sys_parity (argc/argv, envp, getdents64, fork/execve/wait4)"
 
           ./linux_ci/v240_smoke > /tmp/out_v240.txt
-          printf -- "-5:200:-1000\ntrue:9:8080:-12345:9000000000\n65:77\n27\nhello|world|12|104\n" > /tmp/exp_v240.txt
+          printf -- "-5\n200\n-1000\ntrue\n9\n8080\n-12345\n9000000000\n65\n77\n27\nhello\nworld\n12\n104\n" > /tmp/exp_v240.txt
           diff -u /tmp/exp_v240.txt /tmp/out_v240.txt
           echo "[PASS] linux-x64 v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap)"
 
@@ -513,7 +523,7 @@ jobs:
 
           echo "=== Running arm64_ci/v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap) ==="
           ./arm64_ci/v240_smoke > /tmp/out_arm64_v240.txt
-          printf -- "-5:200:-1000\ntrue:9:8080:-12345:9000000000\n65:77\n27\nhello|world|12|104\n" > /tmp/exp_arm64_v240.txt
+          printf -- "-5\n200\n-1000\ntrue\n9\n8080\n-12345\n9000000000\n65\n77\n27\nhello\nworld\n12\n104\n" > /tmp/exp_arm64_v240.txt
           diff -u /tmp/exp_arm64_v240.txt /tmp/out_arm64_v240.txt
           echo "[PASS] linux-arm64 v240_smoke (#[repr(C)], memcpy tail, 6KB stack probe, BufIO, Mmap)"
 
