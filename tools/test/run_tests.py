@@ -6077,6 +6077,40 @@ deny_warnings = true
                                                         assert rm.returncode != 0 and "E001" in rm.stderr, (rm.returncode, rm.stderr)
                                                         return "include_bytes (embedded NUL) + include_str + .av-cache invalidation + freestanding/wasm32 + E001 ok"
 
+                                                    def t_v250_derive_eq_clone_debug():
+                                                        src = os.path.join(OUT_DIR, "v250_derive_test.av")
+                                                        exe = os.path.join(OUT_DIR, "v250_derive_test.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                '#[repr(C)]\n'
+                                                                '#[derive(Eq, Clone, Debug)]\n'
+                                                                'struct Point { x: i32, y: i32 }\n'
+                                                                '#[derive(Eq, Clone, Debug)]\n'
+                                                                'struct Player { name: str, pos: Point, hp: u16 }\n'
+                                                                'fn main() {\n'
+                                                                '    let p1 = Point { x: 10, y: 20 }\n'
+                                                                '    let p2 = p1.clone()\n'
+                                                                '    let p3 = Point { x: 10, y: 99 }\n'
+                                                                '    let a = Player { name: "Hero", pos: p1, hp: 100 }\n'
+                                                                '    let b = a.clone()\n'
+                                                                '    let c = Player { name: "Hero", pos: p3, hp: 100 }\n'
+                                                                '    print(f"{p1.eq(&p2)}|{p1.eq(&p3)}|{a.eq(&b)}|{a.eq(&c)}|{a.debug_str()}")\n'
+                                                                '}\n'
+                                                            )
+                                                        rb = run([AV_EXE, "build", "--no-cache", src, "-o", exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([exe])
+                                                        exp = "true|false|true|false|Player { name: Hero, pos: Point { x: 10, y: 20 }, hp: 100 }"
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == exp, (rr.returncode, rr.stdout, rr.stderr)
+                                                        # Negative tests: unknown derive trait & non-struct derive -> E005
+                                                        for code_src in ['#[derive(Bogus)]\nstruct X { a: i64 }\nfn main() {}\n', '#[derive(Eq)]\nfn main() {}\n']:
+                                                            bp = os.path.join(OUT_DIR, "v250_derive_bad.av")
+                                                            with open(bp, "w", encoding="utf-8") as f:
+                                                                f.write(code_src)
+                                                            rc = run([AV_EXE, "check", "--no-cache", bp])
+                                                            assert rc.returncode != 0 and "E005" in rc.stderr, (code_src, rc.returncode, rc.stderr)
+                                                        return "#[derive(Eq, Clone, Debug)] nested + #[repr(C)] + E005 negative ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -6092,6 +6126,7 @@ deny_warnings = true
                                                             test("v240/cfg_conditional_compilation", t_v240_cfg_conditional_compilation)
                                                         if IS_V250:
                                                             test("v250/include_bytes_and_str", t_v250_include_bytes_and_str)
+                                                            test("v250/derive_eq_clone_debug", t_v250_derive_eq_clone_debug)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
