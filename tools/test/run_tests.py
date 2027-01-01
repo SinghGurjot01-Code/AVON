@@ -6111,6 +6111,86 @@ deny_warnings = true
                                                             assert rc.returncode != 0 and "E005" in rc.stderr, (code_src, rc.returncode, rc.stderr)
                                                         return "#[derive(Eq, Clone, Debug)] nested + #[repr(C)] + E005 negative ok"
 
+                                                    def t_v250_win64_c_abi_struct_by_value_dll():
+                                                        import shutil
+                                                        # 1. Verify examples/ffi/raylib_binding_demo.av builds & runs cleanly
+                                                        rdemo = os.path.join(ROOT, "examples", "ffi", "raylib_binding_demo.av")
+                                                        rexe = os.path.join(OUT_DIR, "raylib_binding_demo.exe")
+                                                        rb0 = run([AV_EXE, "build", "--no-cache", rdemo, "-o", rexe])
+                                                        assert rb0.returncode == 0, (rb0.returncode, rb0.stdout, rb0.stderr)
+                                                        rr0 = run([rexe])
+                                                        assert rr0.returncode == 0 and "Color { r: 212, g: 251, b: 47, a: 255 }" in rr0.stdout, (rr0.returncode, rr0.stdout)
+                                                        # 2. Live Clang/Zig-compiled C DLL round-trip (4B Color, 8B Vec2, 12B Vec3, 20B Texture2D + stack Color arg)
+                                                        cc = shutil.which("clang")
+                                                        cc_cmd = [cc] if cc else ([shutil.which("zig"), "cc"] if shutil.which("zig") else None)
+                                                        if not cc_cmd:
+                                                            return "raylib_binding_demo ok (no clang/zig on PATH for live DLL test)"
+                                                        fdir = os.path.join(OUT_DIR, "v250_c_dll")
+                                                        os.makedirs(fdir, exist_ok=True)
+                                                        c_src = os.path.join(fdir, "c_struct_ffi.c")
+                                                        dll_p = os.path.join(fdir, "c_struct_ffi.dll")
+                                                        av_src = os.path.join(fdir, "c_struct_ffi_test.av")
+                                                        av_exe = os.path.join(fdir, "c_struct_ffi_test.exe")
+                                                        with open(c_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "#include <stdint.h>\n"
+                                                                "typedef struct { uint8_t r, g, b, a; } Color;\n"
+                                                                "typedef struct { int32_t x, y; } Vec2I;\n"
+                                                                "typedef struct { int32_t x, y, z; } Vec3I;\n"
+                                                                "typedef struct { uint32_t id; int32_t w, h, mip, fmt; } Tex2D;\n"
+                                                                "__declspec(dllexport) Color invert_color(Color c) {\n"
+                                                                "    Color out = { (uint8_t)(255 - c.r), (uint8_t)(255 - c.g), (uint8_t)(255 - c.b), c.a };\n"
+                                                                "    return out;\n"
+                                                                "}\n"
+                                                                "__declspec(dllexport) Vec2I add_vec2(Vec2I a, Vec2I b) {\n"
+                                                                "    Vec2I out = { a.x + b.x, a.y + b.y };\n"
+                                                                "    return out;\n"
+                                                                "}\n"
+                                                                "__declspec(dllexport) Vec3I add_vec3(Vec3I a, Vec3I b) {\n"
+                                                                "    Vec3I out = { a.x + b.x, a.y + b.y, a.z + b.z };\n"
+                                                                "    return out;\n"
+                                                                "}\n"
+                                                                "__declspec(dllexport) Tex2D make_tex(uint32_t id, int32_t w, int32_t h, Color tint) {\n"
+                                                                "    Tex2D t = { id, w, h, (int32_t)tint.r, (int32_t)tint.g + (int32_t)tint.b };\n"
+                                                                "    return t;\n"
+                                                                "}\n"
+                                                            )
+                                                        rc_cc = subprocess.run(cc_cmd + ["-shared", "-O2", c_src, "-o", dll_p], capture_output=True, text=True)
+                                                        assert rc_cc.returncode == 0, (rc_cc.stdout, rc_cc.stderr)
+                                                        dll_esc = dll_p.replace("\\", "\\\\")
+                                                        with open(av_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "#[repr(C)]\nstruct Color { r: u8, g: u8, b: u8, a: u8 }\n"
+                                                                "#[repr(C)]\nstruct Vec2I { x: i32, y: i32 }\n"
+                                                                "#[repr(C)]\nstruct Vec3I { x: i32, y: i32, z: i32 }\n"
+                                                                "#[repr(C)]\nstruct Tex2D { id: u32, w: i32, h: i32, mip: i32, fmt: i32 }\n"
+                                                                f'extern "C" "{dll_esc}" {{\n'
+                                                                "    fn invert_color(c: Color) -> Color\n"
+                                                                "    fn add_vec2(a: Vec2I, b: Vec2I) -> Vec2I\n"
+                                                                "    fn add_vec3(a: Vec3I, b: Vec3I) -> Vec3I\n"
+                                                                "    fn make_tex(id: u32, w: i32, h: i32, tint: Color) -> Tex2D\n"
+                                                                "}\n"
+                                                                "fn main() {\n"
+                                                                "    let c = Color { r: 10, g: 20, b: 30, a: 255 }\n"
+                                                                "    let v2a = Vec2I { x: 100, y: -50 }\n"
+                                                                "    let v2b = Vec2I { x: 23, y: 77 }\n"
+                                                                "    let v3a = Vec3I { x: 1, y: 2, z: 3 }\n"
+                                                                "    let v3b = Vec3I { x: 10, y: 20, z: 30 }\n"
+                                                                "    unsafe {\n"
+                                                                "        let ic = invert_color(c)\n"
+                                                                "        let s2 = add_vec2(v2a, v2b)\n"
+                                                                "        let s3 = add_vec3(v3a, v3b)\n"
+                                                                "        let tx = make_tex(7, 800, 600, c)\n"
+                                                                '        print(f"{ic.r},{ic.g},{ic.b},{ic.a}|{s2.x},{s2.y}|{s3.x},{s3.y},{s3.z}|{tx.id},{tx.w},{tx.h},{tx.mip},{tx.fmt}")\n'
+                                                                "    }\n"
+                                                                "}\n"
+                                                            )
+                                                        rb = run([AV_EXE, "build", "--no-cache", av_src, "-o", av_exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([av_exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "245,235,225,255|123,27|11,22,33|7,800,600,10,50", (rr.returncode, rr.stdout, rr.stderr)
+                                                        return "live Clang Win64 DLL 4B/8B/12B/20B struct-by-value + stack-arg + raylib_binding_demo ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -6127,6 +6207,7 @@ deny_warnings = true
                                                         if IS_V250:
                                                             test("v250/include_bytes_and_str", t_v250_include_bytes_and_str)
                                                             test("v250/derive_eq_clone_debug", t_v250_derive_eq_clone_debug)
+                                                            test("v250/win64_c_abi_struct_by_value_dll", t_v250_win64_c_abi_struct_by_value_dll)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

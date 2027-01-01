@@ -1,0 +1,75 @@
+// AVON v2.5.0 — Raylib Win64 C-ABI FFI Binding Demo (Pictures, 2D & 3D Models)
+// Demonstrates #[repr(C)] struct-by-value extern "C" bindings for raylib.dll on Windows x64.
+// Place raylib.dll next to the compiled .exe (or on PATH), then run:
+//   av build --release examples/ffi/raylib_binding_demo.av -o raylib_demo.exe
+
+#[repr(C)]
+#[derive(Eq, Clone, Debug)]
+struct Color {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+#[repr(C)]
+#[derive(Eq, Clone, Debug)]
+struct Vector2 {
+    x: f32,
+    y: f32,
+}
+
+#[repr(C)]
+#[derive(Eq, Clone, Debug)]
+struct Vector3 {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+#[repr(C)]
+struct Texture2D {
+    id: u32,
+    width: i32,
+    height: i32,
+    mipmaps: i32,
+    format: i32,
+}
+
+extern "C" "raylib.dll" {
+    fn InitWindow(width: i32, height: i32, title: i64)
+    fn SetTargetFPS(fps: i32)
+    fn WindowShouldClose() -> bool
+    fn BeginDrawing()
+    fn ClearBackground(color: Color)
+    fn DrawText(text: i64, pos_x: i32, pos_y: i32, font_size: i32, color: Color)
+    fn LoadTexture(file_name: i64) -> Texture2D
+    fn DrawTexture(texture: Texture2D, pos_x: i32, pos_y: i32, tint: Color)
+    fn UnloadTexture(texture: Texture2D)
+    fn EndDrawing()
+    fn CloseWindow()
+}
+
+fn run_window_demo() {
+    let bg = Color { r: 16, g: 18, b: 22, a: 255 }
+    let lime = Color { r: 212, g: 251, b: 47, a: 255 }
+    let title = "AVON + Raylib\0"
+    let msg = "Hello from AVON v2.5.0 + raylib.dll!\0"
+    unsafe {
+        InitWindow(800, 450, __str_ptr(title))
+        SetTargetFPS(60)
+        while !WindowShouldClose() {
+            BeginDrawing()
+            ClearBackground(bg)
+            DrawText(__str_ptr(msg), 180, 200, 24, lime)
+            EndDrawing()
+        }
+        CloseWindow()
+    }
+}
+
+fn main() {
+    let c = Color { r: 212, g: 251, b: 47, a: 255 }
+    let v = Vector2 { x: 1.5, y: 2.5 }
+    print(f"Raylib FFI structs ready: {c.debug_str()} | {v.debug_str()}")
+}

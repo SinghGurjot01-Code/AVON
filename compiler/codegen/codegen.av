@@ -2850,8 +2850,17 @@ pub fn codegen_x64(s: i64) -> bool {
             let ir_as = __bit_and(meta2, 4294967295)
             let is_intr = __bit_and(tag, 32768) != 0
             let fid = __bit_and(tag, 32767)
+            mut is_ext_c: i64 = 0
+            if !is_intr && gget(s, 1536) == 0 && i64_get(fn_at(s, fid), 48) == -2 { is_ext_c = 1 }
             mut sret_sh: i64 = 0
-            if !is_intr && ty_is_agg(s, rty) { sret_sh = 1 }
+            if !is_intr && ty_is_agg(s, rty) {
+                let rsz = ty_size(s, rty)
+                if is_ext_c != 0 && (rsz == 1 || rsz == 2 || rsz == 4 || rsz == 8) {
+                    sret_sh = 0
+                } else {
+                    sret_sh = 1
+                }
+            }
 
             if !is_intr {
                 let fp = fn_at(s, fid)
@@ -2863,7 +2872,9 @@ pub fn codegen_x64(s: i64) -> bool {
                         let aid = i64_get(ir_args, __bit_shl(ir_as + a, 3))
                         let aoff = loc_off(s, aid)
                         let pty = i64_get(param_at(s, ps + a), 16)
-                        if ty_is_pair(s, pty) || ty_is_agg(s, pty) { lea_rax(s, aoff) }
+                        if is_ext_c != 0 && ty_is_agg(s, pty) && (ty_size(s, pty) == 1 || ty_size(s, pty) == 2 || ty_size(s, pty) == 4 || ty_size(s, pty) == 8) {
+                            load_rax(s, aoff)
+                        } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) { lea_rax(s, aoff) }
                         else if ty_is_float(pty) { emit_load_f_rax(s, xmm_map, aid, pty == 16) }
                         else { emit_load_loc_rax(s, reg_map, aid, 0) }
                         store_rsp_pos_rax(s, 32 + (eff - 4) * 8)
@@ -2885,6 +2896,12 @@ pub fn codegen_x64(s: i64) -> bool {
                                 load_rax(s, aoff)
                                 movq_xmm_rax(s, eff)
                             }
+                        } else if is_ext_c != 0 && ty_is_agg(s, pty) && (ty_size(s, pty) == 1 || ty_size(s, pty) == 2 || ty_size(s, pty) == 4 || ty_size(s, pty) == 8) {
+                            load_rax(s, aoff)
+                            if eff == 0 { ehex(s, "4889C1") }
+                            else if eff == 1 { ehex(s, "4889C2") }
+                            else if eff == 2 { ehex(s, "4989C0") }
+                            else { ehex(s, "4989C1") }
                         } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) {
                             if eff == 0 { lea_rcx(s, aoff) }
                             else if eff == 1 { lea_rdx(s, aoff) }
