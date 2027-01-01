@@ -577,6 +577,69 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
         i64_set(p, 56, __bit_or(49152, __bit_shl(14, 16))) // tag=0xC000 (builtin str_concat)
         return 14
     }
+    // Built-in compile-time asset embedding: include_bytes("path") / include_str("path") -> str
+    if str_eq_buf(gget(s, 0) + coff, clen, "include_bytes") || str_eq_buf(gget(s, 0) + coff, clen, "include_str") {
+        if argc != 1 {
+            diag_at(s, "E051", "wrong number of arguments in 'include_bytes'/'include_str' (expected 1 path)", ln, cl)
+            return 0
+        }
+        let aex = i64_get(gget(s, 136), __bit_shl(astart, 3))
+        let ap = ast_at(s, aex)
+        if i64_get(ap, 0) != 5 {
+            diag_at(s, "E008", "'include_bytes'/'include_str' requires a compile-time string literal path", ln, cl)
+            return 0
+        }
+        let raw = gget(s, 40)
+        let rel_p = raw + i64_get(ap, 32)
+        let rel_l = i64_get(ap, 24)
+        let pbuf = __mem_alloc(1024)
+        mut plen: i64 = 0
+        mut is_abs: i64 = 0
+        if rel_l >= 1 && (u8_get(rel_p, 0) == 47 || u8_get(rel_p, 0) == 92) { is_abs = 1 }
+        if rel_l >= 2 && u8_get(rel_p, 1) == 58 { is_abs = 1 }
+        if is_abs == 0 {
+            let cmid = gget(s, 1232)
+            let mp = mod_at(s, cmid)
+            let mod_p = gget(s, 1216) + i64_get(mp, 0)
+            let dlen = mod_dir_len(mod_p, i64_get(mp, 8))
+            if dlen > 0 && dlen + rel_l < 1020 {
+                __mem_copy(pbuf, mod_p, dlen)
+                plen = dlen
+            }
+        }
+        if plen + rel_l >= 1020 {
+            diag_at(s, "E001", "embedded asset path too long", ln, cl)
+            return 0
+        }
+        __mem_copy(pbuf + plen, rel_p, rel_l)
+        plen = plen + rel_l
+        let fsz = __file_size(pbuf, plen)
+        if fsz < 0 {
+            diag_at(s, "E001", "cannot read file in 'include_bytes'/'include_str'", ln, cl)
+            return 0
+        }
+        let rlen = gget(s, 48)
+        if rlen + fsz >= 2097152 {
+            diag_at(s, "E013", "embedded file exceeds 2 MiB static asset pool capacity", ln, cl)
+            return 0
+        }
+        mut rn: i64 = 0
+        if fsz > 0 {
+            rn = __file_read(pbuf, plen, raw + rlen, fsz)
+            if rn < 0 {
+                diag_at(s, "E001", "failed to read file in 'include_bytes'/'include_str'", ln, cl)
+                return 0
+            }
+        }
+        gset(s, 48, rlen + rn)
+        i64_set(p, 0, 5)
+        i64_set(p, 24, rn)
+        i64_set(p, 32, rlen)
+        i64_set(p, 40, 0)
+        i64_set(p, 48, 0)
+        i64_set(p, 56, __bit_shl(14, 16))
+        return 14
+    }
     let csid = sym_lookup_active(s, coff, clen)
     if csid >= 0 {
         sym_mark_read(s, csid)

@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V240 = "avon 2.4." in _ver_out
+    IS_V250 = "avon 2.5." in _ver_out
+    IS_V240 = IS_V250 or ("avon 2.4." in _ver_out)
     IS_V230 = IS_V240 or ("avon 2.3." in _ver_out)
     IS_V220 = IS_V230 or ("avon 2.2." in _ver_out)
     IS_V210 = IS_V220 or ("avon 2.1." in _ver_out)
@@ -207,7 +208,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V240:
+        if IS_V250:
+            exp_ver = "avon 2.5."
+        elif IS_V240:
             exp_ver = "avon 2.4."
         elif IS_V230:
             exp_ver = "avon 2.3."
@@ -5158,7 +5161,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '2.4.0' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')))))))
+                                                        exp_lsp = '2.5.0-alpha.1' if IS_V250 else ('2.4.0' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))))))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5416,7 +5419,7 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        exp_doc = "avon 2.4.0" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0"))))
+                                                        exp_doc = "avon 2.5.0-alpha.1" if IS_V250 else ("avon 2.4.0" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")))))
                                                         assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
@@ -5561,9 +5564,9 @@ deny_warnings = true
                                                         return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
 
                                                     def t_v200_version_sync_docs_and_fuzz():
-                                                        exp_sync = "2.4.0" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0")))
+                                                        exp_sync = "2.5.0-alpha.1" if IS_V250 else ("2.4.0" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0"))))
                                                         pkg_sync = "2.3.0" if IS_V240 else exp_sync
-                                                        rel_sync = exp_sync
+                                                        rel_sync = "2.4.0" if IS_V250 else exp_sync
                                                         for rel in [
                                                             "editors/vscode/package.json",
                                                         ]:
@@ -5930,7 +5933,7 @@ deny_warnings = true
                                                         assert rh.returncode == 1 and dh["diagnostics"][0]["code"] == "E021" and "hint" in dh["diagnostics"][0], dh
                                                         # 2. av doctor --json & av guide --json
                                                         rd = _json.loads(run([AV_EXE, "doctor", "--json"]).stdout)
-                                                        assert rd["ok"] is True and rd["version"] == "2.4.0", rd
+                                                        assert rd["ok"] is True and rd["version"] == ("2.5.0-alpha.1" if IS_V250 else "2.4.0"), rd
                                                         rg = _json.loads(run([AV_EXE, "guide", "gotchas", "--json"]).stdout)
                                                         assert rg["ok"] is True and rg["topic"] == "gotchas" and len(rg["sections"]) >= 1, rg
                                                         # 3. av inspect --json & --unsafe --json
@@ -6027,6 +6030,53 @@ deny_warnings = true
                                                         assert re_bad.returncode != 0 and "E005" in re_bad.stderr, (re_bad.returncode, re_bad.stderr)
                                                         return "target_os/arch/unix/freestanding/not/all/any + stacked + impl + 4 cross-targets + E005 ok"
 
+                                                    def t_v250_include_bytes_and_str():
+                                                        adir = os.path.join(OUT_DIR, "v250_inc")
+                                                        os.makedirs(adir, exist_ok=True)
+                                                        bin_p = os.path.join(adir, "sprite.bin")
+                                                        txt_p = os.path.join(adir, "banner.txt")
+                                                        src = os.path.join(adir, "inc_test.av")
+                                                        exe = os.path.join(adir, "inc_test.exe")
+                                                        with open(bin_p, "wb") as f:
+                                                            f.write(b"\x89PNG\x00\x01\x02\x7f")
+                                                        with open(txt_p, "wb") as f:
+                                                            f.write(b"AVON-ASSET-V1")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                '#[cfg(not(freestanding))]\n'
+                                                                'fn emit(s: str, n: i64, b0: u8, b4: u8, b7: u8) { print(f"{s}|{n}|{b0}|{b4}|{b7}") }\n'
+                                                                '#[cfg(freestanding)]\n'
+                                                                'fn emit(s: str, n: i64, b0: u8, b4: u8, b7: u8) { let _u = n + (b0 as i64) + (b4 as i64) + (b7 as i64) + (s.len() as i64) }\n'
+                                                                'fn main() {\n'
+                                                                '    let raw = include_bytes("sprite.bin")\n'
+                                                                '    let msg = include_str("banner.txt")\n'
+                                                                '    emit(msg, raw.len() as i64, raw.byte_at(0), raw.byte_at(4), raw.byte_at(7))\n'
+                                                                '}\n'
+                                                            )
+                                                        # 1. Build & run (with cache enabled)
+                                                        rb = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "AVON-ASSET-V1|8|137|0|127", (rr.returncode, rr.stdout, rr.stderr)
+                                                        # 2. Mutate embedded asset and verify .av-cache invalidates cleanly
+                                                        with open(txt_p, "wb") as f:
+                                                            f.write(b"AVON-ASSET-V2")
+                                                        rb2 = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rb2.returncode == 0, (rb2.returncode, rb2.stdout, rb2.stderr)
+                                                        rr2 = run([exe])
+                                                        assert rr2.returncode == 0 and rr2.stdout.strip() == "AVON-ASSET-V2|8|137|0|127", (rr2.returncode, rr2.stdout, rr2.stderr)
+                                                        # 3. Freestanding + wasm32 cross-compile
+                                                        for tgt, extra in [("windows-x64", ["--freestanding"]), ("wasm32", ["--freestanding"])]:
+                                                            rc = run([AV_EXE, "build", "--no-cache", "--target", tgt, *extra, src, "-o", os.path.join(adir, f"inc_{tgt}")])
+                                                            assert rc.returncode == 0, (tgt, rc.returncode, rc.stdout, rc.stderr)
+                                                        # 4. Missing file -> E001
+                                                        bad = os.path.join(adir, "inc_missing.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write('fn main() { let x = include_bytes("does_not_exist.bin") }\n')
+                                                        rm = run([AV_EXE, "check", "--no-cache", bad])
+                                                        assert rm.returncode != 0 and "E001" in rm.stderr, (rm.returncode, rm.stderr)
+                                                        return "include_bytes (embedded NUL) + include_str + .av-cache invalidation + freestanding/wasm32 + E001 ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -6040,6 +6090,8 @@ deny_warnings = true
                                                             test("v240/mmap_and_buf_io", t_v240_mmap_and_buf_io)
                                                             test("v240/agentic_cli_cache_and_mcp", t_v240_agentic_cli_cache_and_mcp)
                                                             test("v240/cfg_conditional_compilation", t_v240_cfg_conditional_compilation)
+                                                        if IS_V250:
+                                                            test("v250/include_bytes_and_str", t_v250_include_bytes_and_str)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

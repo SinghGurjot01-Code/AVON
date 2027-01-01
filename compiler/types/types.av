@@ -546,7 +546,7 @@ pub fn emit_json_diags(s: i64, ok: bool, out_set: bool) {
     }
     put_str(0, "{\"ok\":")
     if ok { put_str(0, "true") } else { put_str(0, "false") }
-    put_str(0, ",\"version\":\"2.4.0\",\"file\":")
+    put_str(0, ",\"version\":\"2.5.0-alpha.1\",\"file\":")
     put_json_str(s, gget(s, 432), gget(s, 440))
     if out_set {
         put_str(0, ",\"output\":")
