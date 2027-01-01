@@ -2441,7 +2441,14 @@ pub fn codegen_arm64(s: i64) -> bool {
             }
             if has_sret { a64_lea_x(s, 8, loc_off(s, dst)) }
             if is_ind {
-                a64_load_loc(s, reg_map, 11, i64_get(ir_args, __bit_shl(ir_as, 3)))
+                let foff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3)))
+                if argc >= 8 {
+                    a64_load_x(s, 9, foff - 8)
+                    a64_str_uoff(s, 9, 31, (argc - 8) * 8)
+                } else {
+                    a64_load_x(s, argc, foff - 8)
+                }
+                a64_load_x(s, 11, foff)
                 a64_blr(s, 11)
             } else if is_intr {
                 a64_bl(s, 16, fid)
@@ -2477,8 +2484,17 @@ pub fn codegen_arm64(s: i64) -> bool {
             a64_store_x(s, 0, doff52)
             a64_store_x(s, 1, doff52 - 8)
         } else if op == 53 {
+            let doff53 = loc_off(s, i64_get(p, 8))
             a64_adrp_add(s, 9, 14, i64_get(p, 16))
-            a64_store_loc(s, reg_map, 9, i64_get(p, 8))
+            a64_store_x(s, 9, doff53)
+            let env53 = i64_get(p, 24)
+            if env53 > 0 {
+                a64_load_x(s, 9, loc_off(s, env53 - 1))
+                a64_store_x(s, 9, doff53 - 8)
+            } else {
+                a64_mov_imm(s, 9, 0)
+                a64_store_x(s, 9, doff53 - 8)
+            }
         } else if op == 27 {
             let ty = i64_get(p, 8)
             let sid = i64_get(p, 16)

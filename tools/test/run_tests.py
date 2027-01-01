@@ -173,7 +173,8 @@ def main() -> int:
 
     # Detect compiler version so av1 (v0.0.5), av2 (v0.0.6..v0.3.0), and av3 (v0.4.0+) all run accurately
     _ver_out = run([AV_EXE, "--version"]).stdout
-    IS_V240 = "avon 2.4." in _ver_out
+    IS_V250 = "avon 2.5." in _ver_out
+    IS_V240 = IS_V250 or ("avon 2.4." in _ver_out)
     IS_V230 = IS_V240 or ("avon 2.3." in _ver_out)
     IS_V220 = IS_V230 or ("avon 2.2." in _ver_out)
     IS_V210 = IS_V220 or ("avon 2.1." in _ver_out)
@@ -207,7 +208,9 @@ def main() -> int:
 
     # 3. CLI version / help / errors
     def t_cli_ver_help():
-        if IS_V240:
+        if IS_V250:
+            exp_ver = "avon 2.5."
+        elif IS_V240:
             exp_ver = "avon 2.4."
         elif IS_V230:
             exp_ver = "avon 2.3."
@@ -3280,12 +3283,15 @@ fn main() {
                                 assert e.returncode == 0, e.stderr
                                 assert e.stdout == "25\n15\n42\n7\n12\ncb=99\n", repr(e.stdout)
 
-                                # Negative: capturing outer local -> E112
+                                # Negative: capturing reference (v2.5.0+) or outer local (<v2.5.0) -> E112
                                 ddir = os.path.join(OUT_DIR, "v065_err")
                                 os.makedirs(ddir, exist_ok=True)
                                 f1 = os.path.join(ddir, "lam_cap.av")
                                 with open(f1, "w", encoding="utf-8") as f:
-                                    f.write("fn main() { let k = 5\n let f: fn(i32) -> i32 = |x: i32| x + k\n print(f(1)) }\n")
+                                    if IS_V250:
+                                        f.write("fn main() { let k: i32 = 5\n let r = &k\n let f: fn(i32) -> i32 = |x: i32| x + *r\n print(f(1)) }\n")
+                                    else:
+                                        f.write("fn main() { let k = 5\n let f: fn(i32) -> i32 = |x: i32| x + k\n print(f(1)) }\n")
                                 r = run([AV_EXE, "check", f1])
                                 assert r.returncode != 0 and "E112" in r.stderr, r.stderr
                                 return "fn pointers, expr/block/0-arg lambdas, HOF return, void cb + E112 ok"
@@ -5158,7 +5164,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '2.4.0' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0')))))))
+                                                        exp_lsp = '2.5.0' if IS_V250 else ('2.4.0' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))))))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5416,7 +5422,7 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        exp_doc = "avon 2.4.0" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0"))))
+                                                        exp_doc = "avon 2.5.0" if IS_V250 else ("avon 2.4.0" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")))))
                                                         assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
@@ -5561,8 +5567,8 @@ deny_warnings = true
                                                         return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
 
                                                     def t_v200_version_sync_docs_and_fuzz():
-                                                        exp_sync = "2.4.0" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0")))
-                                                        pkg_sync = "2.3.0" if IS_V240 else exp_sync
+                                                        exp_sync = "2.5.0" if IS_V250 else ("2.4.0" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0"))))
+                                                        pkg_sync = exp_sync if IS_V250 else ("2.3.0" if IS_V240 else exp_sync)
                                                         rel_sync = exp_sync
                                                         for rel in [
                                                             "editors/vscode/package.json",
@@ -5930,7 +5936,7 @@ deny_warnings = true
                                                         assert rh.returncode == 1 and dh["diagnostics"][0]["code"] == "E021" and "hint" in dh["diagnostics"][0], dh
                                                         # 2. av doctor --json & av guide --json
                                                         rd = _json.loads(run([AV_EXE, "doctor", "--json"]).stdout)
-                                                        assert rd["ok"] is True and rd["version"] == "2.4.0", rd
+                                                        assert rd["ok"] is True and rd["version"] == ("2.5.0" if IS_V250 else "2.4.0"), rd
                                                         rg = _json.loads(run([AV_EXE, "guide", "gotchas", "--json"]).stdout)
                                                         assert rg["ok"] is True and rg["topic"] == "gotchas" and len(rg["sections"]) >= 1, rg
                                                         # 3. av inspect --json & --unsafe --json
@@ -6027,6 +6033,243 @@ deny_warnings = true
                                                         assert re_bad.returncode != 0 and "E005" in re_bad.stderr, (re_bad.returncode, re_bad.stderr)
                                                         return "target_os/arch/unix/freestanding/not/all/any + stacked + impl + 4 cross-targets + E005 ok"
 
+                                                    def t_v250_include_bytes_and_str():
+                                                        adir = os.path.join(OUT_DIR, "v250_inc")
+                                                        os.makedirs(adir, exist_ok=True)
+                                                        bin_p = os.path.join(adir, "sprite.bin")
+                                                        txt_p = os.path.join(adir, "banner.txt")
+                                                        src = os.path.join(adir, "inc_test.av")
+                                                        exe = os.path.join(adir, "inc_test.exe")
+                                                        with open(bin_p, "wb") as f:
+                                                            f.write(b"\x89PNG\x00\x01\x02\x7f")
+                                                        with open(txt_p, "wb") as f:
+                                                            f.write(b"AVON-ASSET-V1")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                '#[cfg(not(freestanding))]\n'
+                                                                'fn emit(s: str, n: i64, b0: u8, b4: u8, b7: u8) { print(f"{s}|{n}|{b0}|{b4}|{b7}") }\n'
+                                                                '#[cfg(freestanding)]\n'
+                                                                'fn emit(s: str, n: i64, b0: u8, b4: u8, b7: u8) { let _u = n + (b0 as i64) + (b4 as i64) + (b7 as i64) + (s.len() as i64) }\n'
+                                                                'fn main() {\n'
+                                                                '    let raw = include_bytes("sprite.bin")\n'
+                                                                '    let msg = include_str("banner.txt")\n'
+                                                                '    emit(msg, raw.len() as i64, raw.byte_at(0), raw.byte_at(4), raw.byte_at(7))\n'
+                                                                '}\n'
+                                                            )
+                                                        # 1. Build & run (with cache enabled)
+                                                        rb = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "AVON-ASSET-V1|8|137|0|127", (rr.returncode, rr.stdout, rr.stderr)
+                                                        # 2. Mutate embedded asset and verify .av-cache invalidates cleanly
+                                                        with open(txt_p, "wb") as f:
+                                                            f.write(b"AVON-ASSET-V2")
+                                                        rb2 = run([AV_EXE, "build", src, "-o", exe])
+                                                        assert rb2.returncode == 0, (rb2.returncode, rb2.stdout, rb2.stderr)
+                                                        rr2 = run([exe])
+                                                        assert rr2.returncode == 0 and rr2.stdout.strip() == "AVON-ASSET-V2|8|137|0|127", (rr2.returncode, rr2.stdout, rr2.stderr)
+                                                        # 3. Freestanding + wasm32 cross-compile
+                                                        for tgt, extra in [("windows-x64", ["--freestanding"]), ("wasm32", ["--freestanding"])]:
+                                                            rc = run([AV_EXE, "build", "--no-cache", "--target", tgt, *extra, src, "-o", os.path.join(adir, f"inc_{tgt}")])
+                                                            assert rc.returncode == 0, (tgt, rc.returncode, rc.stdout, rc.stderr)
+                                                        # 4. Missing file -> E001
+                                                        bad = os.path.join(adir, "inc_missing.av")
+                                                        with open(bad, "w", encoding="utf-8") as f:
+                                                            f.write('fn main() { let x = include_bytes("does_not_exist.bin") }\n')
+                                                        rm = run([AV_EXE, "check", "--no-cache", bad])
+                                                        assert rm.returncode != 0 and "E001" in rm.stderr, (rm.returncode, rm.stderr)
+                                                        return "include_bytes (embedded NUL) + include_str + .av-cache invalidation + freestanding/wasm32 + E001 ok"
+
+                                                    def t_v250_derive_eq_clone_debug():
+                                                        src = os.path.join(OUT_DIR, "v250_derive_test.av")
+                                                        exe = os.path.join(OUT_DIR, "v250_derive_test.exe")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                '#[repr(C)]\n'
+                                                                '#[derive(Eq, Clone, Debug)]\n'
+                                                                'struct Point { x: i32, y: i32 }\n'
+                                                                '#[derive(Eq, Clone, Debug)]\n'
+                                                                'struct Player { name: str, pos: Point, hp: u16 }\n'
+                                                                'fn main() {\n'
+                                                                '    let p1 = Point { x: 10, y: 20 }\n'
+                                                                '    let p2 = p1.clone()\n'
+                                                                '    let p3 = Point { x: 10, y: 99 }\n'
+                                                                '    let a = Player { name: "Hero", pos: p1, hp: 100 }\n'
+                                                                '    let b = a.clone()\n'
+                                                                '    let c = Player { name: "Hero", pos: p3, hp: 100 }\n'
+                                                                '    print(f"{p1.eq(&p2)}|{p1.eq(&p3)}|{a.eq(&b)}|{a.eq(&c)}|{a.debug_str()}")\n'
+                                                                '}\n'
+                                                            )
+                                                        rb = run([AV_EXE, "build", "--no-cache", src, "-o", exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([exe])
+                                                        exp = "true|false|true|false|Player { name: Hero, pos: Point { x: 10, y: 20 }, hp: 100 }"
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == exp, (rr.returncode, rr.stdout, rr.stderr)
+                                                        # Negative tests: unknown derive trait & non-struct derive -> E005
+                                                        for code_src in ['#[derive(Bogus)]\nstruct X { a: i64 }\nfn main() {}\n', '#[derive(Eq)]\nfn main() {}\n']:
+                                                            bp = os.path.join(OUT_DIR, "v250_derive_bad.av")
+                                                            with open(bp, "w", encoding="utf-8") as f:
+                                                                f.write(code_src)
+                                                            rc = run([AV_EXE, "check", "--no-cache", bp])
+                                                            assert rc.returncode != 0 and "E005" in rc.stderr, (code_src, rc.returncode, rc.stderr)
+                                                        return "#[derive(Eq, Clone, Debug)] nested + #[repr(C)] + E005 negative ok"
+
+                                                    def t_v250_win64_c_abi_struct_by_value_dll():
+                                                        import shutil
+                                                        # 1. Verify examples/ffi/raylib_binding_demo.av builds & runs cleanly
+                                                        rdemo = os.path.join(ROOT, "examples", "ffi", "raylib_binding_demo.av")
+                                                        rexe = os.path.join(OUT_DIR, "raylib_binding_demo.exe")
+                                                        rb0 = run([AV_EXE, "build", "--no-cache", rdemo, "-o", rexe])
+                                                        assert rb0.returncode == 0, (rb0.returncode, rb0.stdout, rb0.stderr)
+                                                        rr0 = run([rexe])
+                                                        assert rr0.returncode == 0 and "Color { r: 212, g: 251, b: 47, a: 255 }" in rr0.stdout, (rr0.returncode, rr0.stdout)
+                                                        # 2. Live Clang/Zig-compiled C DLL round-trip (4B Color, 8B Vec2, 12B Vec3, 20B Texture2D + stack Color arg)
+                                                        cc = shutil.which("clang")
+                                                        cc_cmd = [cc] if cc else ([shutil.which("zig"), "cc"] if shutil.which("zig") else None)
+                                                        if not cc_cmd:
+                                                            return "raylib_binding_demo ok (no clang/zig on PATH for live DLL test)"
+                                                        fdir = os.path.join(OUT_DIR, "v250_c_dll")
+                                                        os.makedirs(fdir, exist_ok=True)
+                                                        c_src = os.path.join(fdir, "c_struct_ffi.c")
+                                                        dll_p = os.path.join(fdir, "c_struct_ffi.dll")
+                                                        av_src = os.path.join(fdir, "c_struct_ffi_test.av")
+                                                        av_exe = os.path.join(fdir, "c_struct_ffi_test.exe")
+                                                        with open(c_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "#include <stdint.h>\n"
+                                                                "typedef struct { uint8_t r, g, b, a; } Color;\n"
+                                                                "typedef struct { int32_t x, y; } Vec2I;\n"
+                                                                "typedef struct { int32_t x, y, z; } Vec3I;\n"
+                                                                "typedef struct { uint32_t id; int32_t w, h, mip, fmt; } Tex2D;\n"
+                                                                "__declspec(dllexport) Color invert_color(Color c) {\n"
+                                                                "    Color out = { (uint8_t)(255 - c.r), (uint8_t)(255 - c.g), (uint8_t)(255 - c.b), c.a };\n"
+                                                                "    return out;\n"
+                                                                "}\n"
+                                                                "__declspec(dllexport) Vec2I add_vec2(Vec2I a, Vec2I b) {\n"
+                                                                "    Vec2I out = { a.x + b.x, a.y + b.y };\n"
+                                                                "    return out;\n"
+                                                                "}\n"
+                                                                "__declspec(dllexport) Vec3I add_vec3(Vec3I a, Vec3I b) {\n"
+                                                                "    Vec3I out = { a.x + b.x, a.y + b.y, a.z + b.z };\n"
+                                                                "    return out;\n"
+                                                                "}\n"
+                                                                "__declspec(dllexport) Tex2D make_tex(uint32_t id, int32_t w, int32_t h, Color tint) {\n"
+                                                                "    Tex2D t = { id, w, h, (int32_t)tint.r, (int32_t)tint.g + (int32_t)tint.b };\n"
+                                                                "    return t;\n"
+                                                                "}\n"
+                                                            )
+                                                        rc_cc = subprocess.run(cc_cmd + ["-shared", "-O2", c_src, "-o", dll_p], capture_output=True, text=True)
+                                                        assert rc_cc.returncode == 0, (rc_cc.stdout, rc_cc.stderr)
+                                                        dll_esc = dll_p.replace("\\", "\\\\")
+                                                        with open(av_src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "#[repr(C)]\nstruct Color { r: u8, g: u8, b: u8, a: u8 }\n"
+                                                                "#[repr(C)]\nstruct Vec2I { x: i32, y: i32 }\n"
+                                                                "#[repr(C)]\nstruct Vec3I { x: i32, y: i32, z: i32 }\n"
+                                                                "#[repr(C)]\nstruct Tex2D { id: u32, w: i32, h: i32, mip: i32, fmt: i32 }\n"
+                                                                f'extern "C" "{dll_esc}" {{\n'
+                                                                "    fn invert_color(c: Color) -> Color\n"
+                                                                "    fn add_vec2(a: Vec2I, b: Vec2I) -> Vec2I\n"
+                                                                "    fn add_vec3(a: Vec3I, b: Vec3I) -> Vec3I\n"
+                                                                "    fn make_tex(id: u32, w: i32, h: i32, tint: Color) -> Tex2D\n"
+                                                                "}\n"
+                                                                "fn main() {\n"
+                                                                "    let c = Color { r: 10, g: 20, b: 30, a: 255 }\n"
+                                                                "    let v2a = Vec2I { x: 100, y: -50 }\n"
+                                                                "    let v2b = Vec2I { x: 23, y: 77 }\n"
+                                                                "    let v3a = Vec3I { x: 1, y: 2, z: 3 }\n"
+                                                                "    let v3b = Vec3I { x: 10, y: 20, z: 30 }\n"
+                                                                "    unsafe {\n"
+                                                                "        let ic = invert_color(c)\n"
+                                                                "        let s2 = add_vec2(v2a, v2b)\n"
+                                                                "        let s3 = add_vec3(v3a, v3b)\n"
+                                                                "        let tx = make_tex(7, 800, 600, c)\n"
+                                                                '        print(f"{ic.r},{ic.g},{ic.b},{ic.a}|{s2.x},{s2.y}|{s3.x},{s3.y},{s3.z}|{tx.id},{tx.w},{tx.h},{tx.mip},{tx.fmt}")\n'
+                                                                "    }\n"
+                                                                "}\n"
+                                                            )
+                                                        rb = run([AV_EXE, "build", "--no-cache", av_src, "-o", av_exe])
+                                                        assert rb.returncode == 0, (rb.returncode, rb.stdout, rb.stderr)
+                                                        rr = run([av_exe])
+                                                        assert rr.returncode == 0 and rr.stdout.strip() == "245,235,225,255|123,27|11,22,33|7,800,600,10,50", (rr.returncode, rr.stdout, rr.stderr)
+                                                        return "live Clang Win64 DLL 4B/8B/12B/20B struct-by-value + stack-arg + raylib_binding_demo ok"
+
+                                                    def t_v250_capturing_closures():
+                                                        cdir = os.path.join(OUT_DIR, "v250_closures")
+                                                        os.makedirs(cdir, exist_ok=True)
+                                                        src = os.path.join(cdir, "cap_ok.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "struct Offset { dx: i64, dy: i64 }\n"
+                                                                "fn plain_double(x: i64) -> i64 { return x * 2 }\n"
+                                                                "fn apply(v: i64, f: fn(i64) -> i64) -> i64 { return f(v) }\n"
+                                                                "fn make_linear(m: i64, b: i64) -> fn(i64) -> i64 {\n"
+                                                                "    return |x: i64| -> i64 { return x * m + b }\n"
+                                                                "}\n"
+                                                                "fn main() {\n"
+                                                                "    let base: i64 = 100\n"
+                                                                "    let tag: str = \"v\"\n"
+                                                                "    let off = Offset { dx: 7, dy: 3 }\n"
+                                                                "    let f1 = |x: i64| x + base + off.dx - off.dy\n"
+                                                                "    let f2 = make_linear(3, 5)\n"
+                                                                "    let f3 = make_linear(10, -2)\n"
+                                                                "    let r_plain = apply(11, plain_double)\n"
+                                                                "    let r_nocap = apply(11, |x: i64| x + 1)\n"
+                                                                "    let r_cap = apply(11, f1)\n"
+                                                                "    let opt = Some(20 as i64).map(|x: i64| x + base)\n"
+                                                                "    let show = |n: i64| -> str { return f\"{tag}={n}\" }\n"
+                                                                "    print(f\"{r_plain},{r_nocap},{r_cap},{f2(4)},{f3(4)},{opt.unwrap()},{show(42)}\")\n"
+                                                                "}\n"
+                                                            )
+                                                        for mode_args, tag in [([], "dbg"), (["--release"], "rel")]:
+                                                            exe = os.path.join(cdir, f"cap_ok_{tag}.exe")
+                                                            rb = run([AV_EXE, "build", "--no-cache"] + mode_args + [src, "-o", exe])
+                                                            assert rb.returncode == 0, (tag, rb.returncode, rb.stdout, rb.stderr)
+                                                            rr = run([exe])
+                                                            assert rr.returncode == 0 and rr.stdout.strip() == "22,12,115,17,38,120,v=42", (tag, rr.returncode, rr.stdout, rr.stderr)
+                                                        # Negative safety tests: E112 (ref, mut borrow, Box/Drop) + E024 (mutate capture)
+                                                        neg_cases = [
+                                                            ("ref", "fn main() { let x: i64 = 1\n let r = &x\n let f = |y: i64| y + *r\n print(f(2)) }\n", "E112"),
+                                                            ("mutb", "fn main() { mut x: i64 = 1\n let r = &mut x\n let f = |y: i64| y + x\n *r = 2\n print(f(3)) }\n", "E112"),
+                                                            ("drop", "fn main() { let b = Box::new(5 as i64)\n let f = |y: i64| y + *b\n print(f(1)) }\n", "E112"),
+                                                            ("mutw", "fn main() { mut x: i64 = 1\n let f = |y: i64| -> i64 { x = y\n return x }\n print(f(2)) }\n", "E020"),
+                                                        ]
+                                                        for name, code, code_err in neg_cases:
+                                                            nf = os.path.join(cdir, f"neg_{name}.av")
+                                                            with open(nf, "w", encoding="utf-8") as f:
+                                                                f.write(code)
+                                                            rc = run([AV_EXE, "check", nf])
+                                                            assert rc.returncode != 0 and code_err in rc.stderr, (name, code_err, rc.returncode, rc.stderr)
+                                                        return "capturing closures (scalar/str/struct/escaping/Option::map/dbg+rel + E112/E020 safety) ok"
+
+                                                    def t_v250_av_bench_cli():
+                                                        bdir = os.path.join(OUT_DIR, "v250_bench")
+                                                        os.makedirs(bdir, exist_ok=True)
+                                                        bsrc = os.path.join(bdir, "work.av")
+                                                        with open(bsrc, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "fn main() {\n"
+                                                                "    mut acc: i64 = 0\n"
+                                                                "    mut i: i64 = 0\n"
+                                                                "    while i < 200000 { acc = acc + (i % 7)\n i = i + 1 }\n"
+                                                                "    if acc < 0 { print(acc) }\n"
+                                                                "}\n"
+                                                            )
+                                                        # 1. Text mode
+                                                        rt = run([AV_EXE, "bench", "--runs", "3", bsrc])
+                                                        assert rt.returncode == 0 and "AVON Bench:" in rt.stdout and "median:" in rt.stdout and "iqr:" in rt.stdout, (rt.returncode, rt.stdout, rt.stderr)
+                                                        # 2. JSON mode
+                                                        rj = run([AV_EXE, "bench", "--runs", "5", "--json", bsrc])
+                                                        assert rj.returncode == 0, (rj.returncode, rj.stdout, rj.stderr)
+                                                        jb = json.loads(rj.stdout)
+                                                        assert jb["ok"] is True and jb["mode"] == "release" and jb["runs"] == 5 and len(jb["samples_ms"]) == 5, jb
+                                                        assert jb["min_ms"] <= jb["q1_ms"] <= jb["median_ms"] <= jb["q3_ms"] <= jb["max_ms"], jb
+                                                        assert jb["iqr_ms"] == jb["q3_ms"] - jb["q1_ms"], jb
+                                                        # 3. Invalid --runs negative test
+                                                        rbad = run([AV_EXE, "bench", "--runs", "0", bsrc])
+                                                        assert rbad.returncode != 0 and "E001" in rbad.stderr, (rbad.returncode, rbad.stderr)
+                                                        return f"av bench text + --json (median={jb['median_ms']}ms, iqr={jb['iqr_ms']}ms) + E001 ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -6040,6 +6283,12 @@ deny_warnings = true
                                                             test("v240/mmap_and_buf_io", t_v240_mmap_and_buf_io)
                                                             test("v240/agentic_cli_cache_and_mcp", t_v240_agentic_cli_cache_and_mcp)
                                                             test("v240/cfg_conditional_compilation", t_v240_cfg_conditional_compilation)
+                                                        if IS_V250:
+                                                            test("v250/include_bytes_and_str", t_v250_include_bytes_and_str)
+                                                            test("v250/derive_eq_clone_debug", t_v250_derive_eq_clone_debug)
+                                                            test("v250/win64_c_abi_struct_by_value_dll", t_v250_win64_c_abi_struct_by_value_dll)
+                                                            test("v250/capturing_closures", t_v250_capturing_closures)
+                                                            test("v250/av_bench_cli", t_v250_av_bench_cli)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

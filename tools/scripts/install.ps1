@@ -26,7 +26,7 @@ if (Test-Path (Join-Path $ScriptDir "bin\av.exe")) {
 }
 
 $VerText = (& $SrcExe --version).Trim()
-$Version = "2.4.0"
+$Version = "2.5.0"
 if ($VerText -match 'avon\s+(\d+\.\d+\.\d+)') {
     $Version = $Matches[1]
 }

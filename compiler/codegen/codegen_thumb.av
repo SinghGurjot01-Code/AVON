@@ -432,8 +432,10 @@ pub fn codegen_thumb(s: i64) -> bool {
             mut rshift: i64 = 0
             if has_sret { rshift = 1 }
 
-            // Compute extra stack arg space (if argc + rshift > 4)
-            mut n_stk: i64 = argc + rshift - 4
+            // Compute extra stack arg space (if argc + rshift > 4; indirect calls pass env_ptr as extra arg)
+            mut tot_a = argc
+            if is_ind { tot_a = argc + 1 }
+            mut n_stk: i64 = tot_a + rshift - 4
             if n_stk < 0 { n_stk = 0 }
             let stk_bytes = align_up(n_stk * 4, 8)
             if stk_bytes > 0 {
@@ -471,7 +473,15 @@ pub fn codegen_thumb(s: i64) -> bool {
             }
             if has_sret { t_lea_x(s, 0, loc_off(s, dst)) }
             if is_ind {
-                t_load_x(s, 12, loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3))))
+                let foff = loc_off(s, i64_get(ir_args, __bit_shl(ir_as, 3)))
+                let env_eff = argc + rshift
+                if env_eff >= 4 {
+                    t_load_x(s, 9, foff - 8)
+                    t_str_uoff(s, 9, 13, (env_eff - 4) * 4)
+                } else {
+                    t_load_x(s, env_eff, foff - 8)
+                }
+                t_load_x(s, 12, foff)
                 t_blx_reg(s, 12)
             } else if is_intr {
                 t_bl(s, 16, fid)
@@ -488,10 +498,19 @@ pub fn codegen_thumb(s: i64) -> bool {
                 if ty_is_pair(s, rty) { t_store_x(s, 1, doff - 8) }
             }
         } else if op == 53 {
+            let doff53 = loc_off(s, i64_get(p, 8))
             t_mov_addr(s, 9, 14, i64_get(p, 16))
             t_mov_imm(s, 12, 1)
             t_w(s, 59977, 2316) // orr.w r9, r9, r12 (set Thumb bit)
-            t_store_x(s, 9, loc_off(s, i64_get(p, 8)))
+            t_store_x(s, 9, doff53)
+            let env53 = i64_get(p, 24)
+            if env53 > 0 {
+                t_load_x(s, 9, loc_off(s, env53 - 1))
+                t_store_x(s, 9, doff53 - 8)
+            } else {
+                t_mov_imm(s, 9, 0)
+                t_store_x(s, 9, doff53 - 8)
+            }
         } else if op == 27 {
             let ty = i64_get(p, 8)
             let soff = loc_off(s, i64_get(p, 16))

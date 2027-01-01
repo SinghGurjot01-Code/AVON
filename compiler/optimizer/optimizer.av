@@ -590,6 +590,15 @@ pub fn opt_copy_prop_fuse_dse(s: i64) {
                         i64_set(kp, 16, __bit_or(__bit_shl(lt, 32), nrt))
                         gset(s, 1864, gget(s, 1864) + 1)
                     }
+                } else if kop == 53 {
+                    let ev = i64_get(kp, 24)
+                    if ev > 0 {
+                        let nev = opt_cp_resolve(cp_src, ev - 1)
+                        if nev != ev - 1 {
+                            i64_set(kp, 24, nev + 1)
+                            gset(s, 1864, gget(s, 1864) + 1)
+                        }
+                    }
                 } else if kop == 26 || kop == 54 {
                     let argc = __bit_and(i64_get(kp, 16), 65535)
                     let ir_as = __bit_and(i64_get(kp, 24), 4294967295)
@@ -768,6 +777,9 @@ pub fn opt_copy_prop_fuse_dse(s: i64) {
                         opt_dse_clear_slot(last_st, lcnt, i64_get(kp, 24))
                     } else if kop == 32 || kop == 33 || kop == 34 || kop == 38 || kop == 39 || kop == 46 || kop == 48 || kop == 49 || kop == 50 || kop == 51 {
                         opt_dse_clear_all(last_st, lcnt)
+                    } else if kop == 53 {
+                        let ev = i64_get(kp, 24)
+                        if ev > 0 { opt_dse_clear_slot(last_st, lcnt, ev - 1) }
                     } else if kop == 26 || kop == 54 {
                         let argc = __bit_and(i64_get(kp, 16), 65535)
                         let ir_as = __bit_and(i64_get(kp, 24), 4294967295)
@@ -1887,6 +1899,9 @@ pub fn opt_run(s: i64) -> bool {
                             opt_mark_used(used, i64_get(ir_args, __bit_shl(ir_as + a, 3)))
                             a = a + 1
                         }
+                    } else if kop == 53 {
+                        let ev = i64_get(kp, 24)
+                        if ev > 0 { opt_mark_used(used, ev - 1) }
                     } else if kop == 54 {
                         let argc = __bit_and(i64_get(kp, 16), 65535)
                         let ir_as = __bit_and(i64_get(kp, 24), 4294967295)

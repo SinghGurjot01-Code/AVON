@@ -2988,9 +2988,151 @@ pub fn skip_top_level_item(s: i64) -> bool {
     return false
 }
 
-pub fn parse_item_attrs(s: i64, out_repr_c: i64, out_cfg_keep: i64, out_ln: i64, out_cl: i64) -> bool {
+pub fn syn_put_bytes(s: i64, pos_p: i64, p: i64, n: i64) -> bool {
+    let pos = i64_get(pos_p, 0)
+    if pos + n + 4 >= gget(s, 16) {
+        diag_err(s, "E013", "source arena capacity exceeded during #[derive(...)] synthesis")
+        return false
+    }
+    if n > 0 { __mem_copy(gget(s, 0) + pos, p, n) }
+    i64_set(pos_p, 0, pos + n)
+    return true
+}
+
+pub fn syn_put_str(s: i64, pos_p: i64, lit: str) -> bool {
+    return syn_put_bytes(s, pos_p, __str_ptr(lit), __str_len(lit))
+}
+
+pub fn derive_field_is_struct(s: i64, fty: i64) -> bool {
+    if ty_is_struct(s, fty) { return true }
+    if fty >= 17 {
+        let tp = gget(s, 792) + __bit_shl(fty, 5)
+        if i64_get(tp, 0) == 6 {
+            if struct_lookup(s, i64_get(tp, 8), i64_get(tp, 16)) >= 0 { return true }
+        }
+    }
+    return false
+}
+
+pub fn synthesize_struct_derives(s: i64, sid: i64, mid: i64, derive_mask: i64) -> bool {
+    let sp = struct_at(s, sid)
+    let src = gget(s, 0)
+    let sname_p = src + i64_get(sp, 0)
+    let sname_l = i64_get(sp, 8)
+    let fstart = i64_get(sp, 16)
+    let fcnt = i64_get(sp, 24)
+    let src_start = gget(s, 8)
+    let pos_p = __mem_alloc(8)
+    i64_set(pos_p, 0, src_start)
+
+    if !syn_put_str(s, pos_p, "\nimpl ") { return false }
+    if !syn_put_bytes(s, pos_p, sname_p, sname_l) { return false }
+    if !syn_put_str(s, pos_p, " {\n") { return false }
+
+    if __bit_and(derive_mask, 1) != 0 {
+        if !syn_put_str(s, pos_p, "    pub fn eq(&self, other: &") { return false }
+        if !syn_put_bytes(s, pos_p, sname_p, sname_l) { return false }
+        if !syn_put_str(s, pos_p, ") -> bool {\n") { return false }
+        mut fi: i64 = 0
+        while fi < fcnt {
+            let fp = field_at(s, fstart + fi)
+            let fn_p = src + i64_get(fp, 0)
+            let fn_l = i64_get(fp, 8)
+            let fty = i64_get(fp, 16)
+            if derive_field_is_struct(s, fty) {
+                if !syn_put_str(s, pos_p, "        if !self.") { return false }
+                if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+                if !syn_put_str(s, pos_p, ".eq(&other.") { return false }
+                if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+                if !syn_put_str(s, pos_p, ") { return false }\n") { return false }
+            } else {
+                if !syn_put_str(s, pos_p, "        if self.") { return false }
+                if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+                if !syn_put_str(s, pos_p, " != other.") { return false }
+                if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+                if !syn_put_str(s, pos_p, " { return false }\n") { return false }
+            }
+            fi = fi + 1
+        }
+        if !syn_put_str(s, pos_p, "        return true\n    }\n") { return false }
+    }
+
+    if __bit_and(derive_mask, 2) != 0 {
+        if !syn_put_str(s, pos_p, "    pub fn clone(&self) -> ") { return false }
+        if !syn_put_bytes(s, pos_p, sname_p, sname_l) { return false }
+        if !syn_put_str(s, pos_p, " {\n        return ") { return false }
+        if !syn_put_bytes(s, pos_p, sname_p, sname_l) { return false }
+        if !syn_put_str(s, pos_p, " { ") { return false }
+        mut fi: i64 = 0
+        while fi < fcnt {
+            let fp = field_at(s, fstart + fi)
+            let fn_p = src + i64_get(fp, 0)
+            let fn_l = i64_get(fp, 8)
+            let fty = i64_get(fp, 16)
+            if fi > 0 { if !syn_put_str(s, pos_p, ", ") { return false } }
+            if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+            if !syn_put_str(s, pos_p, ": self.") { return false }
+            if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+            if derive_field_is_struct(s, fty) {
+                if !syn_put_str(s, pos_p, ".clone()") { return false }
+            }
+            fi = fi + 1
+        }
+        if !syn_put_str(s, pos_p, " }\n    }\n") { return false }
+    }
+
+    if __bit_and(derive_mask, 4) != 0 {
+        if !syn_put_str(s, pos_p, "    pub fn debug_str(&self) -> str {\n") { return false }
+        if fcnt == 0 {
+            if !syn_put_str(s, pos_p, "        return \"") { return false }
+            if !syn_put_bytes(s, pos_p, sname_p, sname_l) { return false }
+            if !syn_put_str(s, pos_p, " {}\"\n    }\n") { return false }
+        } else {
+            if !syn_put_str(s, pos_p, "        return f\"") { return false }
+            if !syn_put_bytes(s, pos_p, sname_p, sname_l) { return false }
+            if !syn_put_str(s, pos_p, " {{ ") { return false }
+            mut fi: i64 = 0
+            while fi < fcnt {
+                let fp = field_at(s, fstart + fi)
+                let fn_p = src + i64_get(fp, 0)
+                let fn_l = i64_get(fp, 8)
+                let fty = i64_get(fp, 16)
+                if fi > 0 { if !syn_put_str(s, pos_p, ", ") { return false } }
+                if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+                if !syn_put_str(s, pos_p, ": {self.") { return false }
+                if !syn_put_bytes(s, pos_p, fn_p, fn_l) { return false }
+                if derive_field_is_struct(s, fty) {
+                    if !syn_put_str(s, pos_p, ".debug_str()}") { return false }
+                } else {
+                    if !syn_put_str(s, pos_p, "}") { return false }
+                }
+                fi = fi + 1
+            }
+            if !syn_put_str(s, pos_p, " }}\"\n    }\n") { return false }
+        }
+    }
+
+    if !syn_put_str(s, pos_p, "}\n") { return false }
+    let end_pos = i64_get(pos_p, 0)
+    u8_set(gget(s, 0), end_pos, 0)
+    gset(s, 8, end_pos + 1)
+
+    let saved_pos = gget(s, 752)
+    let tok_start = gget(s, 32)
+    if !lex_range(s, src_start, end_pos - src_start) {
+        gset(s, 752, saved_pos)
+        return false
+    }
+    gset(s, 752, tok_start)
+    let ok = parse_module_decls(s, mid)
+    gset(s, 752, saved_pos)
+    return ok
+}
+
+pub fn parse_item_attrs(s: i64, out_repr_c: i64, out_cfg_keep: i64, out_derive: i64, out_ln: i64, out_cl: i64) -> bool {
     i64_set(out_repr_c, 0, 0)
     i64_set(out_cfg_keep, 0, 1)
+    i64_set(out_derive, 0, 0)
     i64_set(out_ln, 0, 0)
     i64_set(out_cl, 0, 0)
     while cur_kind(s) == 81 {
@@ -3036,6 +3178,52 @@ pub fn parse_item_attrs(s: i64, out_repr_c: i64, out_cfg_keep: i64, out_ln: i64,
             i64_set(out_repr_c, 0, 1)
             i64_set(out_ln, 0, aln)
             i64_set(out_cl, 0, acl)
+        } else if i64_get(at, 0) == 1 && str_eq_buf(src_p + i64_get(at, 32), i64_get(at, 24), "derive") {
+            tok_adv(s)
+            if cur_kind(s) != 4 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected '(' after 'derive' in attribute", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            mut dmask = i64_get(out_derive, 0)
+            loop {
+                skip_nl(s)
+                if cur_kind(s) == 5 { tok_adv(s); break }
+                let dt = cur_tok(s)
+                if i64_get(dt, 0) != 1 {
+                    diag_at(s, "E005", "expected trait name inside #[derive(...)]", i64_get(dt, 8), i64_get(dt, 16))
+                    return false
+                }
+                let dp = src_p + i64_get(dt, 32)
+                let dl = i64_get(dt, 24)
+                if str_eq_buf(dp, dl, "Eq") { dmask = __bit_or(dmask, 1) }
+                else if str_eq_buf(dp, dl, "Clone") { dmask = __bit_or(dmask, 2) }
+                else if str_eq_buf(dp, dl, "Debug") { dmask = __bit_or(dmask, 4) }
+                else {
+                    diag_at(s, "E005", "unknown derive trait (supported: Eq, Clone, Debug)", i64_get(dt, 8), i64_get(dt, 16))
+                    return false
+                }
+                tok_adv(s)
+                skip_nl(s)
+                if cur_kind(s) == 43 { tok_adv(s) }
+                else if cur_kind(s) == 5 { tok_adv(s); break }
+                else {
+                    let t2 = cur_tok(s)
+                    diag_at(s, "E005", "expected ',' or ')' inside #[derive(...)]", i64_get(t2, 8), i64_get(t2, 16))
+                    return false
+                }
+            }
+            if cur_kind(s) != 48 {
+                let t2 = cur_tok(s)
+                diag_at(s, "E005", "expected ']' to close #[derive(...)]", i64_get(t2, 8), i64_get(t2, 16))
+                return false
+            }
+            tok_adv(s)
+            skip_nl(s)
+            i64_set(out_derive, 0, dmask)
+            i64_set(out_ln, 0, aln)
+            i64_set(out_cl, 0, acl)
         } else if i64_get(at, 0) == 1 && str_eq_buf(src_p + i64_get(at, 32), i64_get(at, 24), "cfg") {
             tok_adv(s)
             if cur_kind(s) != 4 {
@@ -3062,7 +3250,7 @@ pub fn parse_item_attrs(s: i64, out_repr_c: i64, out_cfg_keep: i64, out_ln: i64,
             skip_nl(s)
             if cv == 0 { i64_set(out_cfg_keep, 0, 0) }
         } else {
-            diag_at(s, "E005", "unknown attribute (supported: #[repr(C)], #[cfg(...)])", i64_get(at, 8), i64_get(at, 16))
+            diag_at(s, "E005", "unknown attribute (supported: #[repr(C)], #[derive(...)], #[cfg(...)])", i64_get(at, 8), i64_get(at, 16))
             return false
         }
     }
@@ -3077,32 +3265,35 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
         let t0 = cur_tok(s)
         if i64_get(t0, 0) == 0 { break }
         mut is_repr_c: i64 = 0
+        mut derive_mask: i64 = 0
         mut attr_ln: i64 = 0
         mut attr_cl: i64 = 0
         if i64_get(t0, 0) == 81 {
             let rc_p = __mem_alloc(8)
             let ck_p = __mem_alloc(8)
+            let dr_p = __mem_alloc(8)
             let ln_p = __mem_alloc(8)
             let cl_p = __mem_alloc(8)
-            if !parse_item_attrs(s, rc_p, ck_p, ln_p, cl_p) { return false }
+            if !parse_item_attrs(s, rc_p, ck_p, dr_p, ln_p, cl_p) { return false }
             if i64_get(ck_p, 0) == 0 {
                 if !skip_top_level_item(s) { return false }
                 continue
             }
             is_repr_c = i64_get(rc_p, 0)
+            derive_mask = i64_get(dr_p, 0)
             attr_ln = i64_get(ln_p, 0)
             attr_cl = i64_get(cl_p, 0)
         }
         let t = cur_tok(s)
         if i64_get(t, 0) == 0 {
-            if is_repr_c != 0 {
-                diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", attr_ln, attr_cl)
+            if is_repr_c != 0 || derive_mask != 0 {
+                diag_at(s, "E005", "#[repr(C)]/#[derive(...)] attribute is only valid on struct declarations", attr_ln, attr_cl)
                 return false
             }
             break
         }
-        if is_repr_c != 0 && i64_get(t, 0) == 62 {
-            diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", attr_ln, attr_cl)
+        if (is_repr_c != 0 || derive_mask != 0) && i64_get(t, 0) == 62 {
+            diag_at(s, "E005", "#[repr(C)]/#[derive(...)] attribute is only valid on struct declarations", attr_ln, attr_cl)
             return false
         }
         if i64_get(t, 0) == 62 {
@@ -3319,8 +3510,8 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             skip_nl(s)
         }
         let td = cur_tok(s)
-        if is_repr_c != 0 && i64_get(td, 0) != 56 {
-            diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", attr_ln, attr_cl)
+        if (is_repr_c != 0 || derive_mask != 0) && i64_get(td, 0) != 56 {
+            diag_at(s, "E005", "#[repr(C)]/#[derive(...)] attribute is only valid on struct declarations", attr_ln, attr_cl)
             return false
         }
         if i64_get(td, 0) == 56 {
@@ -3337,8 +3528,8 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             let soff = i64_get(nt, 32)
             tok_adv(s)
             if cur_kind(s) == 25 {
-                if is_repr_c != 0 {
-                    diag_at(s, "E005", "#[repr(C)] is not supported on generic structs", attr_ln, attr_cl)
+                if is_repr_c != 0 || derive_mask != 0 {
+                    diag_at(s, "E005", "#[repr(C)]/#[derive(...)] is not supported on generic structs", attr_ln, attr_cl)
                     return false
                 }
                 let cnt_p = __mem_alloc(8)
@@ -3368,6 +3559,9 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
             if is_repr_c != 0 {
                 let sv_off = __bit_shl(nsid, 3)
                 i64_set(gget(s, 1248), sv_off, __bit_or(i64_get(gget(s, 1248), sv_off), __bit_shl(1, 33)))
+            }
+            if derive_mask != 0 {
+                if !synthesize_struct_derives(s, nsid, mid, derive_mask) { return false }
             }
             continue
         }
@@ -3677,15 +3871,16 @@ pub fn parse_module_decls(s: i64, mid: i64) -> bool {
                 if cur_kind(s) == 81 {
                     let rc_p = __mem_alloc(8)
                     let ck_p = __mem_alloc(8)
+                    let dr_p = __mem_alloc(8)
                     let ln_p = __mem_alloc(8)
                     let cl_p = __mem_alloc(8)
-                    if !parse_item_attrs(s, rc_p, ck_p, ln_p, cl_p) {
+                    if !parse_item_attrs(s, rc_p, ck_p, dr_p, ln_p, cl_p) {
                         gset(s, 1384, saved_impl)
                         return false
                     }
-                    if i64_get(rc_p, 0) != 0 {
+                    if i64_get(rc_p, 0) != 0 || i64_get(dr_p, 0) != 0 {
                         gset(s, 1384, saved_impl)
-                        diag_at(s, "E005", "#[repr(C)] attribute is only valid on struct declarations", i64_get(ln_p, 0), i64_get(cl_p, 0))
+                        diag_at(s, "E005", "#[repr(C)]/#[derive(...)] attribute is only valid on struct declarations", i64_get(ln_p, 0), i64_get(cl_p, 0))
                         return false
                     }
                     if i64_get(ck_p, 0) == 0 {

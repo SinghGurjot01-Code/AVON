@@ -252,7 +252,7 @@ pub fn cmd_doctor(s: i64, json_mode: bool) -> bool {
     if json_mode {
         put_str(0, "{\"ok\":")
         if stdlib_ok { put_str(0, "true") } else { put_str(0, "false") }
-        put_str(0, ",\"version\":\"2.4.0\",\"os\":")
+        put_str(0, ",\"version\":\"2.5.0\",\"os\":")
         if hos == 0 { put_str(0, "\"windows\"") } else { put_str(0, "\"linux\"") }
         put_str(0, ",\"arch\":")
         if hos == 2 { put_str(0, "\"aarch64\"") } else { put_str(0, "\"x86_64\"") }
@@ -265,7 +265,7 @@ pub fn cmd_doctor(s: i64, json_mode: bool) -> bool {
         put_str(0, ",\"av_lock\":")
         if has_lock { put_str(0, "true") } else { put_str(0, "false") }
         put_str(0, ",\"checks\":[")
-        put_str(0, "{\"name\":\"compiler\",\"ok\":true,\"detail\":\"avon 2.4.0 (stage3-modular-self-hosted, 22 modules, custom native backends)\"},")
+        put_str(0, "{\"name\":\"compiler\",\"ok\":true,\"detail\":\"avon 2.5.0 (stage3-modular-self-hosted, 22 modules, custom native backends)\"},")
         put_str(0, "{\"name\":\"host\",\"ok\":true,\"detail\":")
         if hos == 2 { put_str(0, "\"linux-arm64 (aarch64-linux-elf64)\"") }
         else if hos == 1 { put_str(0, "\"linux-x64 (x86_64-linux-elf64)\"") }
@@ -283,9 +283,9 @@ pub fn cmd_doctor(s: i64, json_mode: bool) -> bool {
         return true
     }
 
-    put_str(0, "AVON Toolchain Doctor (v2.4.0)\n")
+    put_str(0, "AVON Toolchain Doctor (v2.5.0)\n")
     put_str(0, "------------------------------\n")
-    put_str(0, "[ok] compiler:   avon 2.4.0 (stage3-modular-self-hosted, 22 modules, custom native backends)\n")
+    put_str(0, "[ok] compiler:   avon 2.5.0 (stage3-modular-self-hosted, 22 modules, custom native backends)\n")
     if hos == 2 {
         put_str(0, "[ok] host:       linux-arm64 (aarch64-linux-elf64)\n")
     } else if hos == 1 {
@@ -578,6 +578,245 @@ pub fn run_one_test_ex(path_p: i64, path_len: i64, release_mode: bool, json_mode
         put_str(1, ")\n")
     }
     return false
+}
+
+pub fn bench_parse_u64(p: i64, n: i64) -> i64 {
+    if n <= 0 { return -1 }
+    mut v: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        let c = u8_get(p, i)
+        if c < 48 || c > 57 { return -1 }
+        v = v * 10 + (c - 48)
+        if v > 10000 { return 10000 }
+        i = i + 1
+    }
+    return v
+}
+
+pub fn cmd_bench(argc: i64) -> bool {
+    let s = state_init()
+    let tmp = gget(s, 768)
+    mut runs: i64 = 9
+    mut debug_mode = false
+    mut json_mode = false
+    mut has_in = false
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--runs") || str_eq_buf(tmp, alen, "-n") {
+            i = i + 1
+            if i >= argc {
+                diag_err(s, "E001", "missing count after '--runs'")
+                return false
+            }
+            let rlen = __arg_copy(i, tmp, 1020)
+            let rv = bench_parse_u64(tmp, rlen)
+            if rv < 1 || rv > 200 {
+                diag_err(s, "E001", "'--runs' must be an integer between 1 and 200")
+                return false
+            }
+            runs = rv
+            i = i + 1
+            continue
+        }
+        if str_eq_buf(tmp, alen, "--debug") { debug_mode = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--release") { debug_mode = false; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--json") { json_mode = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--format") {
+            i = i + 1
+            if i >= argc {
+                diag_err(s, "E001", "missing format name after '--format' (supported: json)")
+                return false
+            }
+            let flen = __arg_copy(i, tmp, 1020)
+            if !str_eq_buf(tmp, flen, "json") {
+                diag_err(s, "E001", "unsupported --format value (supported: json)")
+                return false
+            }
+            json_mode = true
+            i = i + 1
+            continue
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            diag_err(s, "E001", "unknown flag passed to 'av bench'")
+            return false
+        }
+        if has_in {
+            diag_err(s, "E001", "'av bench' accepts only one input .av file")
+            return false
+        }
+        __mem_copy(gget(s, 432), tmp, alen)
+        gset(s, 440, alen)
+        has_in = true
+        i = i + 1
+    }
+    if !has_in {
+        diag_err(s, "E001", "missing input .av file for 'av bench'")
+        return false
+    }
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "benchmark file must have the '.av' extension")
+        return false
+    }
+    if json_mode { gset(s, 1776, 2) }
+    if !debug_mode { gset(s, 1240, 1) }
+    load_av_toml_deps(s)
+    if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
+        let rt = "./av_bench_tmp"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    } else {
+        let rt = "av_bench_tmp.exe"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    }
+
+    let tc0 = __time_now_ms()
+    mut compile_ok = true
+    if !parse_program(s) { compile_ok = false }
+    if compile_ok && !sem_check(s) { compile_ok = false }
+    if compile_ok && !ir_lower(s) { compile_ok = false }
+    if compile_ok && !opt_run(s) { compile_ok = false }
+    if compile_ok {
+        if gget(s, 1536) == 2 {
+            if !codegen_arm64(s) || !elf_arm64_build(s) { compile_ok = false }
+        } else if gget(s, 1536) == 1 {
+            if !codegen_x64(s) || !elf_build(s) { compile_ok = false }
+        } else {
+            if !codegen_x64(s) || !pe_build(s) { compile_ok = false }
+        }
+    }
+    if compile_ok && __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+        diag_err(s, "E009", "unable to write benchmark executable")
+        compile_ok = false
+    }
+    if !compile_ok {
+        if json_mode { emit_json_diags(s, false, false) }
+        return false
+    }
+    mut compile_ms = __time_now_ms() - tc0
+    if compile_ms < 0 { compile_ms = 0 }
+
+    let run_cmd = __mem_alloc(512)
+    let rcp = __mem_alloc(8)
+    i64_set(rcp, 0, 0)
+    if json_mode {
+        if gget(s, 1536) == 0 {
+            ob_put_str(run_cmd, rcp, 510, "cmd /c \"\"av_bench_tmp.exe\" > NUL 2>&1\"")
+        } else {
+            ob_put_str(run_cmd, rcp, 510, "./av_bench_tmp > /dev/null 2>&1")
+        }
+    } else {
+        ob_put_bytes(run_cmd, rcp, 510, gget(s, 448), gget(s, 456))
+    }
+    let cmd_len = i64_get(rcp, 0)
+
+    let wrc = __run_exe(run_cmd, cmd_len)
+    if wrc != 0 {
+        __file_delete(gget(s, 448), gget(s, 456))
+        diag_err(s, "E001", "benchmark binary exited with non-zero status during warmup")
+        if json_mode { emit_json_diags(s, false, false) }
+        return false
+    }
+
+    let times = __mem_alloc(__bit_shl(runs + 2, 3))
+    let sorted = __mem_alloc(__bit_shl(runs + 2, 3))
+    mut sum_ms: i64 = 0
+    mut r: i64 = 0
+    while r < runs {
+        let tr0 = __time_now_ms()
+        let rc = __run_exe(run_cmd, cmd_len)
+        mut dt = __time_now_ms() - tr0
+        if dt < 0 { dt = 0 }
+        if rc != 0 {
+            __file_delete(gget(s, 448), gget(s, 456))
+            diag_err(s, "E001", "benchmark binary exited with non-zero status")
+            if json_mode { emit_json_diags(s, false, false) }
+            return false
+        }
+        i64_set(times, __bit_shl(r, 3), dt)
+        i64_set(sorted, __bit_shl(r, 3), dt)
+        sum_ms = sum_ms + dt
+        r = r + 1
+    }
+    __file_delete(gget(s, 448), gget(s, 456))
+
+    mut si: i64 = 1
+    while si < runs {
+        let key = i64_get(sorted, __bit_shl(si, 3))
+        mut sj = si - 1
+        while sj >= 0 && i64_get(sorted, __bit_shl(sj, 3)) > key {
+            i64_set(sorted, __bit_shl(sj + 1, 3), i64_get(sorted, __bit_shl(sj, 3)))
+            sj = sj - 1
+        }
+        i64_set(sorted, __bit_shl(sj + 1, 3), key)
+        si = si + 1
+    }
+
+    let min_ms = i64_get(sorted, 0)
+    let q1_ms = i64_get(sorted, __bit_shl(runs / 4, 3))
+    let med_ms = i64_get(sorted, __bit_shl(runs / 2, 3))
+    let q3_ms = i64_get(sorted, __bit_shl((runs * 3) / 4, 3))
+    let iqr_ms = q3_ms - q1_ms
+    let max_ms = i64_get(sorted, __bit_shl(runs - 1, 3))
+    let mean_ms = sum_ms / runs
+
+    if json_mode {
+        put_str(0, "{\"ok\":true,\"version\":\"2.5.0\",\"file\":")
+        put_json_str(s, gget(s, 432), gget(s, 440))
+        if debug_mode { put_str(0, ",\"mode\":\"debug\",\"runs\":") }
+        else { put_str(0, ",\"mode\":\"release\",\"runs\":") }
+        put_u64(s, 0, runs)
+        put_str(0, ",\"compile_ms\":")
+        put_u64(s, 0, compile_ms)
+        put_str(0, ",\"min_ms\":")
+        put_u64(s, 0, min_ms)
+        put_str(0, ",\"q1_ms\":")
+        put_u64(s, 0, q1_ms)
+        put_str(0, ",\"median_ms\":")
+        put_u64(s, 0, med_ms)
+        put_str(0, ",\"q3_ms\":")
+        put_u64(s, 0, q3_ms)
+        put_str(0, ",\"iqr_ms\":")
+        put_u64(s, 0, iqr_ms)
+        put_str(0, ",\"max_ms\":")
+        put_u64(s, 0, max_ms)
+        put_str(0, ",\"mean_ms\":")
+        put_u64(s, 0, mean_ms)
+        put_str(0, ",\"samples_ms\":[")
+        mut k: i64 = 0
+        while k < runs {
+            if k > 0 { put_str(0, ",") }
+            put_u64(s, 0, i64_get(times, __bit_shl(k, 3)))
+            k = k + 1
+        }
+        put_str(0, "]}\n")
+    } else {
+        put_str(0, "AVON Bench: ")
+        put_bytes(0, gget(s, 432), gget(s, 440))
+        if debug_mode { put_str(0, " (debug, ") }
+        else { put_str(0, " (release, ") }
+        put_u64(s, 0, runs)
+        put_str(0, " runs, compile ")
+        put_u64(s, 0, compile_ms)
+        put_str(0, " ms)\n  min:    ")
+        put_u64(s, 0, min_ms)
+        put_str(0, " ms\n  q1:     ")
+        put_u64(s, 0, q1_ms)
+        put_str(0, " ms\n  median: ")
+        put_u64(s, 0, med_ms)
+        put_str(0, " ms\n  q3:     ")
+        put_u64(s, 0, q3_ms)
+        put_str(0, " ms\n  iqr:    ")
+        put_u64(s, 0, iqr_ms)
+        put_str(0, " ms\n  max:    ")
+        put_u64(s, 0, max_ms)
+        put_str(0, " ms\n  mean:   ")
+        put_u64(s, 0, mean_ms)
+        put_str(0, " ms\n")
+    }
+    return true
 }
 
 pub fn test_record(trec: i64, tpaths: i64, tused_p: i64, total_p: i64, passed_p: i64, path_p: i64, path_len: i64, ok: bool, rc: i64, ms: i64) {
@@ -1087,7 +1326,7 @@ pub fn cache_compute_cfg_hex(s: i64, hex_out: i64) -> bool {
     let man = __mem_alloc(man_cap)
     let mpos_p = __mem_alloc(8)
     i64_set(mpos_p, 0, 0)
-    if !cache_man_str(man, mpos_p, man_cap, "CFG-2.4.0") { return false }
+    if !cache_man_str(man, mpos_p, man_cap, "CFG-2.5.0") { return false }
     if !cache_man_i64(man, mpos_p, man_cap, gget(s, 728)) { return false }
     if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1536)) { return false }
     if !cache_man_i64(man, mpos_p, man_cap, gget(s, 1240)) { return false }
@@ -1132,7 +1371,7 @@ pub fn cache_compute_key(s: i64, hex_out: i64, idx_buf: i64, idx_len_p: i64) -> 
     let fbuf_cap = 2097152
     let fbuf = __mem_alloc(fbuf_cap)
 
-    if !cache_man_str(man, mpos_p, man_cap, "AVON-CACHE-2.4.0") { return false }
+    if !cache_man_str(man, mpos_p, man_cap, "AVON-CACHE-2.5.0") { return false }
     let self_sz_p = __mem_alloc(8)
     let self_h64_p = __mem_alloc(8)
     cache_self_info(fbuf, self_sz_p, self_h64_p)
@@ -1199,6 +1438,10 @@ pub fn cache_compute_key(s: i64, hex_out: i64, idx_buf: i64, idx_len_p: i64) -> 
         if !cache_man_i64(man, mpos_p, man_cap, rlen) { return false }
         if !cache_man_bytes(man, mpos_p, man_cap, dig, 32) { return false }
 
+        if vlen < 3 || !str_eq_buf(vp + vlen - 3, 3, ".av") {
+            vi = vi + 1
+            continue
+        }
         mut depth: i64 = 0
         mut at_stmt = true
         mut i: i64 = 0
@@ -1307,6 +1550,38 @@ pub fn cache_compute_key(s: i64, hex_out: i64, idx_buf: i64, idx_len_p: i64) -> 
                     let rplen = cache_resolve_import(s, fbuf, seg_offs, seg_lens, scnt, vp, vlen, root_p, root_plen, imp_pbuf)
                     if rplen <= 0 { return false }
                     if !cache_add_file(paths, poffs, plens, pcnt_p, pused_p, imp_pbuf, rplen) { return false }
+                }
+            } else if (i + 15 <= rlen && str_eq_buf(fbuf + i, 13, "include_bytes")) || (i + 13 <= rlen && str_eq_buf(fbuf + i, 11, "include_str")) {
+                if str_eq_buf(fbuf + i, 13, "include_bytes") { i = i + 13 } else { i = i + 11 }
+                while i < rlen && (u8_get(fbuf, i) == 32 || u8_get(fbuf, i) == 9) { i = i + 1 }
+                if i < rlen && u8_get(fbuf, i) == 40 {
+                    i = i + 1
+                    while i < rlen && (u8_get(fbuf, i) == 32 || u8_get(fbuf, i) == 9) { i = i + 1 }
+                    if i < rlen && u8_get(fbuf, i) == 34 {
+                        i = i + 1
+                        let ps = i
+                        while i < rlen && u8_get(fbuf, i) != 34 && u8_get(fbuf, i) != 10 { i = i + 1 }
+                        let pl = i - ps
+                        if i < rlen && u8_get(fbuf, i) == 34 { i = i + 1 }
+                        if pl > 0 && pl < 900 {
+                            mut aplen: i64 = 0
+                            mut a_abs: i64 = 0
+                            if u8_get(fbuf, ps) == 47 || u8_get(fbuf, ps) == 92 { a_abs = 1 }
+                            if pl >= 2 && u8_get(fbuf, ps + 1) == 58 { a_abs = 1 }
+                            if a_abs == 0 {
+                                let adl = mod_dir_len(vp, vlen)
+                                if adl > 0 && adl + pl < 1020 {
+                                    __mem_copy(imp_pbuf, vp, adl)
+                                    aplen = adl
+                                }
+                            }
+                            __mem_copy(imp_pbuf + aplen, fbuf + ps, pl)
+                            aplen = aplen + pl
+                            if __file_size(imp_pbuf, aplen) >= 0 {
+                                if !cache_add_file(paths, poffs, plens, pcnt_p, pused_p, imp_pbuf, aplen) { return false }
+                            }
+                        }
+                    }
                 }
                 at_stmt = false
                 continue
@@ -1438,7 +1713,7 @@ pub fn cache_make_path(hex: i64, ext: str, out_p: i64) -> i64 {
 }
 
 pub fn cache_emit_json_ok(s: i64, is_build: bool) {
-    put_str(0, "{\"ok\":true,\"version\":\"2.4.0\",\"file\":")
+    put_str(0, "{\"ok\":true,\"version\":\"2.5.0\",\"file\":")
     put_json_str(s, gget(s, 432), gget(s, 440))
     if is_build {
         put_str(0, ",\"output\":")
@@ -1886,7 +2161,7 @@ pub fn cmd_inspect(s: i64, argc: i64) -> bool {
         return true
     }
 
-    put_str(0, "{\"ok\":true,\"version\":\"2.4.0\",\"file\":")
+    put_str(0, "{\"ok\":true,\"version\":\"2.5.0\",\"file\":")
     put_json_str(s, gget(s, 432), gget(s, 440))
 
     if !unsafe_only {
@@ -2149,7 +2424,7 @@ pub fn cmd_guide(argc: i64) -> bool {
     let is_got = str_eq_buf(topic_buf, tlen, "gotchas")
     if !is_all && !is_syn && !is_mem && !is_err && !is_ffi && !is_tgt && !is_cli && !is_got {
         if json_mode {
-            put_str(0, "{\"ok\":false,\"version\":\"2.4.0\",\"error\":\"unknown topic (supported: syntax, memory, errors, ffi, targets, cli, gotchas, all)\"}\n")
+            put_str(0, "{\"ok\":false,\"version\":\"2.5.0\",\"error\":\"unknown topic (supported: syntax, memory, errors, ffi, targets, cli, gotchas, all)\"}\n")
         } else {
             put_str(1, "error[E001]: unknown guide topic (supported: syntax, memory, errors, ffi, targets, cli, gotchas, all)\n")
         }
@@ -2158,7 +2433,7 @@ pub fn cmd_guide(argc: i64) -> bool {
     let first_p = __mem_alloc(8)
     i64_set(first_p, 0, 1)
     if json_mode {
-        put_str(0, "{\"ok\":true,\"version\":\"2.4.0\",\"topic\":")
+        put_str(0, "{\"ok\":true,\"version\":\"2.5.0\",\"topic\":")
         put_json_str(s, topic_buf, tlen)
         put_str(0, ",\"sections\":[")
     }
@@ -2178,7 +2453,7 @@ pub fn cmd_guide(argc: i64) -> bool {
         guide_put_sec(s, json_mode, first_p, "Built-In Targets", "7 native targets (standalone native codegen, zero CRT/libc): windows-x64 (PE32+), linux-x64 (static ELF64), linux-arm64 (static AArch64 ELF64), macos-arm64 (Mach-O + SHA-256 CodeSig), android-arm64 (16 KB aligned PIC .so), thumbv7m-none-eabi (Cortex-M3 ELF32/.bin, --freestanding), wasm32 (Wasm 1.0 MVP).")
     }
     if is_all || is_cli {
-        guide_put_sec(s, json_mode, first_p, "Agentic CLI & MCP", "Commands: 'av check --json', 'av build --json [--release] [--no-cache]', 'av test --json', 'av doctor --json', 'av inspect [--unsafe] --json <file.av>', 'av guide <topic> --json', 'av mcp' (stdio JSON-RPC 2.0 server with 6 tools), 'av fmt --check'. Incremental .av-cache/ skips unchanged builds in <20 ms.")
+        guide_put_sec(s, json_mode, first_p, "Agentic CLI & MCP", "Commands: 'av check --json', 'av build --json [--release] [--no-cache]', 'av test --json', 'av bench [--runs N] [--json] <file.av>', 'av doctor --json', 'av inspect [--unsafe] --json <file.av>', 'av guide <topic> --json', 'av mcp' (stdio JSON-RPC 2.0 server with 6 tools), 'av fmt --check'. Incremental .av-cache/ skips unchanged builds in <20 ms.")
     }
     if is_all || is_got {
         guide_put_sec(s, json_mode, first_p, "Critical Gotchas", "1) Use 'mut x = 1', never 'let mut'. 2) Result uses 'Error(e)', never 'Err(e)'. 3) No duplicate 'let _' in same scope; use '_w1', '_w2'. 4) '?' must be bound: 'let _w = f()?'. 5) Safety traps (overflow, div0, bounds, unwrap) stay ON in --release (exit 101). 6) compiler/**/*.av must remain Stage 2 compatible.")
@@ -2430,7 +2705,7 @@ pub fn cmd_mcp() {
             i64_set(pos_p, 0, 0)
             ob_put_str(out, pos_p, out_cap, "{\"jsonrpc\":\"2.0\",\"id\":")
             ob_put_bytes(out, pos_p, out_cap, id_buf, id_n)
-            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"avon-mcp\",\"version\":\"2.4.0\"}}}\n")
+            ob_put_str(out, pos_p, out_cap, ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"avon-mcp\",\"version\":\"2.5.0\"}}}\n")
             __print_buf(0, out, i64_get(pos_p, 0))
             continue
         }
@@ -2708,7 +2983,7 @@ pub fn parse_build_check_run_args(s: i64, argc: i64) -> bool {
 fn main() {
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v2.4.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|target|doctor|inspect|guide|mcp|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v2.5.0 (modular self-hosted in AVON)\nUsage: av build|run|check|test|bench|fmt|doc|package|new|target|doctor|inspect|guide|mcp|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let ctmp = __mem_alloc(1024)
@@ -2716,20 +2991,24 @@ fn main() {
     if str_eq_buf(ctmp, c1len, "--version") || str_eq_buf(ctmp, c1len, "version") {
         let hos = host_detect_os()
         if hos == 2 {
-            put_str(0, "avon 2.4.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.5.0 (aarch64-linux-elf64, stage3-modular-self-hosted)\n")
         } else if hos == 1 {
-            put_str(0, "avon 2.4.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.5.0 (x86_64-linux-elf64, stage3-modular-self-hosted)\n")
         } else {
-            put_str(0, "avon 2.4.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
+            put_str(0, "avon 2.5.0 (x86_64-windows-pe32+, stage3-modular-self-hosted)\n")
         }
         return
     }
     if str_eq_buf(ctmp, c1len, "--help") || str_eq_buf(ctmp, c1len, "-h") || str_eq_buf(ctmp, c1len, "help") {
-        put_str(0, "AVON Compiler v2.4.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--no-cache] [--json]\n  av test    [--release] [--json] [<file.av | dir> ...]\n  av inspect [--unsafe] [--json] <file.av>\n  av guide   [<topic>] [--json]  (syntax|memory|errors|ffi|targets|cli|gotchas|all)\n  av mcp     (start native stdio JSON-RPC 2.0 MCP server)\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  [--json]  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v2.5.0 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--no-cache] [--json]\n  av test    [--release] [--json] [<file.av | dir> ...]\n  av bench   [--runs N] [--debug] [--json] <file.av>\n  av inspect [--unsafe] [--json] <file.av>\n  av guide   [<topic>] [--json]  (syntax|memory|errors|ffi|targets|cli|gotchas|all)\n  av mcp     (start native stdio JSON-RPC 2.0 MCP server)\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  [--json]  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(ctmp, c1len, "guide") {
         if !cmd_guide(argc) { __exit(1) }
+        return
+    }
+    if str_eq_buf(ctmp, c1len, "bench") {
+        if !cmd_bench(argc) { __exit(1) }
         return
     }
     if str_eq_buf(ctmp, c1len, "mcp") {
@@ -2932,7 +3211,7 @@ fn main() {
         if json_mode {
             put_str(0, "{\"ok\":")
             if passed == total { put_str(0, "true") } else { put_str(0, "false") }
-            put_str(0, ",\"version\":\"2.4.0\",\"passed\":")
+            put_str(0, ",\"version\":\"2.5.0\",\"passed\":")
             put_u64(s, 0, passed)
             put_str(0, ",\"failed\":")
             put_u64(s, 0, total - passed)

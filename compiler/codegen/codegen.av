@@ -718,6 +718,7 @@ pub fn analyze_fn_regs(s: i64, fid: i64, ir_start: i64, reg_map: i64, imm_mode: 
                 ra_def(dcnt, wt, d, w)
             }
             let ft_tid = i64_get(ir_args, __bit_shl(ir_as, 3))
+            ra_ban(ban, ft_tid)
             ra_use(wt, ucnt, ft_tid, w)
             ra_imm_bad(ibad, ft_tid)
             let ps = ty_fn_pstart(s, cty)
@@ -742,6 +743,11 @@ pub fn analyze_fn_regs(s: i64, fid: i64, ir_start: i64, reg_map: i64, imm_mode: 
         } else if kop == 29 || kop == 33 || kop == 34 || kop == 41 || kop == 42 || kop == 48 || kop == 49 || kop == 50 || kop == 51 || kop == 53 {
             ra_ban(ban, i64_get(kp, 8)); ra_ban(ban, i64_get(kp, 16)); ra_ban(ban, i64_get(kp, 24))
             ra_imm_bad(ibad, i64_get(kp, 8)); ra_imm_bad(ibad, i64_get(kp, 16)); ra_imm_bad(ibad, i64_get(kp, 24))
+            if kop == 53 && i64_get(kp, 24) > 0 {
+                let ev53 = i64_get(kp, 24) - 1
+                ra_ban(ban, ev53)
+                ra_imm_bad(ibad, ev53)
+            }
             if kop == 33 || kop == 34 {
                 let op0 = i64_get(kp, 16)
                 let op1 = i64_get(kp, 24)
@@ -2850,8 +2856,17 @@ pub fn codegen_x64(s: i64) -> bool {
             let ir_as = __bit_and(meta2, 4294967295)
             let is_intr = __bit_and(tag, 32768) != 0
             let fid = __bit_and(tag, 32767)
+            mut is_ext_c: i64 = 0
+            if !is_intr && gget(s, 1536) == 0 && i64_get(fn_at(s, fid), 48) == -2 { is_ext_c = 1 }
             mut sret_sh: i64 = 0
-            if !is_intr && ty_is_agg(s, rty) { sret_sh = 1 }
+            if !is_intr && ty_is_agg(s, rty) {
+                let rsz = ty_size(s, rty)
+                if is_ext_c != 0 && (rsz == 1 || rsz == 2 || rsz == 4 || rsz == 8) {
+                    sret_sh = 0
+                } else {
+                    sret_sh = 1
+                }
+            }
 
             if !is_intr {
                 let fp = fn_at(s, fid)
@@ -2863,7 +2878,9 @@ pub fn codegen_x64(s: i64) -> bool {
                         let aid = i64_get(ir_args, __bit_shl(ir_as + a, 3))
                         let aoff = loc_off(s, aid)
                         let pty = i64_get(param_at(s, ps + a), 16)
-                        if ty_is_pair(s, pty) || ty_is_agg(s, pty) { lea_rax(s, aoff) }
+                        if is_ext_c != 0 && ty_is_agg(s, pty) && (ty_size(s, pty) == 1 || ty_size(s, pty) == 2 || ty_size(s, pty) == 4 || ty_size(s, pty) == 8) {
+                            load_rax(s, aoff)
+                        } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) { lea_rax(s, aoff) }
                         else if ty_is_float(pty) { emit_load_f_rax(s, xmm_map, aid, pty == 16) }
                         else { emit_load_loc_rax(s, reg_map, aid, 0) }
                         store_rsp_pos_rax(s, 32 + (eff - 4) * 8)
@@ -2885,6 +2902,12 @@ pub fn codegen_x64(s: i64) -> bool {
                                 load_rax(s, aoff)
                                 movq_xmm_rax(s, eff)
                             }
+                        } else if is_ext_c != 0 && ty_is_agg(s, pty) && (ty_size(s, pty) == 1 || ty_size(s, pty) == 2 || ty_size(s, pty) == 4 || ty_size(s, pty) == 8) {
+                            load_rax(s, aoff)
+                            if eff == 0 { ehex(s, "4889C1") }
+                            else if eff == 1 { ehex(s, "4889C2") }
+                            else if eff == 2 { ehex(s, "4989C0") }
+                            else { ehex(s, "4989C1") }
                         } else if ty_is_pair(s, pty) || ty_is_agg(s, pty) {
                             if eff == 0 { lea_rcx(s, aoff) }
                             else if eff == 1 { lea_rdx(s, aoff) }
@@ -2964,9 +2987,18 @@ pub fn codegen_x64(s: i64) -> bool {
                 }
             }
         } else if op == 53 {
+            let doff53 = loc_off(s, i64_get(p, 8))
             ehex(s, "488D05")
             erip(s, 14, i64_get(p, 16))
-            store_rax(s, loc_off(s, i64_get(p, 8)))
+            store_rax(s, doff53)
+            let env53 = i64_get(p, 24)
+            if env53 > 0 {
+                load_rax(s, loc_off(s, env53 - 1))
+                store_rax(s, doff53 - 8)
+            } else {
+                ehex(s, "4831C0")
+                store_rax(s, doff53 - 8)
+            }
         } else if op == 54 {
             let dst = i64_get(p, 8)
             let meta = i64_get(p, 16)
@@ -2976,6 +3008,7 @@ pub fn codegen_x64(s: i64) -> bool {
             let rty = __bit_shr(meta2, 32)
             let ir_as = __bit_and(meta2, 4294967295)
             let ft_tid = i64_get(ir_args, __bit_shl(ir_as, 3))
+            let foff = loc_off(s, ft_tid)
             mut sret_sh: i64 = 0
             if ty_is_agg(s, rty) { sret_sh = 1 }
             let ps = ty_fn_pstart(s, cty)
@@ -2990,6 +3023,11 @@ pub fn codegen_x64(s: i64) -> bool {
                     store_rsp_pos_rax(s, 32 + (eff - 4) * 8)
                 }
                 a = a + 1
+            }
+            let env_eff = argc + sret_sh
+            if env_eff >= 4 {
+                load_rax(s, foff - 8)
+                store_rsp_pos_rax(s, 32 + (env_eff - 4) * 8)
             }
             a = 0
             while a < argc {
@@ -3015,8 +3053,15 @@ pub fn codegen_x64(s: i64) -> bool {
                 }
                 a = a + 1
             }
+            if env_eff < 4 {
+                load_rax(s, foff - 8)
+                if env_eff == 0 { ehex(s, "4889C1") }
+                else if env_eff == 1 { ehex(s, "4889C2") }
+                else if env_eff == 2 { ehex(s, "4989C0") }
+                else { ehex(s, "4989C1") }
+            }
             if sret_sh != 0 { lea_rcx(s, loc_off(s, dst)) }
-            emit_load_loc_rax(s, reg_map, ft_tid, 0)
+            load_rax(s, foff)
             ehex(s, "FFD0")
             if dst >= 0 && sret_sh == 0 {
                 let doff = loc_off(s, dst)
