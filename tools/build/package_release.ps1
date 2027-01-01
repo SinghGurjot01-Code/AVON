@@ -1,7 +1,7 @@
 ﻿# AVON Release Packager (Windows x86-64)
 # Produces portable ZIP archive + Inno Setup GUI Installer (.exe) + SHA256SUMS.txt + release notes under dist/releases/
 param(
-    [string]$Version = "2.4.0"
+    [string]$Version = "2.5.0"
 )
 $ErrorActionPreference = "Stop"
 
@@ -85,7 +85,7 @@ $SumsPath = Join-Path $RelDir "SHA256SUMS.txt"
 ) | Set-Content -Encoding ASCII $SumsPath
 
 $NotesPath = Join-Path $RelDir "RELEASE_NOTES_v$Version.md"
-if ($Version -like "2.4.0*") {
+if ($Version -like "2.5.0*") {
     @'
 # AVON v__VERSION__ — Scale, Packed C ABI, Conditional Compilation, Fast I/O & Agentic CLI/MCP
 

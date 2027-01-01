@@ -1,15 +1,15 @@
 ---
 name: avon
-description: Write, inspect, check, test, and build AVON (.av) native programs using the v2.4.0 agentic CLI (av inspect, av check --json, av build --json, av guide, av mcp), syntax rules, #[repr(C)] packed structs, zero-copy Mmap, buffered I/O, and Stage 2 compiler bootstrap rules.
+description: Write, inspect, check, test, benchmark, and build AVON (.av) native programs using the v2.5.0 agentic CLI (av inspect, av check --json, av build --json, av bench --json, av guide, av mcp), capturing closures, #[derive(Eq, Clone, Debug)], include_bytes/include_str, #[repr(C)] Win64 struct-by-value FFI, zero-copy Mmap, buffered I/O, and Stage 2 compiler bootstrap rules.
 ---
 
-# AVON (`v2.4.0`) Agent Skill
+# AVON (`v2.5.0`) Agent Skill
 
 AVON is a pure-native compiled language (`.av`) with a self-hosted Stage 3 compiler (`av` / `av.exe`), zero LLVM, zero CRT/libc, and sub-20 ms agentic tooling.
 
 ---
 
-## 1. Fast AI Agent Workflow (`av` v2.4.0 CLI)
+## 1. Fast AI Agent Workflow (`av` v2.5.0 CLI)
 
 Prefer `--json` on all CLI commands for clean, parseable stdout with zero stderr noise:
 
@@ -21,6 +21,7 @@ av check --json --deny-warnings file.av     # Fail on warnings (W001–W003 -> W
 av check --json --no-cache file.av          # Bypass .av-cache/ SHA-256 incremental skip
 av build --json --release file.av -o app.exe
 av test --json                              # Run test suite as JSON summary + per-file results
+av bench --runs 9 --json file.av            # Release benchmark with min/q1/median/q3/iqr/max/samples_ms JSON
 av doctor --json                            # Host, stdlib, av.toml, and av.lock health check
 av guide <topic> --json                     # Instant topic docs: syntax|memory|errors|ffi|targets|cli|gotchas|all
 av mcp                                      # Native stdio JSON-RPC 2.0 MCP server (zero wrapper scripts)
@@ -29,7 +30,7 @@ av mcp                                      # Native stdio JSON-RPC 2.0 MCP serv
 ### Key JSON Schemas & Capabilities
 - **`av check --json` / `av build --json`:**
   ```json
-  {"ok":false,"version":"2.4.0","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","hint":"...","file":"bad.av","line":3,"col":12}]}
+  {"ok":false,"version":"2.5.0","file":"bad.av","errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"E021","message":"...","hint":"...","file":"bad.av","line":3,"col":12}]}
   ```
   - Diagnostic `"hint"` guidance is emitted for common errors (`E021`, `E022`, `E076`, `E080`, `E092`, `E100`, `E110`, `E115`).
   - `av build --json` adds `"output"` and `"bytes"` on success.

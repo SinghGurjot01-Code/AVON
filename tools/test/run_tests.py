@@ -5164,7 +5164,7 @@ deny_warnings = true
 
                                                     def t_v170_all_23_stdlib_and_lsp():
                                                         lsp_src = open(os.path.join(ROOT, "compiler", "lsp", "lsp.av"), "r", encoding="utf-8").read()
-                                                        exp_lsp = '2.5.0-alpha.1' if IS_V250 else ('2.4.0' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))))))
+                                                        exp_lsp = '2.5.0' if IS_V250 else ('2.4.0' if IS_V240 else ('2.3.0' if IS_V230 else ('2.2.0' if IS_V220 else ('2.1.0' if IS_V210 else ('2.0.0' if IS_V200 else ('1.9.0' if IS_V190 else ('1.8.1' if IS_V181 else ('1.8.0' if IS_V180 else '1.7.0'))))))))
                                                         assert '"hal"' in lsp_src and exp_lsp in lsp_src
                                                         p_src = open(os.path.join(ROOT, "examples", "embedded", "lm3s_hello.av"), "r", encoding="utf-8").read()
                                                         assert "std.hal" in p_src and "Lm3sUart0" in p_src
@@ -5422,7 +5422,7 @@ deny_warnings = true
                                                         rb = run([AV_EXE, "target", "info", "nope-cpu"])
                                                         assert rb.returncode != 0 and "E001" in (rb.stdout + rb.stderr)
                                                         rd = run([AV_EXE, "doctor"])
-                                                        exp_doc = "avon 2.5.0-alpha.1" if IS_V250 else ("avon 2.4.0" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")))))
+                                                        exp_doc = "avon 2.5.0" if IS_V250 else ("avon 2.4.0" if IS_V240 else ("avon 2.3.0" if IS_V230 else ("avon 2.2.0" if IS_V220 else ("avon 2.1.0" if IS_V210 else ("avon 2.0.0" if IS_V200 else "avon 1.9.0")))))
                                                         assert rd.returncode == 0 and exp_doc in rd.stdout and "4/4 sentinel modules resolved" in rd.stdout, rd.stdout
                                                         return "av target list (7) + info + unknown E001 + av doctor ok"
 
@@ -5567,9 +5567,9 @@ deny_warnings = true
                                                         return f"avon_desk self-test + hash + scan ok ({os.path.getsize(exe)}B)"
 
                                                     def t_v200_version_sync_docs_and_fuzz():
-                                                        exp_sync = "2.5.0-alpha.1" if IS_V250 else ("2.4.0" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0"))))
-                                                        pkg_sync = "2.3.0" if IS_V240 else exp_sync
-                                                        rel_sync = "2.4.0" if IS_V250 else exp_sync
+                                                        exp_sync = "2.5.0" if IS_V250 else ("2.4.0" if IS_V240 else ("2.3.0" if IS_V230 else ("2.2.0" if IS_V220 else ("2.1.0" if IS_V210 else "2.0.0"))))
+                                                        pkg_sync = exp_sync if IS_V250 else ("2.3.0" if IS_V240 else exp_sync)
+                                                        rel_sync = exp_sync
                                                         for rel in [
                                                             "editors/vscode/package.json",
                                                         ]:
@@ -5936,7 +5936,7 @@ deny_warnings = true
                                                         assert rh.returncode == 1 and dh["diagnostics"][0]["code"] == "E021" and "hint" in dh["diagnostics"][0], dh
                                                         # 2. av doctor --json & av guide --json
                                                         rd = _json.loads(run([AV_EXE, "doctor", "--json"]).stdout)
-                                                        assert rd["ok"] is True and rd["version"] == ("2.5.0-alpha.1" if IS_V250 else "2.4.0"), rd
+                                                        assert rd["ok"] is True and rd["version"] == ("2.5.0" if IS_V250 else "2.4.0"), rd
                                                         rg = _json.loads(run([AV_EXE, "guide", "gotchas", "--json"]).stdout)
                                                         assert rg["ok"] is True and rg["topic"] == "gotchas" and len(rg["sections"]) >= 1, rg
                                                         # 3. av inspect --json & --unsafe --json
