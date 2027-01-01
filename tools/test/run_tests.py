@@ -3283,12 +3283,15 @@ fn main() {
                                 assert e.returncode == 0, e.stderr
                                 assert e.stdout == "25\n15\n42\n7\n12\ncb=99\n", repr(e.stdout)
 
-                                # Negative: capturing outer local -> E112
+                                # Negative: capturing reference (v2.5.0+) or outer local (<v2.5.0) -> E112
                                 ddir = os.path.join(OUT_DIR, "v065_err")
                                 os.makedirs(ddir, exist_ok=True)
                                 f1 = os.path.join(ddir, "lam_cap.av")
                                 with open(f1, "w", encoding="utf-8") as f:
-                                    f.write("fn main() { let k = 5\n let f: fn(i32) -> i32 = |x: i32| x + k\n print(f(1)) }\n")
+                                    if IS_V250:
+                                        f.write("fn main() { let k: i32 = 5\n let r = &k\n let f: fn(i32) -> i32 = |x: i32| x + *r\n print(f(1)) }\n")
+                                    else:
+                                        f.write("fn main() { let k = 5\n let f: fn(i32) -> i32 = |x: i32| x + k\n print(f(1)) }\n")
                                 r = run([AV_EXE, "check", f1])
                                 assert r.returncode != 0 and "E112" in r.stderr, r.stderr
                                 return "fn pointers, expr/block/0-arg lambdas, HOF return, void cb + E112 ok"
@@ -6191,6 +6194,54 @@ deny_warnings = true
                                                         assert rr.returncode == 0 and rr.stdout.strip() == "245,235,225,255|123,27|11,22,33|7,800,600,10,50", (rr.returncode, rr.stdout, rr.stderr)
                                                         return "live Clang Win64 DLL 4B/8B/12B/20B struct-by-value + stack-arg + raylib_binding_demo ok"
 
+                                                    def t_v250_capturing_closures():
+                                                        cdir = os.path.join(OUT_DIR, "v250_closures")
+                                                        os.makedirs(cdir, exist_ok=True)
+                                                        src = os.path.join(cdir, "cap_ok.av")
+                                                        with open(src, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "struct Offset { dx: i64, dy: i64 }\n"
+                                                                "fn plain_double(x: i64) -> i64 { return x * 2 }\n"
+                                                                "fn apply(v: i64, f: fn(i64) -> i64) -> i64 { return f(v) }\n"
+                                                                "fn make_linear(m: i64, b: i64) -> fn(i64) -> i64 {\n"
+                                                                "    return |x: i64| -> i64 { return x * m + b }\n"
+                                                                "}\n"
+                                                                "fn main() {\n"
+                                                                "    let base: i64 = 100\n"
+                                                                "    let tag: str = \"v\"\n"
+                                                                "    let off = Offset { dx: 7, dy: 3 }\n"
+                                                                "    let f1 = |x: i64| x + base + off.dx - off.dy\n"
+                                                                "    let f2 = make_linear(3, 5)\n"
+                                                                "    let f3 = make_linear(10, -2)\n"
+                                                                "    let r_plain = apply(11, plain_double)\n"
+                                                                "    let r_nocap = apply(11, |x: i64| x + 1)\n"
+                                                                "    let r_cap = apply(11, f1)\n"
+                                                                "    let opt = Some(20 as i64).map(|x: i64| x + base)\n"
+                                                                "    let show = |n: i64| -> str { return f\"{tag}={n}\" }\n"
+                                                                "    print(f\"{r_plain},{r_nocap},{r_cap},{f2(4)},{f3(4)},{opt.unwrap()},{show(42)}\")\n"
+                                                                "}\n"
+                                                            )
+                                                        for mode_args, tag in [([], "dbg"), (["--release"], "rel")]:
+                                                            exe = os.path.join(cdir, f"cap_ok_{tag}.exe")
+                                                            rb = run([AV_EXE, "build", "--no-cache"] + mode_args + [src, "-o", exe])
+                                                            assert rb.returncode == 0, (tag, rb.returncode, rb.stdout, rb.stderr)
+                                                            rr = run([exe])
+                                                            assert rr.returncode == 0 and rr.stdout.strip() == "22,12,115,17,38,120,v=42", (tag, rr.returncode, rr.stdout, rr.stderr)
+                                                        # Negative safety tests: E112 (ref, mut borrow, Box/Drop) + E024 (mutate capture)
+                                                        neg_cases = [
+                                                            ("ref", "fn main() { let x: i64 = 1\n let r = &x\n let f = |y: i64| y + *r\n print(f(2)) }\n", "E112"),
+                                                            ("mutb", "fn main() { mut x: i64 = 1\n let r = &mut x\n let f = |y: i64| y + x\n *r = 2\n print(f(3)) }\n", "E112"),
+                                                            ("drop", "fn main() { let b = Box::new(5 as i64)\n let f = |y: i64| y + *b\n print(f(1)) }\n", "E112"),
+                                                            ("mutw", "fn main() { mut x: i64 = 1\n let f = |y: i64| -> i64 { x = y\n return x }\n print(f(2)) }\n", "E020"),
+                                                        ]
+                                                        for name, code, code_err in neg_cases:
+                                                            nf = os.path.join(cdir, f"neg_{name}.av")
+                                                            with open(nf, "w", encoding="utf-8") as f:
+                                                                f.write(code)
+                                                            rc = run([AV_EXE, "check", nf])
+                                                            assert rc.returncode != 0 and code_err in rc.stderr, (name, code_err, rc.returncode, rc.stderr)
+                                                        return "capturing closures (scalar/str/struct/escaping/Option::map/dbg+rel + E112/E020 safety) ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -6208,6 +6259,7 @@ deny_warnings = true
                                                             test("v250/include_bytes_and_str", t_v250_include_bytes_and_str)
                                                             test("v250/derive_eq_clone_debug", t_v250_derive_eq_clone_debug)
                                                             test("v250/win64_c_abi_struct_by_value_dll", t_v250_win64_c_abi_struct_by_value_dll)
+                                                            test("v250/capturing_closures", t_v250_capturing_closures)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed

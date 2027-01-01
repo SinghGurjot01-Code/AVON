@@ -355,6 +355,14 @@ pub fn state_init() -> i64 {
     gset(s, 2048, __mem_alloc(8192))      // ptr_struct_ht_next (1024 * 8B)
     gset(s, 2056, __mem_alloc(8192))      // ptr_enum_ht_next (1024 * 8B)
     gset(s, 2072, __mem_alloc(8192))      // ptr_struct_align (1024 * 8B)
+    gset(s, 2080, __mem_alloc(131072))    // ptr_lam_caps (4096 * 32B: [0]=outer_sid,[8]=inner_sid,[16]=ty,[24]=env_off)
+    gset(s, 2088, 0)                      // lam_cap_cnt
+    gset(s, 2096, __mem_alloc(49152))     // ptr_fn_cap_meta (2048 * 24B: [0]=cap_start,[8]=cap_cnt,[16]=env_sz)
+    gset(s, 2104, 0)                      // lam_outer_sc
+    gset(s, 2112, 0)                      // lam_outer_cnt
+    gset(s, 2120, 0)                      // cur_lam_buf (32 * 32B)
+    gset(s, 2128, 0)                      // cur_lam_cnt
+    gset(s, 2136, 0)                      // cur_lam_esz
     ht_reset_all(s)
     return s
 }
@@ -1091,8 +1099,11 @@ pub fn ty_is_agg(s: i64, t: i64) -> bool {
 }
 
 pub fn ty_is_pair(s: i64, t: i64) -> bool {
-    return t == 14 || ty_is_slice(s, t)
+    return t == 14 || ty_is_slice(s, t) || ty_is_fn(s, t)
 }
+
+pub fn lam_cap_at(s: i64, i: i64) -> i64 { return gget(s, 2080) + __bit_shl(i, 5) }
+pub fn fn_cap_at(s: i64, fid: i64) -> i64 { return gget(s, 2096) + fid * 24 }
 
 pub fn ty_elem(s: i64, t: i64) -> i64 {
     if t < 17 { return 0 }

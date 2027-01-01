@@ -651,7 +651,7 @@ pub fn check_call_expr(s: i64, idx: i64, allow_void: bool) -> i64 {
                 diag_at(s, "E051", "wrong number of arguments in function pointer call", ln, cl)
                 return 0
             }
-            if argc > gget(s, 496) { gset(s, 496, argc) }
+            if argc + 1 > gget(s, 496) { gset(s, 496, argc + 1) }
             let ps = ty_fn_pstart(s, cty)
             let tmp_bt = __mem_alloc(128)
             let tmp_bm = __mem_alloc(128)
@@ -2519,7 +2519,8 @@ pub fn resolve_type(s: i64, tid: i64, depth: i64) -> i64 {
 pub fn fn_sig_type(s: i64, fid: i64) -> i64 {
     let fp = fn_at(s, fid)
     let ps = i64_get(fp, 16)
-    let pc = i64_get(fp, 24)
+    mut pc = i64_get(fp, 24)
+    if i64_get(fn_cap_at(s, fid), 8) > 0 && pc > 0 { pc = pc - 1 }
     let rty = i64_get(fp, 32)
     let pstart = gget(s, 1000)
     if pstart + pc > 8192 { diag_err(s, "E013", "payload table exceeded"); return 0 }
@@ -3367,11 +3368,66 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
                         }
                     } else {
                         if i64_get(gget(s, 1760), __bit_shl(gget(s, 472), 3)) != 0 {
-                            diag_at(s, "E112", "lambdas cannot capture outer variables (undeclared variable in lambda)", ln, cl)
+                            let osc = gget(s, 2104)
+                            let ocnt = gget(s, 2112)
+                            let src_b = gget(s, 0)
+                            let noff = i64_get(p, 32)
+                            let nlen = i64_get(p, 24)
+                            mut osid: i64 = -1
+                            mut oi: i64 = ocnt - 1
+                            while oi >= 0 {
+                                let cand = i64_get(osc, __bit_shl(oi, 3))
+                                let csp = sym_at(s, cand)
+                                if i64_get(csp, 8) == nlen && mem_eq(src_b + i64_get(csp, 0), src_b + noff, nlen) {
+                                    osid = cand
+                                    break
+                                }
+                                oi = oi - 1
+                            }
+                            if osid >= 0 {
+                                if !check_not_moved(s, osid, ln, cl) { return 0 }
+                                if i64_get(gget(s, 1272), __bit_shl(osid, 3)) != 0 {
+                                    diag_at(s, "E112", "cannot capture variable while it is mutably borrowed", ln, cl)
+                                    return 0
+                                }
+                                let oty = i64_get(sym_at(s, osid), 16)
+                                if ty_is_ref(s, oty) {
+                                    diag_at(s, "E112", "cannot capture reference across closure boundary (lifetime may not outlive closure)", ln, cl)
+                                    return 0
+                                }
+                                if ty_needs_drop(s, oty) {
+                                    diag_at(s, "E112", "cannot capture Drop/owned-heap type by value in closure", ln, cl)
+                                    return 0
+                                }
+                                let ccnt = gget(s, 2128)
+                                if ccnt >= 32 {
+                                    diag_at(s, "E112", "too many captured variables in closure (maximum 32)", ln, cl)
+                                    return 0
+                                }
+                                sym_mark_read(s, osid)
+                                let isid = sym_add(s, noff, nlen, oty, 0, ln, cl)
+                                if isid < 0 { return 0 }
+                                sym_mark_nowarn(s, isid)
+                                let eoff = gget(s, 2136)
+                                let csz = ((ty_size(s, oty) + 7) / 8) * 8
+                                let ce = gget(s, 2120) + __bit_shl(ccnt, 5)
+                                i64_set(ce, 0, osid)
+                                i64_set(ce, 8, isid)
+                                i64_set(ce, 16, oty)
+                                i64_set(ce, 24, eoff)
+                                gset(s, 2128, ccnt + 1)
+                                gset(s, 2136, eoff + csz)
+                                ty = oty
+                                i64_set(p, 40, isid)
+                                i64_set(p, 48, oty)
+                            } else {
+                                diag_at(s, "E112", "undeclared variable in closure", ln, cl)
+                                return 0
+                            }
                         } else {
                             diag_at(s, "E023", "undeclared variable", ln, cl)
+                            return 0
                         }
-                        return 0
                     }
                 }
             } else {
@@ -3664,9 +3720,20 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
             let s_loop = gget(s, 208)
             let s_uns = gget(s, 1712)
             let s_mod = gget(s, 1232)
+            let s_osc = gget(s, 2104)
+            let s_ocnt = gget(s, 2112)
+            let s_lbuf = gget(s, 2120)
+            let s_lcnt = gget(s, 2128)
+            let s_lesz = gget(s, 2136)
             i64_set(fp, 96, s_mod)
             let saved_sc = __mem_alloc(__bit_shl(s_act + 1, 3))
             if s_act > 0 { __mem_copy(saved_sc, gget(s, 184), __bit_shl(s_act, 3)) }
+            let cur_lbuf = __mem_alloc(1024)
+            gset(s, 2104, saved_sc)
+            gset(s, 2112, s_act)
+            gset(s, 2120, cur_lbuf)
+            gset(s, 2128, 0)
+            gset(s, 2136, 0)
 
             gset(s, 1232, s_mod)
             mut ok_lam = true
@@ -3733,6 +3800,48 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
                         }
                     }
                 }
+                if ok_lam && gget(s, 2128) > 0 {
+                    let ccnt = gget(s, 2128)
+                    let cstart = gget(s, 2088)
+                    if cstart + ccnt > 4096 {
+                        diag_at(s, "E013", "closure capture table capacity exceeded", ln, cl)
+                        ok_lam = false
+                    } else if pc + 1 > 16 {
+                        diag_at(s, "E051", "capturing closure has too many parameters (maximum 15)", ln, cl)
+                        ok_lam = false
+                    } else if gget(s, 128) + pc + 1 > 8192 {
+                        diag_at(s, "E013", "parameter table capacity exceeded", ln, cl)
+                        ok_lam = false
+                    } else {
+                        let env_sid = sym_add(s, 0, 0, 5, 0, ln, cl)
+                        if env_sid < 0 { ok_lam = false }
+                        else {
+                            sym_mark_nowarn(s, env_sid)
+                            let new_ps = gget(s, 128)
+                            mut cp_i: i64 = 0
+                            while cp_i < pc {
+                                __mem_copy(param_at(s, new_ps + cp_i), param_at(s, ps + cp_i), 64)
+                                cp_i = cp_i + 1
+                            }
+                            let ep_p = param_at(s, new_ps + pc)
+                            i64_set(ep_p, 0, 0)
+                            i64_set(ep_p, 8, 0)
+                            i64_set(ep_p, 16, 5)
+                            i64_set(ep_p, 24, ln)
+                            i64_set(ep_p, 32, cl)
+                            i64_set(ep_p, 40, env_sid)
+                            gset(s, 128, new_ps + pc + 1)
+                            i64_set(fp, 16, new_ps)
+                            i64_set(fp, 24, pc + 1)
+                            __mem_copy(lam_cap_at(s, cstart), cur_lbuf, __bit_shl(ccnt, 5))
+                            gset(s, 2088, cstart + ccnt)
+                            let fcm = fn_cap_at(s, fid)
+                            i64_set(fcm, 0, cstart)
+                            i64_set(fcm, 8, ccnt)
+                            i64_set(fcm, 16, gget(s, 2136))
+                        }
+                    }
+                }
                 i64_set(fp, 72, gget(s, 488))
                 i64_set(fp, 88, gget(s, 496))
             }
@@ -3740,10 +3849,16 @@ pub fn check_expr(s: i64, idx: i64, exp: i64) -> i64 {
             sym_pop_to(s, 0)
             if s_act > 0 { sym_relink(s, saved_sc, s_act) }
             else { gset(s, 192, 0) }
+            gset(s, 2104, s_osc)
+            gset(s, 2112, s_ocnt)
+            gset(s, 2120, s_lbuf)
+            gset(s, 2128, s_lcnt)
+            gset(s, 2136, s_lesz)
             gset(s, 472, s_fn)
             gset(s, 480, s_ret)
             gset(s, 488, s_loc)
             gset(s, 496, s_maxa)
+            if i64_get(fn_cap_at(s, fid), 8) > 0 && 1 > gget(s, 496) { gset(s, 496, 1) }
             gset(s, 200, s_dep)
             gset(s, 208, s_loop)
             gset(s, 1712, s_uns)
@@ -3940,7 +4055,28 @@ pub fn sem_block(s: i64, blk: i64) -> bool {
                 if const_lookup(s, i64_get(p, 32), i64_get(p, 24)) >= 0 {
                     diag_at(s, "E020", "cannot assign to constant", i64_get(p, 8), i64_get(p, 16))
                 } else {
-                    diag_at(s, "E023", "undeclared variable", i64_get(p, 8), i64_get(p, 16))
+                    mut in_outer = false
+                    if i64_get(gget(s, 1760), __bit_shl(gget(s, 472), 3)) != 0 {
+                        let osc4 = gget(s, 2104)
+                        let ocnt4 = gget(s, 2112)
+                        let src4 = gget(s, 0)
+                        let noff4 = i64_get(p, 32)
+                        let nlen4 = i64_get(p, 24)
+                        mut oi4: i64 = ocnt4 - 1
+                        while oi4 >= 0 {
+                            let csp4 = sym_at(s, i64_get(osc4, __bit_shl(oi4, 3)))
+                            if i64_get(csp4, 8) == nlen4 && mem_eq(src4 + i64_get(csp4, 0), src4 + noff4, nlen4) {
+                                in_outer = true
+                                break
+                            }
+                            oi4 = oi4 - 1
+                        }
+                    }
+                    if in_outer {
+                        diag_at(s, "E020", "cannot assign to captured variable inside closure (captures are immutable by value)", i64_get(p, 8), i64_get(p, 16))
+                    } else {
+                        diag_at(s, "E023", "undeclared variable", i64_get(p, 8), i64_get(p, 16))
+                    }
                 }
                 ok = false
             } else {

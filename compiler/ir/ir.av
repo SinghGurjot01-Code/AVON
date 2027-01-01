@@ -1744,8 +1744,45 @@ pub fn lower_expr(s: i64, idx: i64) -> i64 {
         return lower_expr(s, i64_get(p, 24))
     }
     if k == 51 {
+        let fid = i64_get(p, 24)
+        let fty = i64_get(p, 40)
+        let fcm = fn_cap_at(s, fid)
+        let cstart = i64_get(fcm, 0)
+        let ccnt = i64_get(fcm, 8)
+        let esz = i64_get(fcm, 16)
+        mut env_arg: i64 = 0
+        if ccnt > 0 {
+            i64_set(gget(s, 672), 8, 1)
+            let sz_t = alloc_temp(s)
+            if !ir_emit(s, 13, sz_t, 5, esz) { return -1 }
+            let ir_as = gget(s, 256)
+            if ir_as + 1 > 131072 {
+                diag_err(s, "E013", "IR call arg buffer capacity exceeded")
+                return -1
+            }
+            i64_set(gget(s, 248), __bit_shl(ir_as, 3), sz_t)
+            gset(s, 256, ir_as + 1)
+            let env_t = alloc_temp(s)
+            if !ir_emit(s, 7, env_t, 5, 0) { return -1 }
+            if !ir_emit(s, 26, env_t, __bit_or(__bit_shl(__bit_or(32768, 1), 32), 1), __bit_or(__bit_shl(5, 32), ir_as)) { return -1 }
+            mut ci: i64 = 0
+            while ci < ccnt {
+                let ce = lam_cap_at(s, cstart + ci)
+                let osid = i64_get(ce, 0)
+                let cty = i64_get(ce, 16)
+                let eoff = i64_get(ce, 24)
+                let olid = i64_get(sym_at(s, osid), 48)
+                let vt = alloc_temp(s)
+                if !ir_emit(s, 7, vt, cty, 0) { return -1 }
+                if !ir_emit(s, 14, vt, olid, cty) { return -1 }
+                if !ir_emit(s, 39, cty, __bit_or(__bit_shl(env_t, 32), eoff), vt) { return -1 }
+                ci = ci + 1
+            }
+            env_arg = env_t + 1
+        }
         let t = alloc_temp(s)
-        if !ir_emit(s, 53, t, i64_get(p, 24), 0) { return -1 }
+        if !ir_emit(s, 7, t, fty, 0) { return -1 }
+        if !ir_emit(s, 53, t, fid, env_arg) { return -1 }
         return t
     }
     if k == 52 {
@@ -2259,6 +2296,28 @@ pub fn ir_lower(s: i64) -> bool {
             if !ir_emit(s, 25, lid, p, pty) { return false }
             push_drop_local(s, lid, pty)
             p = p + 1
+        }
+        let fcm = fn_cap_at(s, i)
+        let ccnt = i64_get(fcm, 8)
+        if ccnt > 0 {
+            let cstart = i64_get(fcm, 0)
+            let env_lid = i64_get(sym_at(s, i64_get(param_at(s, ps + pc - 1), 40)), 48)
+            let env_t = alloc_temp(s)
+            if !ir_emit(s, 14, env_t, env_lid, 5) { return false }
+            mut ci: i64 = 0
+            while ci < ccnt {
+                let ce = lam_cap_at(s, cstart + ci)
+                let isid = i64_get(ce, 8)
+                let cty = i64_get(ce, 16)
+                let eoff = i64_get(ce, 24)
+                let ilid = i64_get(sym_at(s, isid), 48)
+                if !ir_emit(s, 7, ilid, cty, 0) { return false }
+                let vt = alloc_temp(s)
+                if !ir_emit(s, 7, vt, cty, 0) { return false }
+                if !ir_emit(s, 38, vt, cty, __bit_or(__bit_shl(env_t, 32), eoff)) { return false }
+                if !ir_emit(s, 15, cty, ilid, vt) { return false }
+                ci = ci + 1
+            }
         }
         if !lower_block(s, i64_get(fp, 48)) { return false }
         if i64_get(fp, 32) == 1 {
