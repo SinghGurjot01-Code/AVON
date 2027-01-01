@@ -580,6 +580,245 @@ pub fn run_one_test_ex(path_p: i64, path_len: i64, release_mode: bool, json_mode
     return false
 }
 
+pub fn bench_parse_u64(p: i64, n: i64) -> i64 {
+    if n <= 0 { return -1 }
+    mut v: i64 = 0
+    mut i: i64 = 0
+    while i < n {
+        let c = u8_get(p, i)
+        if c < 48 || c > 57 { return -1 }
+        v = v * 10 + (c - 48)
+        if v > 10000 { return 10000 }
+        i = i + 1
+    }
+    return v
+}
+
+pub fn cmd_bench(argc: i64) -> bool {
+    let s = state_init()
+    let tmp = gget(s, 768)
+    mut runs: i64 = 9
+    mut debug_mode = false
+    mut json_mode = false
+    mut has_in = false
+    mut i: i64 = 2
+    while i < argc {
+        let alen = __arg_copy(i, tmp, 1020)
+        if str_eq_buf(tmp, alen, "--runs") || str_eq_buf(tmp, alen, "-n") {
+            i = i + 1
+            if i >= argc {
+                diag_err(s, "E001", "missing count after '--runs'")
+                return false
+            }
+            let rlen = __arg_copy(i, tmp, 1020)
+            let rv = bench_parse_u64(tmp, rlen)
+            if rv < 1 || rv > 200 {
+                diag_err(s, "E001", "'--runs' must be an integer between 1 and 200")
+                return false
+            }
+            runs = rv
+            i = i + 1
+            continue
+        }
+        if str_eq_buf(tmp, alen, "--debug") { debug_mode = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--release") { debug_mode = false; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--json") { json_mode = true; i = i + 1; continue }
+        if str_eq_buf(tmp, alen, "--format") {
+            i = i + 1
+            if i >= argc {
+                diag_err(s, "E001", "missing format name after '--format' (supported: json)")
+                return false
+            }
+            let flen = __arg_copy(i, tmp, 1020)
+            if !str_eq_buf(tmp, flen, "json") {
+                diag_err(s, "E001", "unsupported --format value (supported: json)")
+                return false
+            }
+            json_mode = true
+            i = i + 1
+            continue
+        }
+        if alen > 0 && u8_get(tmp, 0) == 45 {
+            diag_err(s, "E001", "unknown flag passed to 'av bench'")
+            return false
+        }
+        if has_in {
+            diag_err(s, "E001", "'av bench' accepts only one input .av file")
+            return false
+        }
+        __mem_copy(gget(s, 432), tmp, alen)
+        gset(s, 440, alen)
+        has_in = true
+        i = i + 1
+    }
+    if !has_in {
+        diag_err(s, "E001", "missing input .av file for 'av bench'")
+        return false
+    }
+    if !has_av_ext(gget(s, 432), gget(s, 440)) {
+        diag_err(s, "E001", "benchmark file must have the '.av' extension")
+        return false
+    }
+    if json_mode { gset(s, 1776, 2) }
+    if !debug_mode { gset(s, 1240, 1) }
+    load_av_toml_deps(s)
+    if gget(s, 1536) == 1 || gget(s, 1536) == 2 {
+        let rt = "./av_bench_tmp"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    } else {
+        let rt = "av_bench_tmp.exe"
+        __mem_copy(gget(s, 448), __str_ptr(rt), __str_len(rt))
+        gset(s, 456, __str_len(rt))
+    }
+
+    let tc0 = __time_now_ms()
+    mut compile_ok = true
+    if !parse_program(s) { compile_ok = false }
+    if compile_ok && !sem_check(s) { compile_ok = false }
+    if compile_ok && !ir_lower(s) { compile_ok = false }
+    if compile_ok && !opt_run(s) { compile_ok = false }
+    if compile_ok {
+        if gget(s, 1536) == 2 {
+            if !codegen_arm64(s) || !elf_arm64_build(s) { compile_ok = false }
+        } else if gget(s, 1536) == 1 {
+            if !codegen_x64(s) || !elf_build(s) { compile_ok = false }
+        } else {
+            if !codegen_x64(s) || !pe_build(s) { compile_ok = false }
+        }
+    }
+    if compile_ok && __file_write(gget(s, 448), gget(s, 456), gget(s, 416), gget(s, 424)) < 0 {
+        diag_err(s, "E009", "unable to write benchmark executable")
+        compile_ok = false
+    }
+    if !compile_ok {
+        if json_mode { emit_json_diags(s, false, false) }
+        return false
+    }
+    mut compile_ms = __time_now_ms() - tc0
+    if compile_ms < 0 { compile_ms = 0 }
+
+    let run_cmd = __mem_alloc(512)
+    let rcp = __mem_alloc(8)
+    i64_set(rcp, 0, 0)
+    if json_mode {
+        if gget(s, 1536) == 0 {
+            ob_put_str(run_cmd, rcp, 510, "cmd /c \"\"av_bench_tmp.exe\" > NUL 2>&1\"")
+        } else {
+            ob_put_str(run_cmd, rcp, 510, "./av_bench_tmp > /dev/null 2>&1")
+        }
+    } else {
+        ob_put_bytes(run_cmd, rcp, 510, gget(s, 448), gget(s, 456))
+    }
+    let cmd_len = i64_get(rcp, 0)
+
+    let wrc = __run_exe(run_cmd, cmd_len)
+    if wrc != 0 {
+        __file_delete(gget(s, 448), gget(s, 456))
+        diag_err(s, "E001", "benchmark binary exited with non-zero status during warmup")
+        if json_mode { emit_json_diags(s, false, false) }
+        return false
+    }
+
+    let times = __mem_alloc(__bit_shl(runs + 2, 3))
+    let sorted = __mem_alloc(__bit_shl(runs + 2, 3))
+    mut sum_ms: i64 = 0
+    mut r: i64 = 0
+    while r < runs {
+        let tr0 = __time_now_ms()
+        let rc = __run_exe(run_cmd, cmd_len)
+        mut dt = __time_now_ms() - tr0
+        if dt < 0 { dt = 0 }
+        if rc != 0 {
+            __file_delete(gget(s, 448), gget(s, 456))
+            diag_err(s, "E001", "benchmark binary exited with non-zero status")
+            if json_mode { emit_json_diags(s, false, false) }
+            return false
+        }
+        i64_set(times, __bit_shl(r, 3), dt)
+        i64_set(sorted, __bit_shl(r, 3), dt)
+        sum_ms = sum_ms + dt
+        r = r + 1
+    }
+    __file_delete(gget(s, 448), gget(s, 456))
+
+    mut si: i64 = 1
+    while si < runs {
+        let key = i64_get(sorted, __bit_shl(si, 3))
+        mut sj = si - 1
+        while sj >= 0 && i64_get(sorted, __bit_shl(sj, 3)) > key {
+            i64_set(sorted, __bit_shl(sj + 1, 3), i64_get(sorted, __bit_shl(sj, 3)))
+            sj = sj - 1
+        }
+        i64_set(sorted, __bit_shl(sj + 1, 3), key)
+        si = si + 1
+    }
+
+    let min_ms = i64_get(sorted, 0)
+    let q1_ms = i64_get(sorted, __bit_shl(runs / 4, 3))
+    let med_ms = i64_get(sorted, __bit_shl(runs / 2, 3))
+    let q3_ms = i64_get(sorted, __bit_shl((runs * 3) / 4, 3))
+    let iqr_ms = q3_ms - q1_ms
+    let max_ms = i64_get(sorted, __bit_shl(runs - 1, 3))
+    let mean_ms = sum_ms / runs
+
+    if json_mode {
+        put_str(0, "{\"ok\":true,\"version\":\"2.5.0-alpha.1\",\"file\":")
+        put_json_str(s, gget(s, 432), gget(s, 440))
+        if debug_mode { put_str(0, ",\"mode\":\"debug\",\"runs\":") }
+        else { put_str(0, ",\"mode\":\"release\",\"runs\":") }
+        put_u64(s, 0, runs)
+        put_str(0, ",\"compile_ms\":")
+        put_u64(s, 0, compile_ms)
+        put_str(0, ",\"min_ms\":")
+        put_u64(s, 0, min_ms)
+        put_str(0, ",\"q1_ms\":")
+        put_u64(s, 0, q1_ms)
+        put_str(0, ",\"median_ms\":")
+        put_u64(s, 0, med_ms)
+        put_str(0, ",\"q3_ms\":")
+        put_u64(s, 0, q3_ms)
+        put_str(0, ",\"iqr_ms\":")
+        put_u64(s, 0, iqr_ms)
+        put_str(0, ",\"max_ms\":")
+        put_u64(s, 0, max_ms)
+        put_str(0, ",\"mean_ms\":")
+        put_u64(s, 0, mean_ms)
+        put_str(0, ",\"samples_ms\":[")
+        mut k: i64 = 0
+        while k < runs {
+            if k > 0 { put_str(0, ",") }
+            put_u64(s, 0, i64_get(times, __bit_shl(k, 3)))
+            k = k + 1
+        }
+        put_str(0, "]}\n")
+    } else {
+        put_str(0, "AVON Bench: ")
+        put_bytes(0, gget(s, 432), gget(s, 440))
+        if debug_mode { put_str(0, " (debug, ") }
+        else { put_str(0, " (release, ") }
+        put_u64(s, 0, runs)
+        put_str(0, " runs, compile ")
+        put_u64(s, 0, compile_ms)
+        put_str(0, " ms)\n  min:    ")
+        put_u64(s, 0, min_ms)
+        put_str(0, " ms\n  q1:     ")
+        put_u64(s, 0, q1_ms)
+        put_str(0, " ms\n  median: ")
+        put_u64(s, 0, med_ms)
+        put_str(0, " ms\n  q3:     ")
+        put_u64(s, 0, q3_ms)
+        put_str(0, " ms\n  iqr:    ")
+        put_u64(s, 0, iqr_ms)
+        put_str(0, " ms\n  max:    ")
+        put_u64(s, 0, max_ms)
+        put_str(0, " ms\n  mean:   ")
+        put_u64(s, 0, mean_ms)
+        put_str(0, " ms\n")
+    }
+    return true
+}
+
 pub fn test_record(trec: i64, tpaths: i64, tused_p: i64, total_p: i64, passed_p: i64, path_p: i64, path_len: i64, ok: bool, rc: i64, ms: i64) {
     let idx = i64_get(total_p, 0)
     i64_set(total_p, 0, idx + 1)
@@ -2214,7 +2453,7 @@ pub fn cmd_guide(argc: i64) -> bool {
         guide_put_sec(s, json_mode, first_p, "Built-In Targets", "7 native targets (standalone native codegen, zero CRT/libc): windows-x64 (PE32+), linux-x64 (static ELF64), linux-arm64 (static AArch64 ELF64), macos-arm64 (Mach-O + SHA-256 CodeSig), android-arm64 (16 KB aligned PIC .so), thumbv7m-none-eabi (Cortex-M3 ELF32/.bin, --freestanding), wasm32 (Wasm 1.0 MVP).")
     }
     if is_all || is_cli {
-        guide_put_sec(s, json_mode, first_p, "Agentic CLI & MCP", "Commands: 'av check --json', 'av build --json [--release] [--no-cache]', 'av test --json', 'av doctor --json', 'av inspect [--unsafe] --json <file.av>', 'av guide <topic> --json', 'av mcp' (stdio JSON-RPC 2.0 server with 6 tools), 'av fmt --check'. Incremental .av-cache/ skips unchanged builds in <20 ms.")
+        guide_put_sec(s, json_mode, first_p, "Agentic CLI & MCP", "Commands: 'av check --json', 'av build --json [--release] [--no-cache]', 'av test --json', 'av bench [--runs N] [--json] <file.av>', 'av doctor --json', 'av inspect [--unsafe] --json <file.av>', 'av guide <topic> --json', 'av mcp' (stdio JSON-RPC 2.0 server with 6 tools), 'av fmt --check'. Incremental .av-cache/ skips unchanged builds in <20 ms.")
     }
     if is_all || is_got {
         guide_put_sec(s, json_mode, first_p, "Critical Gotchas", "1) Use 'mut x = 1', never 'let mut'. 2) Result uses 'Error(e)', never 'Err(e)'. 3) No duplicate 'let _' in same scope; use '_w1', '_w2'. 4) '?' must be bound: 'let _w = f()?'. 5) Safety traps (overflow, div0, bounds, unwrap) stay ON in --release (exit 101). 6) compiler/**/*.av must remain Stage 2 compatible.")
@@ -2744,7 +2983,7 @@ pub fn parse_build_check_run_args(s: i64, argc: i64) -> bool {
 fn main() {
     let argc = __arg_count()
     if argc < 2 {
-        put_str(1, "AVON Compiler v2.5.0-alpha.1 (modular self-hosted in AVON)\nUsage: av build|run|check|test|fmt|doc|package|new|target|doctor|inspect|guide|mcp|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
+        put_str(1, "AVON Compiler v2.5.0-alpha.1 (modular self-hosted in AVON)\nUsage: av build|run|check|test|bench|fmt|doc|package|new|target|doctor|inspect|guide|mcp|clean|lsp [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n")
         __exit(1)
     }
     let ctmp = __mem_alloc(1024)
@@ -2761,11 +3000,15 @@ fn main() {
         return
     }
     if str_eq_buf(ctmp, c1len, "--help") || str_eq_buf(ctmp, c1len, "-h") || str_eq_buf(ctmp, c1len, "help") {
-        put_str(0, "AVON Compiler v2.5.0-alpha.1 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--no-cache] [--json]\n  av test    [--release] [--json] [<file.av | dir> ...]\n  av inspect [--unsafe] [--json] <file.av>\n  av guide   [<topic>] [--json]  (syntax|memory|errors|ffi|targets|cli|gotchas|all)\n  av mcp     (start native stdio JSON-RPC 2.0 MCP server)\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  [--json]  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
+        put_str(0, "AVON Compiler v2.5.0-alpha.1 (modular self-hosted Stage 3)\nUsage:\n  av build   [<file.av>] [-o <out>] [--target windows-x64|linux-x64|linux-arm64|macos-arm64|android-arm64|thumbv7m-none-eabi|wasm32] [--profile <name>] [--freestanding] [--release] [--deny-warnings] [--no-cache] [--json] [--emit-tokens] [--emit-ast] [--emit-ir]\n  av run     [<file.av>] [--deny-warnings]\n  av check   [<file.av>] [--profile <name>] [--freestanding] [--deny-warnings] [--no-cache] [--json]\n  av test    [--release] [--json] [<file.av | dir> ...]\n  av bench   [--runs N] [--debug] [--json] <file.av>\n  av inspect [--unsafe] [--json] <file.av>\n  av guide   [<topic>] [--json]  (syntax|memory|errors|ffi|targets|cli|gotchas|all)\n  av mcp     (start native stdio JSON-RPC 2.0 MCP server)\n  av fmt     [--check] [<file.av | dir>]\n  av doc     [<file.av | dir>] [-o <out.md>]\n  av package [--target <t>] [--installer] [--version <v>] [-o <dir>]\n  av new     <project-name> [--template app|iot|lib]\n  av target  list | info <target>\n  av doctor  [--json]  (inspect compiler, host, stdlib, and project environment)\n  av lsp     (start Language Server Protocol over stdio)\n  av clean\n  av --version | version\n  av --help    | help\n")
         return
     }
     if str_eq_buf(ctmp, c1len, "guide") {
         if !cmd_guide(argc) { __exit(1) }
+        return
+    }
+    if str_eq_buf(ctmp, c1len, "bench") {
+        if !cmd_bench(argc) { __exit(1) }
         return
     }
     if str_eq_buf(ctmp, c1len, "mcp") {

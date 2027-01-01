@@ -6242,6 +6242,34 @@ deny_warnings = true
                                                             assert rc.returncode != 0 and code_err in rc.stderr, (name, code_err, rc.returncode, rc.stderr)
                                                         return "capturing closures (scalar/str/struct/escaping/Option::map/dbg+rel + E112/E020 safety) ok"
 
+                                                    def t_v250_av_bench_cli():
+                                                        bdir = os.path.join(OUT_DIR, "v250_bench")
+                                                        os.makedirs(bdir, exist_ok=True)
+                                                        bsrc = os.path.join(bdir, "work.av")
+                                                        with open(bsrc, "w", encoding="utf-8") as f:
+                                                            f.write(
+                                                                "fn main() {\n"
+                                                                "    mut acc: i64 = 0\n"
+                                                                "    mut i: i64 = 0\n"
+                                                                "    while i < 200000 { acc = acc + (i % 7)\n i = i + 1 }\n"
+                                                                "    if acc < 0 { print(acc) }\n"
+                                                                "}\n"
+                                                            )
+                                                        # 1. Text mode
+                                                        rt = run([AV_EXE, "bench", "--runs", "3", bsrc])
+                                                        assert rt.returncode == 0 and "AVON Bench:" in rt.stdout and "median:" in rt.stdout and "iqr:" in rt.stdout, (rt.returncode, rt.stdout, rt.stderr)
+                                                        # 2. JSON mode
+                                                        rj = run([AV_EXE, "bench", "--runs", "5", "--json", bsrc])
+                                                        assert rj.returncode == 0, (rj.returncode, rj.stdout, rj.stderr)
+                                                        jb = json.loads(rj.stdout)
+                                                        assert jb["ok"] is True and jb["mode"] == "release" and jb["runs"] == 5 and len(jb["samples_ms"]) == 5, jb
+                                                        assert jb["min_ms"] <= jb["q1_ms"] <= jb["median_ms"] <= jb["q3_ms"] <= jb["max_ms"], jb
+                                                        assert jb["iqr_ms"] == jb["q3_ms"] - jb["q1_ms"], jb
+                                                        # 3. Invalid --runs negative test
+                                                        rbad = run([AV_EXE, "bench", "--runs", "0", bsrc])
+                                                        assert rbad.returncode != 0 and "E001" in rbad.stderr, (rbad.returncode, rbad.stderr)
+                                                        return f"av bench text + --json (median={jb['median_ms']}ms, iqr={jb['iqr_ms']}ms) + E001 ok"
+
                                                     if IS_V200:
                                                         test("v210/mut_reborrow_and_negative", t_v210_mut_reborrow_and_negative)
                                                         test("v210/android_16kb_align_and_soname", t_v210_android_16kb_align_and_soname)
@@ -6260,6 +6288,7 @@ deny_warnings = true
                                                             test("v250/derive_eq_clone_debug", t_v250_derive_eq_clone_debug)
                                                             test("v250/win64_c_abi_struct_by_value_dll", t_v250_win64_c_abi_struct_by_value_dll)
                                                             test("v250/capturing_closures", t_v250_capturing_closures)
+                                                            test("v250/av_bench_cli", t_v250_av_bench_cli)
 
     passed = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - passed
